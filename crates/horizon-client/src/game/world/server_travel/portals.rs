@@ -478,10 +478,11 @@ impl Game<'_> {
     /// a rider never waits for its own portal delay.
     pub(in crate::game) fn carry_riders_through_portals(&mut self) {
         for (vehicle, entry) in self.take_carrying(self.dim) {
+            let allowed = self.portals.carried_allowed.remove(&vehicle);
             let Some(plan) = self.vehicle_plan(vehicle, entry) else {
                 continue;
             };
-            if !self.may_enter(plan.dim) {
+            if !self.may_enter(plan.dim) || !self.pearl_may_leave_the_end(vehicle, &plan) {
                 continue;
             }
             let Some(host) = self.lan.as_ref() else {
@@ -515,7 +516,7 @@ impl Game<'_> {
             }
             // Refused passengers are detached and stay in the source level.
             let cause = TravelCause::of_plan(&plan);
-            if !self.entity_may_travel(vehicle, plan.dim, cause) {
+            if !allowed && !self.entity_may_travel(vehicle, plan.dim, cause) {
                 continue;
             }
             // An End portal's exit is found as a player's (its own respawn
@@ -532,7 +533,10 @@ impl Game<'_> {
                     .resident
                     .get(&target)
                     .is_some_and(|set| !set.games.is_empty());
-            if regions_take && target != self.dim {
+            // An item, a projectile and the like are made again over there, under a new id, so their riders find
+            // them by UUID as well.
+            let remade = self.lone_traveller_box(vehicle).is_some();
+            if (regions_take || remade) && target != self.dim {
                 self.hand_off_ridden_vehicle(vehicle, entry, plan, &riders);
                 continue;
             }
@@ -554,7 +558,7 @@ impl Game<'_> {
         }
     }
 
-    /// The vehicle `vehicle` that server players `riders` ride, in a region's game, through the portal at `entry`
+    /// The vehicle `vehicle` that server players `riders` ride, in a region's game or made again on arrival, through the portal at `entry`
     /// along `plan`: it leaves as an arrival (the whole tree, with its saved data, UUIDs and portal state), and
     /// each rider begins their trip as any player's, handed off with the UUID of the mount they sat on in
     /// `Guest::saved_vehicle`. Wherever each lands, a game that holds both the rider and the mount puts them
@@ -578,7 +582,14 @@ impl Game<'_> {
                 mounts.push((conn, self.uuid_for(mount)));
             }
         }
-        if mounts.is_empty() || !self.send_ridden_vehicle_through_portal(vehicle, entry, plan) {
+        // With every rider refused by a mod, the vehicle goes without them.
+        let still_ridden = self.lan.as_ref().is_some_and(|host| {
+            (host.hub.guests.iter().filter_map(|g| g.vehicle))
+                .any(|mount| self.vehicle_tree_contains_mount(vehicle, mount))
+        });
+        if (mounts.is_empty() && still_ridden)
+            || !self.send_ridden_vehicle_through_portal(vehicle, entry, plan)
+        {
             return;
         }
         let (target, rider_plan) = (plan.dim, (!plan.end).then_some(plan));

@@ -102,6 +102,32 @@ fn a_predicate_reads_the_items_of_an_entity() {
     }
 }
 
+/// `minecraft:started_riding` reads the passengers of an item the player sits on.
+#[test]
+#[ignore = "daily"]
+fn a_criterion_reads_who_sits_on_an_item() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    let at = Vec3::new(4.5, 200.0, 4.5);
+    game.player = Some(PlayerMotion::new(game.motion, at).unwrap());
+    bind_local_player(&mut game, 70, 70);
+    let Target::Item(item) = summon(&mut game, 1, "item", "Item:{id:\"stone\"}") else {
+        panic!("an item");
+    };
+    game.riding = Some(item);
+    let ridden = game.player_entity_looking(false, false).vehicle.unwrap();
+    for (kind, aboard) in [("player", true), ("pig", false)] {
+        let predicate = json!({"passenger": {"entity_type": format!("minecraft:{kind}")}});
+        assert_eq!(
+            adv::entity(&predicate, &ridden, &View(&game), ridden.position),
+            aboard,
+            "{kind}"
+        );
+    }
+}
+
 /// A player on a vehicle: the vehicle has its name, team and items, and the rider everything the
 /// player has.
 #[test]

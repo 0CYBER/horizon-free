@@ -134,7 +134,7 @@ impl Game<'_> {
     }
     /// `ThrownEnderpearl.canTeleport`: out of the End into the Overworld a
     /// pearl goes only once its owner, a player on the server, saw the credits.
-    fn pearl_may_leave_the_end(&self, id: u32, plan: &Plan) -> bool {
+    pub(super) fn pearl_may_leave_the_end(&self, id: u32, plan: &Plan) -> bool {
         let pearl = self.creatures.projectiles.iter().find(|p| p.id == id);
         self.pearl_owner_may_leave_the_end(pearl.and_then(pearl_owner), plan)
     }

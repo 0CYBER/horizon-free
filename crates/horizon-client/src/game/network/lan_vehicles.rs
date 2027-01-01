@@ -371,19 +371,30 @@ impl Game<'_> {
             return;
         }
         let (keys, dead) = (input_keys(g.input), g.dead || g.health <= 0.0);
+        let seat_y = g.seat_y;
         let boat = self.boats.iter().position(|b| b.id == vehicle);
         // Choose the seat before swapping this guest into the window player's slot.
         let boat_seat = usize::from(boat.is_some() && !self.guest_controls_vehicle(conn, vehicle));
         let cart = self.carts.iter().any(|c| c.id == vehicle);
         let mount = self.mobs.iter().any(|m| m.id == vehicle);
         let cushion = self.cushions.iter().any(|c| c.id == vehicle);
-        let seat = self.seat(vehicle).is_some();
+        let seat = self.player_vehicle_seat(vehicle).is_some();
+        let gone = boat.is_none() && !cart && !mount && !cushion && !seat;
+        // `LivingEntity.dismountVehicle` off a removed vehicle: out of the floor a seat on a
+        // dropped item or an arrow is sunk into.
+        if gone
+            && !dead
+            && let Some((_, y)) = seat_y.filter(|&(id, _)| id == vehicle)
+        {
+            self.as_guest(conn, |game| game.dismount_removed_vehicle(y));
+            return;
+        }
         let Some(host) = self.lan.as_mut() else {
             return;
         };
         // The vehicle is gone (broken, in another level) or the rider died:
         // its client drops it with the entity or the death screen.
-        if dead || (boat.is_none() && !cart && !mount && !cushion && !seat) {
+        if dead || gone {
             host.hub.guests.update(gi, |g| {
                 g.stop_riding();
             });
@@ -411,7 +422,10 @@ impl Game<'_> {
             }
             // An armor stand, a display, a marker...: the rider keeps its seat as the vehicle is
             // moved (/tp, a mod) until it sneaks.
-            if game.riding.is_some_and(|id| game.seat(id).is_some()) {
+            if game
+                .riding
+                .is_some_and(|id| game.player_vehicle_seat(id).is_some())
+            {
                 let p = game.tick_seat_riding(keys)?;
                 return Some([p.x, p.y, p.z]);
             }
@@ -527,7 +541,10 @@ impl Game<'_> {
                     .find(|c| c.id == vehicle)
                     .map(|c| (c.position, c.seat()))
             })
-            .or_else(|| self.seat(vehicle).map(|s| (s.position, s.player_seat())));
+            .or_else(|| {
+                self.player_vehicle_seat(vehicle)
+                    .map(|s| (s.position, s.player_seat()))
+            });
         if let Some((p, seat)) = at {
             let Some(host) = self.lan.as_mut() else {
                 return;

@@ -192,6 +192,7 @@ impl Guest {
             vehicle_order: 0,
             vehicle_good: None,
             vehicle_first_good: None,
+            seat_y: None,
             sprinting: false,
             fall_flying: false,
             sleeping: false,

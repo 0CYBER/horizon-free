@@ -76,7 +76,8 @@ impl Game<'_> {
         } else if self.others.iter().any(|o| o.id == id) {
             self.target_type(Target::Other(id))
         } else {
-            String::new()
+            self.level_entity(id as i32)
+                .map_or_else(String::new, |target| self.target_type(target))
         }
     }
 

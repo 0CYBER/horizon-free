@@ -402,6 +402,9 @@ pub struct Guest {
     /// `lastVehicle` and `vehicleFirstGoodX/Y/Z`: the vehicle it controlled at this server tick and
     /// where that was, which every move until the next tick is measured from for the speed limit.
     pub vehicle_first_good: Option<(u32, [f64; 3])>,
+    /// The last vehicle the player sat on top of (no mob, boat or minecart) and how high it was,
+    /// which sets them down once it is removed.
+    pub seat_y: Option<(u32, f64)>,
     pub sprinting: bool,
     pub fall_flying: bool,
     pub sleeping: bool,

@@ -1,0 +1,3 @@
+horizon-client game::advancements::object_view_tests::a_criterion_reads_who_sits_on_an_item lib daily resources
+horizon-client game::nether_portal::tests::a_ridden_item_or_projectile_travels_without_the_player_a_mod_refuses lib daily resources
+horizon-client game::region_entities_tests::what_a_players_mount_rides_stays_until_the_player_goes lib daily resources

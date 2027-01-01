@@ -142,34 +142,48 @@ impl Game<'_> {
             }
         }
         for (id, entry) in leaving {
-            // `Entity.teleportCrossDimension` carries the passengers: a
-            // vehicle server players ride takes them along.
-            if self.lan.as_ref().is_some_and(|host| {
-                host.hub.guests.iter().any(|guest| {
-                    guest
-                        .vehicle
-                        .is_some_and(|mount| self.vehicle_tree_contains_mount(id, mount))
-                })
-            }) {
-                let cooldown = self
-                    .portals
-                    .level
-                    .entities
-                    .get(&id)
-                    .map_or(0, |s| s.cooldown);
-                self.portals.carried_cooldown.insert(id, cooldown);
-                if let Some(c) = self.carts.iter().find(|c| c.id == id) {
-                    self.portals.carried_motion.insert(id, c.velocity);
-                    self.portals.carried_at.insert(id, c.position);
-                } else if let Some(b) = self.boats.iter().find(|b| b.id == id) {
-                    self.portals.carried_at.insert(id, b.position);
-                } else if let Some(m) = self.mobs.iter().find(|m| m.id == id) {
-                    self.portals.carried_at.insert(id, m.position);
+            self.leave_through_portal(id, entry);
+        }
+    }
+    /// Entity `id` goes through the portal at `entry`, at once or, with server players on it, with their trip.
+    pub(super) fn leave_through_portal(&mut self, id: u32, entry: BlockPos) {
+        // `Entity.teleportCrossDimension` carries the passengers: a
+        // vehicle server players ride takes them along.
+        if self.lan.as_ref().is_some_and(|host| {
+            host.hub.guests.iter().any(|guest| {
+                guest
+                    .vehicle
+                    .is_some_and(|mount| self.vehicle_tree_contains_mount(id, mount))
+            })
+        }) {
+            // A mod refused a projectile's travel in its flight (`may_leave_by`).
+            match self.portals.met.remove(&id) {
+                Some((_, None)) => return,
+                Some((_, Some(_))) => {
+                    self.portals.carried_allowed.insert(id);
                 }
-                self.portals.carrying.push((self.dim, id, entry));
-            } else {
-                self.send_through_portal(id, entry);
+                None => {}
             }
+            let cooldown = self
+                .portals
+                .level
+                .entities
+                .get(&id)
+                .map_or(0, |s| s.cooldown);
+            self.portals.carried_cooldown.insert(id, cooldown);
+            if let Some(c) = self.carts.iter().find(|c| c.id == id) {
+                self.portals.carried_motion.insert(id, c.velocity);
+                self.portals.carried_at.insert(id, c.position);
+            } else if let Some(b) = self.boats.iter().find(|b| b.id == id) {
+                self.portals.carried_at.insert(id, b.position);
+            } else if let Some(m) = self.mobs.iter().find(|m| m.id == id) {
+                self.portals.carried_at.insert(id, m.position);
+            } else if let Some((position, ..)) = self.lone_traveller_box(id) {
+                self.portals.carried_at.insert(id, position);
+            }
+            self.portals.carrying.push((self.dim, id, entry));
+        } else {
+            self.send_through_portal(id, entry);
         }
     }
     /// `Entity.load`: the saved `PortalCooldown` (an entity that just came
@@ -370,10 +384,10 @@ impl Game<'_> {
             && self.riding != Some(m.id)
             && (!self.guest_rides(m.id) || self.carries_riders())
     }
-    /// `Entity.canUsePortal(false)` for a primed TNT: it carries no mob.
+    /// `Entity.canUsePortal(false)` for a primed TNT: its riders cross with it.
     pub(super) fn tnt_can_use_portal(&self, id: u32) -> bool {
         // Id 0: not tracked yet, nothing to key its portal state by.
-        id != 0 && !self.mobs.iter().any(|m| m.extra.mount == Some(id))
+        id != 0
     }
     /// `canUsePortal(false)` of a boat or minecart: it is nobody's passenger;
     /// the mobs riding it, and on a server the players, cross with it.
@@ -415,12 +429,16 @@ impl Game<'_> {
             let (width, height) = (super::boats::WIDTH as f32, super::boats::HEIGHT as f32);
             return Some(self.entity_plan(entry, at(b.position), width, height, true));
         }
-        let c = self.carts.iter().find(|c| c.id == id)?;
-        let (width, height) = (
-            super::minecarts::WIDTH as f32,
-            super::minecarts::HEIGHT as f32,
-        );
-        Some(self.entity_plan(entry, at(c.position), width, height, true))
+        if let Some(c) = self.carts.iter().find(|c| c.id == id) {
+            let (width, height) = (
+                super::minecarts::WIDTH as f32,
+                super::minecarts::HEIGHT as f32,
+            );
+            return Some(self.entity_plan(entry, at(c.position), width, height, true));
+        }
+        let (position, width, height) = self.lone_traveller_box(id)?;
+        let living = self.armor_stands.iter().any(|stand| stand.id == id);
+        Some(self.entity_plan(entry, at(position), width, height, living))
     }
     /// `NetherPortalBlock.entityInside` and `EndPortalBlock.entityInside`
     /// for the items, mobs, empty boats and minecarts, and arrows that moved
@@ -822,9 +840,17 @@ impl Game<'_> {
                 | super::commands::Target::Cloud(_)
         ) {
             let at = self.target_position(target)?;
-            // A marker has no box.
-            let [width, height] = self.entity_dimensions(entity).unwrap_or([0.0; 2]);
-            return Some((Vec3::new(at[0], at[1], at[2]), width as f32, height as f32));
+            let (width, height) = match self.entity_dimensions(entity) {
+                Some([width, height]) => (width as f32, height as f32),
+                // A cushion is in none of the lists that a box is read from. A marker has no box.
+                None => {
+                    let [width, height] = self
+                        .registered_entity_dimensions(&self.target_type(target))
+                        .unwrap_or([0.0; 2]);
+                    (width, height)
+                }
+            };
+            return Some((Vec3::new(at[0], at[1], at[2]), width, height));
         }
         let p = self
             .creatures

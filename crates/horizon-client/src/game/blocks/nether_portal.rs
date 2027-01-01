@@ -11,7 +11,7 @@
 //! saved compound until its destination chunks are loaded.
 use super::entity::{Entity as _, entity_lists_of, for_each_entity};
 use super::{Dim, Game, Result, Screen};
-use horizon_client::fast_hash::FxHashMap;
+use horizon_client::fast_hash::{FxHashMap, FxHashSet};
 use horizon_client::mobs::{Species, spawn_rules};
 use horizon_client::nether_portal::{ENTITY_DELAY, PortalState};
 use horizon_client::world::PendingEntity;
@@ -185,6 +185,8 @@ pub(super) struct Portals {
     /// (`vehicle_plan`), as vanilla's is, not from where its rider's own tick
     /// has moved it on to since.
     pub(super) carried_at: HashMap<u32, Vec3>,
+    /// The ones among them that the mods let go in their flight (`may_leave_by`): they are not asked again.
+    pub(super) carried_allowed: FxHashSet<u32>,
     loaded: bool,
     /// Arrivals this game has put with the entities its next `spawn_loaded_entities` adds.
     joining: Vec<super::region_arrivals::Ticket>,

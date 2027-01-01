@@ -471,8 +471,8 @@ impl Game<'_> {
                     Some(Box::new(self.object_entity(Target::Cart(cart.id))))
                 })
                 .or_else(|| {
-                    let cushion = self.cushions.iter().find(|c| c.id == id)?;
-                    Some(Box::new(self.object_entity(Target::Cushion(cushion.id))))
+                    let target = self.level_entity(id as i32)?;
+                    Some(Box::new(self.unmounted_view_of(target, true)))
                 })
         });
         let slots = slots_asked.then(|| {

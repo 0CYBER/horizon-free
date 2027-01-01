@@ -490,7 +490,7 @@ impl Game<'_> {
             }
         }
         for (id, entry) in leaving {
-            self.send_through_portal(id, entry);
+            self.leave_through_portal(id, entry);
         }
     }
     /// `EndCrystal.hurtServer`: remove it, blast only for non-explosion damage,

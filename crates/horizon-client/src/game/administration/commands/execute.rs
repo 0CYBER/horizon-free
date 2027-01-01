@@ -1547,9 +1547,8 @@ impl Game<'_> {
     /// A server's players are its guests, so a datapack running with no player
     /// in place still finds them.
     fn player_passengers(&self, vehicle: Target) -> Vec<Target> {
-        let id = match vehicle {
-            Target::Mob(id) | Target::Boat(id) | Target::Cart(id) => id,
-            _ => return Vec::new(),
+        let Some(id) = super::super::native_entities::target_id(vehicle) else {
+            return Vec::new();
         };
         let in_place = self.player.is_some() && self.riding == Some(id);
         let guests = self.lan.iter().flat_map(|host| {

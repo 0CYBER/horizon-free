@@ -880,6 +880,24 @@ impl Game<'_> {
         let prepared = self.prepare_vehicle_transfer(tag, tree)?;
         let mut by_source = HashMap::new();
         let root = self.restore_vehicle_transfer(prepared, &mut by_source)?;
+        // `PrimedTnt.teleport`.
+        for tnt in self.tnts.iter_mut() {
+            if by_source.values().any(|&id| id == tnt.id) {
+                tnt.used_portal = true;
+            }
+        }
+        let items: Vec<(u32, f64)> = (self.dropped.iter())
+            .filter(|item| by_source.values().any(|&id| id == item.id))
+            .map(|item| (item.id, item.position.y))
+            .collect();
+        for (item, y) in items {
+            self.merge_teleported_item(item);
+            // A stack that went into a larger one is nobody's vehicle any more.
+            if !self.dropped.iter().any(|left| left.id == item) {
+                by_source.retain(|_, id| *id != item);
+                self.dismount_removed_passengers(item, Some(y));
+            }
+        }
         Some(RestoredVehicleTree { root, by_source })
     }
 

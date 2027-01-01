@@ -615,15 +615,28 @@ fn a3(p: &[f64; 3]) -> Option<(f64, f64)> {
 }
 
 impl Game<'_> {
-    /// Route a mob or boat by its root (bottom vehicle, lead holder or fence knot).
-    /// A tree with a player stays here. Unlinked entities go by their own place.
-    fn mob_anchors(&self, pinned_gateway: &FxHashSet<u32>) -> FxHashMap<u32, Option<(f64, f64)>> {
-        let mut out = FxHashMap::default();
-        let mut ridden: FxHashSet<u32> = self
+    /// What the players ride, and what that rides in turn.
+    fn player_vehicles(&self) -> FxHashSet<u32> {
+        let mut vehicles: FxHashSet<u32> = self
             .lan
             .as_ref()
             .map(|h| h.hub.guests.iter().filter_map(|g| g.vehicle).collect())
             .unwrap_or_default();
+        for mut id in vehicles.iter().copied().collect::<Vec<_>>() {
+            while let Some(below) = self.passenger_vehicle(id)
+                && vehicles.insert(below)
+            {
+                id = below;
+            }
+        }
+        vehicles
+    }
+
+    /// Route a mob or boat by its root (bottom vehicle, lead holder or fence knot).
+    /// A tree with a player stays here. Unlinked entities go by their own place.
+    fn mob_anchors(&self, pinned_gateway: &FxHashSet<u32>) -> FxHashMap<u32, Option<(f64, f64)>> {
+        let mut out = FxHashMap::default();
+        let mut ridden = self.player_vehicles();
         // Entities waiting on a locally-owned End gateway arrival stay pinned here until their
         // exit chunk loads and resolves, rather than bouncing back to their source region.
         ridden.extend(pinned_gateway.iter().copied());
@@ -1215,11 +1228,7 @@ impl Game<'_> {
             .filter(|t| here.contains(t))
             .map(|t| (t, self.uuid_for(t)))
             .collect();
-        let pinned_vehicles: FxHashSet<u32> = self
-            .lan
-            .as_ref()
-            .map(|h| h.hub.guests.iter().filter_map(|g| g.vehicle).collect())
-            .unwrap_or_default();
+        let pinned_vehicles = self.player_vehicles();
         // The End fight's own dragon goes with the fight.
         let fight_dragon = self.fight_dragon_id();
         let chunks = &self.world.chunks;
@@ -1229,6 +1238,9 @@ impl Game<'_> {
             owner,
             dests: RefCell::new(Vec::new()),
         };
+        // A vehicle with a player aboard waits for them to go.
+        let aboard =
+            |id: u32, place: Option<(f64, f64)>| place.filter(|_| !pinned_vehicles.contains(&id));
         // Mobs, boats and their passengers go by the root's place.
         let mobs = take_from(&mut self.mobs, &route, |m| {
             if gateway_waiting.contains(&m.id) {
@@ -1240,18 +1252,22 @@ impl Game<'_> {
             }
         });
         let dropped = take_from(&mut self.dropped, &route, |d| {
-            (!gateway_waiting.contains(&d.id))
+            (!pinned_vehicles.contains(&d.id) && !gateway_waiting.contains(&d.id))
                 .then_some(())
                 .and_then(|()| v3(&d.position))
         });
-        let orbs = take_from(&mut self.orbs, &route, |o| v3(&o.position));
-        let projectiles = take_from(&mut self.creatures.projectiles, &route, |p| v3(&p.position));
+        let orbs = take_from(&mut self.orbs, &route, |o| aboard(o.id, v3(&o.position)));
+        let projectiles = take_from(&mut self.creatures.projectiles, &route, |p| {
+            aboard(p.id, v3(&p.position))
+        });
         // A pearl's ticket goes where the pearl goes: the game that takes it in places its own.
         self.tickets
             .retain_ender_pearls(|c| held(c) || owner(c).is_none());
-        let falling = take_from(&mut self.falling, &route, |f| v3(&f.position));
+        let falling = take_from(&mut self.falling, &route, |f| aboard(f.id, v3(&f.position)));
         let armor_stands = take_from(&mut self.armor_stands, &route, |s| v3(&s.position));
-        let cushions = take_from(&mut self.cushions, &route, |c| v3(&c.position));
+        let cushions = take_from(&mut self.cushions, &route, |c| {
+            aboard(c.id, v3(&c.position))
+        });
         let others = take_resident(&mut self.others, &route, |o| v3(&o.position));
         let general = take_from(&mut self.resident_entities.general.rows, &route, |g| {
             (!pinned_vehicles.contains(&g.id))
@@ -1272,10 +1288,12 @@ impl Game<'_> {
                 .then_some(())
                 .and_then(|()| v3(&c.position))
         });
-        let crystals = take_from(&mut self.crystals, &route, |c| v3(&c.position));
+        let crystals = take_from(&mut self.crystals, &route, |c| {
+            aboard(c.id, v3(&c.position))
+        });
         let mut places = Vec::new();
         let dragons = self.dragon.extract_if(|d| {
-            if Some(d.id) == fight_dragon {
+            if Some(d.id) == fight_dragon || pinned_vehicles.contains(&d.id) {
                 return false;
             }
             let place = route.of_block(d.position.x, d.position.z);
@@ -1283,12 +1301,15 @@ impl Game<'_> {
             place.is_some()
         });
         let dragons: Vec<_> = places.into_iter().zip(dragons).collect();
-        let breath_clouds = take_resident(&mut self.breath_clouds, &route, |b| a3(&b.at));
-        let tridents = take_from(&mut self.tridents, &route, |t| v3(&t.position));
-        let rockets = take_from(&mut self.rockets, &route, |r| v3(&r.position));
+        let breath_clouds =
+            take_resident(&mut self.breath_clouds, &route, |b| aboard(b.id, a3(&b.at)));
+        let tridents = take_from(&mut self.tridents, &route, |t| {
+            aboard(t.id, v3(&t.position))
+        });
+        let rockets = take_from(&mut self.rockets, &route, |r| aboard(r.id, v3(&r.position)));
         let ominous_spawners =
             take_resident(&mut self.ominous_spawners, &route, |o| a3(&o.position));
-        let tnts = take_from(&mut self.tnts, &route, |t| v3(&t.position));
+        let tnts = take_from(&mut self.tnts, &route, |t| aboard(t.id, v3(&t.position)));
         let dests = route.dests.into_inner();
         if dests.is_empty() {
             return Vec::new();

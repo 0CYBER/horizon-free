@@ -489,6 +489,7 @@ impl Game<'_> {
         if self.riding == Some(c.id) {
             self.dismount_removed_vehicle(p.y);
         }
+        self.dismount_removed_passengers(c.id, Some(p.y));
         if killed {
             // BlockAttachedEntity.kill, before dropItem.
             self.entity_killed_event_by([p.x, p.y, p.z], source);
@@ -724,17 +725,18 @@ impl Game<'_> {
         at
     }
 
+    /// Whether the block at `at` is in `#minecraft:portals`.
+    pub(in crate::game) fn in_portal_block(&self, at: Vec3) -> bool {
+        let pos = at.components().map(|v| v.floor() as i32);
+        self.named_block_in_tag("minecraft:portals", &self.block_name(pos))
+    }
+
     /// `LivingEntity.dismountVehicle` from a live vehicle at `vehicle` whose
     /// block (`blockPosition`) is in `#minecraft:portals`: the rider leaves by
     /// the same free-position branch as from a removed vehicle, not beside it.
     /// True when it did.
     pub(super) fn dismount_in_portal(&mut self, vehicle: Vec3) -> bool {
-        let pos = [
-            vehicle.x.floor() as i32,
-            vehicle.y.floor() as i32,
-            vehicle.z.floor() as i32,
-        ];
-        if !self.named_block_in_tag("minecraft:portals", &self.block_name(pos)) {
+        if !self.in_portal_block(vehicle) {
             return false;
         }
         self.dismount_removed_vehicle(vehicle.y);

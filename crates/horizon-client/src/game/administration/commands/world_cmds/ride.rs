@@ -204,7 +204,7 @@ impl Game<'_> {
         } else if self.others.iter().any(|o| o.id == id) {
             Target::Other(id)
         } else {
-            Target::Mob(id)
+            self.level_entity(id as i32).unwrap_or(Target::Mob(id))
         })
     }
     /// LivingEntity.stopRiding for a mob: off its vehicle
@@ -332,7 +332,9 @@ impl Game<'_> {
         rider: u32,
     ) -> Option<(horizon_core::geometry::Vec3, Option<crate::pose::Pose>)> {
         let mob = self.mob_object(rider)?;
-        if let Some(y) = self.removed_vehicle_y(v) {
+        let plain = self.plain_vehicle_seat(v).map(|seat| seat.position);
+        let portal_y = plain.filter(|&at| self.in_portal_block(at)).map(|at| at.y);
+        if let Some(y) = self.removed_vehicle_y(v).or(portal_y) {
             return Some((
                 self.removed_vehicle_dismount_point(
                     mob.position,
@@ -348,6 +350,9 @@ impl Game<'_> {
         }
         if let Some(cart) = self.cart_object(v) {
             return self.cart_dismount_point_from(cart, mob);
+        }
+        if let Some(at) = self.plain_vehicle_dismount(v) {
+            return Some((at, None));
         }
         let vehicle = self.mob_object(v)?;
         Some(self.mount_mob_dismount(vehicle, mob))

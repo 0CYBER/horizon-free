@@ -24,12 +24,9 @@ impl Game<'_> {
                 return;
             };
             travellers = self.portal_travellers(id);
-            let tnt_used_portal = self.tnts.iter().any(|t| t.id == id);
-            let Some((tag, state)) = self.take_lone_traveller(id) else {
+            if !self.queue_lone_arrival(id, plan, cooldown) {
                 return;
-            };
-            let state = TransferredArrivalState::Entity(state);
-            self.queue_arrival(plan, tag, Some(state), Some(cooldown), tnt_used_portal);
+            }
         } else if let Some(i) = self.mobs.iter().position(|m| m.id == id) {
             let m = &self.mobs[i];
             let plan = self.entity_plan(entry, m.position, m.width(), m.height(), true);
@@ -63,15 +60,27 @@ impl Game<'_> {
         self.finish_portal_departure(arrivals, id, entry, &travellers);
     }
 
-    /// A vehicle (a mob, a boat or a minecart) with its passengers, taken out of the level as one more waiting
+    /// The same for an entity that [`Self::take_lone_traveller`] takes, or its whole tree when it carries
+    /// something other than players.
+    fn queue_lone_arrival(&mut self, id: u32, plan: Plan, cooldown: i32) -> bool {
+        if !self.ordered_passenger_slots(id).is_empty() {
+            return self.queue_vehicle_arrival(id, plan, cooldown);
+        }
+        let tnt_used_portal = self.tnts.iter().any(|t| t.id == id);
+        let Some((tag, state)) = self.take_lone_traveller(id) else {
+            return false;
+        };
+        let state = TransferredArrivalState::Entity(state);
+        self.queue_arrival(plan, tag, Some(state), Some(cooldown), tnt_used_portal);
+        true
+    }
+
+    /// A vehicle with its passengers, taken out of the level as one more waiting
     /// arrival that lands through `plan`'s portal, with the portal cooldown `cooldown`. False when it could not be
     /// taken.
     fn queue_vehicle_arrival(&mut self, id: u32, plan: Plan, cooldown: i32) -> bool {
         let is_mob = self.mobs.iter().any(|m| m.id == id);
         let is_cart = self.carts.iter().any(|c| c.id == id);
-        if !is_mob && !is_cart && !self.boats.iter().any(|b| b.id == id) {
-            return false;
-        }
         if !is_mob {
             self.release_vehicle_container(id);
         }
@@ -181,7 +190,11 @@ impl Game<'_> {
     ) -> bool {
         let arrivals = self.portals.arrivals.len();
         let cooldown = self.dimension_changing_delay(id);
-        self.queue_vehicle_arrival(id, plan, cooldown);
+        if self.lone_traveller_box(id).is_some() {
+            self.queue_lone_arrival(id, plan, cooldown);
+        } else {
+            self.queue_vehicle_arrival(id, plan, cooldown);
+        }
         self.finish_portal_departure(arrivals, id, entry, &[]);
         self.portals.carried_cooldown.remove(&id);
         self.portals.carried_motion.remove(&id);
@@ -501,36 +514,41 @@ impl Game<'_> {
                 self.tnts[i].used_portal = true;
             }
         } else {
-            let mut items = self.dropped.lift();
-            let mut arrival = None;
-            let mut removed: Vec<_> = items
-                .iter()
-                .enumerate()
-                .map(|(i, item)| {
-                    if item.id == id {
-                        arrival = Some(i);
-                    }
-                    self.persist
-                        .removals
-                        .contains(&super::commands::Target::Item(item.id))
-                })
-                .collect();
-            if let Some(item) = arrival {
-                let mut cells = horizon_client::entities::ItemCells::new(&items);
-                self.merge_dropped(&mut items, &mut removed, &mut cells, item, false);
-            }
-            let mut removed = removed.into_iter();
-            // A logically removed row belongs to the native removal sweep, not
-            // this merge's structural retirement.
-            items.retain(|item| {
-                !removed.next().unwrap()
-                    || self
-                        .persist
-                        .removals
-                        .contains(&super::commands::Target::Item(item.id))
-            });
-            self.put_back_dropped(items);
+            self.merge_teleported_item(id);
         }
+    }
+
+    /// `ItemEntity.teleport`: the item `id`, made again in another level, merges with its neighbours at once.
+    pub(in crate::game) fn merge_teleported_item(&mut self, id: u32) {
+        let mut items = self.dropped.lift();
+        let mut arrival = None;
+        let mut removed: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                if item.id == id {
+                    arrival = Some(i);
+                }
+                self.persist
+                    .removals
+                    .contains(&super::commands::Target::Item(item.id))
+            })
+            .collect();
+        if let Some(item) = arrival {
+            let mut cells = horizon_client::entities::ItemCells::new(&items);
+            self.merge_dropped(&mut items, &mut removed, &mut cells, item, false);
+        }
+        let mut removed = removed.into_iter();
+        // A logically removed row belongs to the native removal sweep, not
+        // this merge's structural retirement.
+        items.retain(|item| {
+            !removed.next().unwrap()
+                || self
+                    .persist
+                    .removals
+                    .contains(&super::commands::Target::Item(item.id))
+        });
+        self.put_back_dropped(items);
     }
 
     /// `FallingBlockEntity.tick`: block effects mark its portal, then

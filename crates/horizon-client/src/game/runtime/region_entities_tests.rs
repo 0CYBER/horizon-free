@@ -540,6 +540,56 @@ fn entities_crossing_between_regions_a_thousand_times_are_neither_lost_nor_doubl
     });
 }
 
+/// A player's mount and all it rides wait for the player, with the others aboard.
+#[test]
+#[ignore = "daily"]
+fn what_a_players_mount_rides_stays_until_the_player_goes() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|a, spare, _shared, spares| {
+            spares.give(spare);
+            let cow = a.res.mob_types().get("minecraft:cow").unwrap().clone();
+            let at = Vec3::new(FAR + 2.5, 64.0, 5.5);
+            a.spawn_primed_tnt(
+                horizon_core::position::BlockPos::new(at.x as i32, 64, 5),
+                false,
+                None,
+                None,
+            );
+            let tnt = a.tnts.iter().last().unwrap().id;
+            let boat = 710;
+            (a.boats).push(super::boats::Boat::new(boat, "oak".into(), at, 0.0));
+            for (id, vehicle) in [(701, tnt), (702, boat), (703, boat)] {
+                let mut m = Mob::new(id, cow.clone(), at, 0.0);
+                m.extra.mount = Some(vehicle);
+                a.mobs.push(m);
+            }
+            let ride = |a: &mut Game<'_>, conn, mount| {
+                let hub = &mut a.lan.as_mut().unwrap().hub;
+                hub.update_guest(conn, |g| g.vehicle = mount).unwrap();
+            };
+            ride(a, 12, Some(701));
+            a.hand_off_strays(None);
+            assert_eq!(mob_ids(a), [101, 701]);
+            assert_eq!((a.tnts.len(), a.boats.len()), (1, 0));
+            ride(a, 12, None);
+            a.hand_off_strays(None);
+            assert_eq!(mob_ids(a), [101]);
+            assert_eq!(a.tnts.len(), 0);
+
+            (a.boats).push(super::boats::Boat::new(boat, "oak".into(), at, 0.0));
+            for id in [704, 705] {
+                let mut m = Mob::new(id, cow.clone(), at, 0.0);
+                m.extra.mount = Some(boat);
+                a.mobs.push(m);
+            }
+            ride(a, 12, Some(704));
+            a.hand_off_strays(None);
+            assert_eq!(mob_ids(a), [101, 704, 705]);
+            assert_eq!(a.boats.len(), 1);
+        });
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_mob_handed_away_from_its_target_and_lead_holder_asks_for_them_and_lets_go_out_of_reach() {

@@ -650,6 +650,48 @@ fn refused_mob_passenger_stays_behind() {
     });
 }
 
+/// A mod hears of each one once, also when a projectile asked in its flight.
+#[test]
+#[ignore = "daily"]
+fn a_ridden_item_or_projectile_travels_without_the_player_a_mod_refuses() {
+    use horizon_client::projectiles::{Projectile, ProjectileKind};
+    with_gate(|game, spare, heard| {
+        let (at, entry) = (Vec3::new(0.5, 64.0, 0.5), BlockPos::new(0, 64, 0));
+        for (kind, refused) in [("item", false), ("item", true), ("snowball", false)] {
+            let label = format!("{kind}, refused: {refused}");
+            let id = if kind == "item" {
+                let stone = horizon_client::items::ItemStack::new("minecraft:stone", 1);
+                game.spawn_item(stone, [at.x, at.y, at.z], [0.0; 3], 0);
+                game.dropped.iter().last().unwrap().id
+            } else {
+                game.next_entity += 1;
+                let mut ball = Projectile::new(ProjectileKind::Snowball, at, None);
+                ball.id = game.next_entity;
+                game.creatures.projectiles.push(ball);
+                game.next_entity
+            };
+            (game.lan.as_mut().unwrap().hub).update_guest(12, |g| g.vehicle = Some(id));
+            spare.store(if refused { 12 } else { 0 }, Ordering::Relaxed);
+            heard.lock().unwrap().clear();
+            let waiting = game.portals.arrivals.len();
+            if kind == "snowball" {
+                let plan = game.entity_plan(entry, at, 0.25, 0.25, false);
+                assert!(game.may_leave_by(id, (entry, plan)), "{label}");
+            }
+            game.leave_through_portal(id, entry);
+            game.carry_riders_through_portals();
+            let asked: Vec<_> = heard.lock().unwrap().iter().map(|e| e.0).collect();
+            assert_eq!(asked, [id, 12], "{label}");
+            assert_eq!(game.portals.arrivals.len(), waiting + 1, "{label}");
+            assert!(game.level_entity(id as i32).is_none(), "{label}");
+            let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+            assert_eq!(guest.vehicle, None, "{label}");
+            assert_eq!(game.on_server_trip(12), !refused, "{label}");
+            game.server_trips.clear();
+        }
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn passenger_callbacks_cannot_revisit_ancestors_or_discarded_siblings() {

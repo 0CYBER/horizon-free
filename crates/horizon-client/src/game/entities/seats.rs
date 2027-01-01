@@ -4,7 +4,8 @@
 //! (`startRiding(vehicle, true, true)`), so any of them takes a rider; the rider then sits at the vehicle's
 //! default passenger attachment and gets off on sneak, as vanilla's `Entity` does for a vehicle that
 //! overrides neither.
-use super::{Game, Keys};
+use super::entity::{Entity, with_entity};
+use super::{Game, Keys, commands::Target};
 use horizon_core::geometry::Vec3;
 use horizon_core::nbt::Tag;
 
@@ -59,6 +60,15 @@ fn other_height(kind: &str, tag: Option<&Tag>) -> (f64, f32) {
     }
 }
 
+/// How far above its position an entity of type `kind`, `height` tall, carries a passenger: on top, unless
+/// its `EntityType.Builder.passengerAttachments` says otherwise.
+pub(super) fn passenger_height(kind: &str, height: f64) -> f64 {
+    match kind {
+        "minecraft:ender_dragon" => 3.0,
+        _ => height,
+    }
+}
+
 impl Game<'_> {
     /// The armor stand or kept entity `id` as a vehicle, if it is one.
     pub(super) fn seat(&self, id: u32) -> Option<Seat> {
@@ -72,7 +82,7 @@ impl Game<'_> {
             });
         }
         if let Some(row) = self.general_row(id)
-            && !self.target_removed(&super::commands::Target::General(id))
+            && !self.target_removed(&Target::General(id))
         {
             let (width, height) = row.effective_dimensions();
             return Some(Seat {
@@ -107,6 +117,106 @@ impl Game<'_> {
         })
     }
 
+    /// What a player sits on when the vehicle `id` is no mob, boat or minecart: [`Self::seat`], or any
+    /// other entity of the level, as `/ride` takes them all.
+    pub(super) fn player_vehicle_seat(&self, id: u32) -> Option<Seat> {
+        self.seat(id).or_else(|| self.plain_vehicle_seat(id))
+    }
+
+    /// The seat on a [`Self::plain_vehicle`]: its height above its position, wherever its box is.
+    pub(super) fn plain_vehicle_seat(&self, id: u32) -> Option<Seat> {
+        let target = self.plain_vehicle(id)?;
+        let [x, y, z] = self.target_position(target)?;
+        let kind = self.target_type(target);
+        // A mod can resize the entity itself (`entity_size`). The size of a hanging entity's type is
+        // not its box's.
+        let (width, height) = match target {
+            Target::Frame(_) | Target::Painting(_) => None,
+            Target::Falling(_) => (self.falling.iter().find(|f| f.id == id)).map(|f| {
+                let [width, height, _] = f.dims();
+                (width, height)
+            }),
+            _ => self
+                .native_walk_entity(id)
+                .and_then(|handle| with_entity!(self, handle, e => e.portal_size())),
+        }
+        .or_else(|| {
+            self.registered_entity_dimensions(&kind)
+                .map(|[width, height]| (width, height))
+        })?;
+        Some(Seat {
+            position: Vec3::new(x, y, z),
+            height: passenger_height(&kind, f64::from(height)),
+            width,
+        })
+    }
+
+    /// The entity `id` of this server level, if it seats a passenger only as `Entity` itself does.
+    fn plain_vehicle(&self, id: u32) -> Option<Target> {
+        if self.remote.is_some() {
+            return None;
+        }
+        self.level_entity(id as i32).filter(|target| {
+            !self.target_removed(target)
+                && matches!(
+                    target,
+                    Target::Item(_)
+                        | Target::Orb(_)
+                        | Target::Projectile(_)
+                        | Target::Frame(_)
+                        | Target::Painting(_)
+                        | Target::Fangs(_)
+                        | Target::Crystal(_)
+                        | Target::Dragon(_)
+                        | Target::Tnt(_)
+                        | Target::Cushion(_)
+                        | Target::Falling(_)
+                        | Target::Rocket(_)
+                        | Target::Trident(_)
+                        | Target::Cloud(_)
+                )
+        })
+    }
+
+    /// `Entity.getDismountLocationForPassenger` of a [`Self::plain_vehicle`]: on top of its box. A hanging
+    /// entity's position is the middle of its box, so that is not its passenger point.
+    pub(super) fn plain_vehicle_dismount(&self, id: u32) -> Option<Vec3> {
+        let target = self.plain_vehicle(id)?;
+        let [x, _, z] = self.target_position(target)?;
+        let top = match target {
+            Target::Frame(id) => self.item_frames.iter().find(|f| f.id == id)?.bounds().1[1],
+            Target::Painting(id) => self.paintings.iter().find(|p| p.id == id)?.bounds().1[1],
+            _ => self.local_passenger_vehicle_bounds(id)?.max_position().y,
+        };
+        Some(Vec3::new(x, top, z))
+    }
+
+    /// Keeps the height of the acting player's vehicle, for when it is gone at their next tick.
+    fn note_seat_height(&mut self, id: u32, y: f64) {
+        if let (Some(conn), Some(host)) = (self.lan_acting, self.lan.as_mut()) {
+            host.hub.update_guest(conn, |g| g.seat_y = Some((id, y)));
+        }
+    }
+
+    /// The height `vehicle` left the level at, for the players who sit on it.
+    pub(super) fn note_removed_seat_height(&mut self, vehicle: u32, y: f64) {
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        for i in 0..host.hub.guests.len() {
+            let guest = &host.hub.guests[i];
+            if guest.vehicle == Some(vehicle) || guest.seat_y.is_some_and(|(id, _)| id == vehicle) {
+                host.hub.guests.update(i, |g| g.seat_y = Some((vehicle, y)));
+            }
+        }
+    }
+
+    /// The last height of the acting player's vehicle `id`, which is no longer there.
+    pub(super) fn gone_seat_height(&self, id: u32) -> Option<f64> {
+        let guest = self.lan.as_ref()?.hub.guest(self.lan_acting?)?;
+        guest.seat_y.filter(|&(seat, _)| seat == id).map(|(_, y)| y)
+    }
+
     /// Seats the player in place on such a vehicle (`ServerPlayer.startRiding`: at once, as a teleport).
     pub(super) fn board_seat(&mut self, id: u32, seat: Seat) {
         let at = seat.player_seat();
@@ -117,6 +227,7 @@ impl Game<'_> {
             player.teleported = true;
         }
         self.previous_position = at;
+        self.note_seat_height(id, seat.position.y);
         self.start_riding(id);
     }
 
@@ -130,10 +241,15 @@ impl Game<'_> {
             return;
         }
         self.riding = None;
-        let Some(seat) = self.seat(id) else {
+        let Some(seat) = self.player_vehicle_seat(id) else {
             return;
         };
-        let at = seat.dismount();
+        if self.dismount_in_portal(seat.position) {
+            return;
+        }
+        let at = self
+            .plain_vehicle_dismount(id)
+            .unwrap_or_else(|| seat.dismount());
         if let Some(p) = self.player.as_mut() {
             self.previous_position = p.position;
             p.position = at;
@@ -145,11 +261,13 @@ impl Game<'_> {
     /// `Player.rideTick` on such a vehicle: keep the seat (the vehicle may have been moved), get off on
     /// sneak. The seat, or None once off.
     pub(super) fn tick_seat_riding(&mut self, keys: Keys) -> Option<Vec3> {
-        let seat = self.seat(self.riding?)?;
+        let id = self.riding?;
+        let seat = self.player_vehicle_seat(id)?;
         if keys.shift {
             self.get_off_seat();
             return None;
         }
+        self.note_seat_height(id, seat.position.y);
         let at = seat.player_seat();
         if let Some(p) = self.player.as_mut() {
             self.previous_position = p.position;
