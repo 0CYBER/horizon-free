@@ -8,8 +8,9 @@
 use crate::{
     font::Font,
     hud::{HudAtlas, HudBatch},
-    text::{Style, Text, named_color},
+    text::{Style, Text},
     ui,
+    widgets::{ScreenInfo, join_for_narration},
 };
 
 /// `ConfirmExperimentalFeaturesScreen.COLUMN_SPACING`.
@@ -20,8 +21,11 @@ const BUTTON: f32 = 150.0;
 const DETAILS: f32 = 100.0;
 /// `MultiLineTextWidget.setMaxWidth(310)`.
 const WARNING: f32 = 310.0;
-/// One button row plus the grid's 20-pixel row spacing, twice.
-const ROW: f32 = 40.0;
+/// The grid's `rowSpacing(20)`.
+const ROW_SPACING: f32 = 20.0;
+/// `HeaderAndFooterLayout`'s header and footer, and a pack's row in `PackList` (`(9 + 2) * 3`).
+const HEADER: f32 = 33.0;
+const ENTRY: f32 = 33.0;
 
 /// A press on the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,7 +82,13 @@ impl ConfirmExperimentsScreen {
                 let flags = p
                     .features()
                     .iter()
-                    .map(|f| f.trim_start_matches("minecraft:").to_owned())
+                    .map(|f| {
+                        if f.contains(':') {
+                            f.clone()
+                        } else {
+                            format!("minecraft:{f}")
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 Entry { title, flags }
@@ -91,52 +101,73 @@ impl ConfirmExperimentsScreen {
             in_world: false,
         }
     }
-    /// The message's lines (`MultiLineTextWidget` at 310; the text's own
-    /// line breaks kept).
-    fn message_lines(font: &Font) -> Vec<Text> {
+    /// `getNarrationMessage`: the title, then the message; the packs' list only has a title.
+    fn narration(&self) -> ScreenInfo {
+        let title = |key| Text::translate(key, &[]).plain();
+        if self.details {
+            return ScreenInfo::new(
+                "create_world/experimental_details",
+                title("selectWorld.experimental.details.title"),
+            );
+        }
+        ScreenInfo::new(
+            "create_world/confirm_experimental",
+            join_for_narration(&[&title("selectWorld.experimental.title"), &Self::message()]),
+        )
+    }
+    fn message() -> String {
         crate::lang::get_or(
             "selectWorld.experimental.message",
             "Be careful!\nThis configuration requires features that are still under development. \
              Your world might crash, break, or not work with future updates.",
         )
-        .split('\n')
-        .flat_map(|line| {
-            font.split_lines(&Text::literal(line.to_owned()), WARNING)
-                .into_iter()
-                .map(|(l, _)| l)
-        })
-        .collect()
     }
-    /// The grid's top: the whole block centred vertically
-    /// (`FrameLayout.alignInRectangle`).
-    fn block_top(message: usize, h: f32) -> f32 {
-        let rows = 9.0 + message as f32 * 9.0 + ROW + ROW;
-        ((h - rows) / 2.0).max(0.0)
+    /// The message's lines (`MultiLineTextWidget` at 310; the text's own
+    /// line breaks kept).
+    fn message_lines(font: &Font) -> Vec<Text> {
+        Self::message()
+            .split('\n')
+            .flat_map(|line| {
+                font.split_lines(&Text::literal(line.to_owned()), WARNING)
+                    .into_iter()
+                    .map(|(l, _)| l)
+            })
+            .collect()
     }
-    /// The Details button's rect (centred, under the message).
-    fn details_rect(message: usize, w: f32, h: f32) -> (f32, f32) {
+    /// The tops of the grid's rows, the whole block centred (`FrameLayout.alignInRectangle`):
+    /// the title, the message of `message` lines, Details, then Proceed and Back.
+    fn rows(message: usize, h: f32) -> [f32; 4] {
+        let message = message as f32 * 9.0;
+        let height = 9.0 + message + 20.0 + 20.0 + 3.0 * ROW_SPACING;
+        let title = ((h - height) / 2.0).trunc();
+        let text = title + 9.0 + ROW_SPACING;
+        let details = text + message + ROW_SPACING;
+        [title, text, details, details + 20.0 + ROW_SPACING]
+    }
+    /// The left edges of Details, and of Proceed and Back.
+    fn columns(w: f32) -> (f32, [f32; 2]) {
+        let left = ((w - WARNING) / 2.0).trunc();
         (
-            ((w - DETAILS) / 2.0).trunc(),
-            Self::block_top(message, h) + 9.0 + ROW,
+            left + (WARNING - DETAILS) / 2.0,
+            [left, left + BUTTON + COLUMN_SPACING],
         )
     }
     /// A press: Details, Proceed (`gui.proceed`) or Back (`gui.back`).
     pub fn click(&self, atlas: &HudAtlas, (x, y): (f32, f32), size: (f32, f32)) -> Option<Click> {
         let (w, h) = size;
         if self.details {
-            let [(bx, by)] = footer_single(w, h);
+            let (bx, by) = details_back(w, h);
             return ui::hovered((x, y), bx, by, BUTTON, 20.0).then_some(Click::Back);
         }
         let message = Self::message_lines(&atlas.font).len();
-        let (dx, dy) = Self::details_rect(message, w, h);
+        let ([_, _, dy, footer], (dx, [px, bx])) = (Self::rows(message, h), Self::columns(w));
         if ui::hovered((x, y), dx, dy, DETAILS, 20.0) {
             return Some(Click::Details);
         }
-        let [(px, py), (bx, by)] = footer_pair(w, h);
-        if ui::hovered((x, y), px, py, BUTTON, 20.0) {
+        if ui::hovered((x, y), px, footer, BUTTON, 20.0) {
             return Some(Click::Proceed);
         }
-        ui::hovered((x, y), bx, by, BUTTON, 20.0).then_some(Click::Back)
+        ui::hovered((x, y), bx, footer, BUTTON, 20.0).then_some(Click::Back)
     }
     pub fn draw(
         &self,
@@ -146,37 +177,42 @@ impl ConfirmExperimentsScreen {
         phases: &mut dyn FnMut(crate::screen_draw::RenderPhase, &mut HudBatch),
     ) {
         let (w, h) = (batch.width, batch.height);
+        crate::widgets::begin_screen(|| self.narration());
         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, self.in_world);
         phases(crate::screen_draw::RenderPhase::Background, batch);
         let font = &atlas.font;
         if self.details {
             // `DetailsScreen`: the header's title, the packs, Back in the
             // footer.
+            ui::list_background(batch, atlas, HEADER, h - HEADER, self.in_world);
+            ui::separators(batch, atlas, HEADER, h - HEADER, self.in_world);
             let title = Text::translate("selectWorld.experimental.details.title", &[]);
             let tw = font.width_text(&title);
             batch.text_styled(
                 atlas,
                 &title,
                 ((w - tw) / 2.0).trunc(),
-                15.0,
+                (HEADER - 9.0) / 2.0,
                 u32::MAX,
                 true,
             );
-            let gray = named_color("gray").unwrap_or(0xAAAAAA);
-            let mut y = 63.0 + 30.0;
-            for entry in &self.entries {
-                let x = (w / 2.0 - 155.0).trunc();
+            // `getRowWidth` and `getRowLeft`; an entry's content is 2 inside its row, and the
+            // first row 2 below the list's top.
+            // shortcut: no scrolling, add it once feature packs can fill the screen.
+            let row = (w * 3.0 / 4.0).trunc();
+            let x = (w / 2.0).trunc() - (row / 2.0).trunc() + 2.0;
+            for (i, entry) in self.entries.iter().enumerate() {
+                let y = HEADER + 4.0 + i as f32 * ENTRY;
                 batch.text_styled(atlas, &entry.title, x, y, u32::MAX, true);
-                y += 12.0;
-                let line = Text::translate("selectWorld.experimental.details.entry", &[])
-                    .append(Text::literal(entry.flags.clone()).with_color(gray));
-                for (l, _) in font.split_lines(&line, WARNING) {
-                    batch.text_styled(atlas, &l, x, y, u32::MAX, true);
-                    y += 9.0;
+                let line = Text::translate(
+                    "selectWorld.experimental.details.entry",
+                    &[Text::literal(entry.flags.clone())],
+                );
+                for (n, (l, _)) in font.split_lines(&line, row).into_iter().enumerate() {
+                    batch.text_styled(atlas, &l, x, y + 12.0 + n as f32 * 9.0, u32::MAX, true);
                 }
-                y += 10.0;
             }
-            let [(bx, by)] = footer_single(w, h);
+            let (bx, by) = details_back(w, h);
             ui::action_button(
                 batch,
                 atlas,
@@ -193,24 +229,17 @@ impl ConfirmExperimentsScreen {
             return;
         }
         let message = Self::message_lines(font);
-        let top = Self::block_top(message.len(), h);
-        // The title, the message, Details, then the two buttons: the grid's
-        // rows 20 apart, the whole block centred.
+        let ([top, text, dy, footer], (dx, [px, bx])) =
+            (Self::rows(message.len(), h), Self::columns(w));
         let title = Text::translate("selectWorld.experimental.title", &[]);
-        let tw = font.width_text(&title);
-        batch.text_styled(atlas, &title, ((w - tw) / 2.0).trunc(), top, u32::MAX, true);
-        let (dx, dy) = Self::details_rect(message.len(), w, h);
-        let mut y = top + 9.0;
-        for line in &message {
-            batch.text_styled(
-                atlas,
-                line,
-                ((w - WARNING) / 2.0).trunc(),
-                y,
-                u32::MAX,
-                true,
-            );
-            y += 9.0;
+        for (line, y) in std::iter::once((&title, top)).chain(
+            message
+                .iter()
+                .enumerate()
+                .map(|(i, line)| (line, text + i as f32 * 9.0)),
+        ) {
+            let x = ((w - font.width_text(line)) / 2.0).trunc();
+            batch.text_styled(atlas, line, x, y, u32::MAX, true);
         }
         ui::button(
             batch,
@@ -223,32 +252,32 @@ impl ConfirmExperimentsScreen {
             true,
             ui::hovered(cursor, dx, dy, DETAILS, 20.0),
         );
-        let [(px, py), (bx, by)] = footer_pair(w, h);
-        crate::widgets::declare_action(crate::widgets::Action::Back, [bx, by, BUTTON, 20.0], true);
-        for (fx, fy, key) in [(px, py, "gui.proceed"), (bx, by, "gui.back")] {
+        crate::widgets::declare_action(
+            crate::widgets::Action::Back,
+            [bx, footer, BUTTON, 20.0],
+            true,
+        );
+        for (fx, key) in [(px, "gui.proceed"), (bx, "gui.back")] {
             ui::button(
                 batch,
                 atlas,
                 fx,
-                fy,
+                footer,
                 BUTTON,
                 20.0,
                 &Text::translate(key, &[]),
                 true,
-                ui::hovered(cursor, fx, fy, BUTTON, 20.0),
+                ui::hovered(cursor, fx, footer, BUTTON, 20.0),
             );
         }
         phases(crate::screen_draw::RenderPhase::Foreground, batch);
     }
 }
 
-/// Two 150-wide buttons `COLUMN_SPACING` apart, centred.
-fn footer_pair(w: f32, h: f32) -> [(f32, f32); 2] {
-    let x = ((w - (BUTTON * 2.0 + COLUMN_SPACING)) / 2.0).trunc();
-    let y = h - 45.0;
-    [(x, y), (x + BUTTON + COLUMN_SPACING, y)]
-}
-/// One centred footer button (`DetailsScreen`'s Back).
-fn footer_single(w: f32, h: f32) -> [(f32, f32); 1] {
-    [(((w - BUTTON) / 2.0).trunc(), h - 45.0)]
+/// `DetailsScreen`'s Back, centred in the footer.
+fn details_back(w: f32, h: f32) -> (f32, f32) {
+    (
+        ((w - BUTTON) / 2.0).trunc(),
+        h - HEADER + ((HEADER - 20.0) / 2.0).trunc(),
+    )
 }

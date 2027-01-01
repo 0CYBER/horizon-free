@@ -795,8 +795,14 @@ impl Title {
         if self.preparing {
             return;
         }
-        if self.confirm_experiments.get_mut().take().is_some() {
-            self.reopen_data_packs = true;
+        if let Some(screen) = self.confirm_experiments.get_mut() {
+            // `DetailsScreen.onClose` goes back to the confirm screen, whose own declines.
+            if screen.details {
+                screen.details = false;
+            } else {
+                *self.confirm_experiments.get_mut() = None;
+                self.reopen_data_packs = true;
+            }
             return;
         }
         if self.experiments.get_mut().take().is_some() {

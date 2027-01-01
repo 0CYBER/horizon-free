@@ -1075,11 +1075,11 @@ fn offer_data_packs_with_a_feature_asks_and_the_confirm_screen_decides() {
     // Back (`onAbort`): the Data Packs screen reopens with the selection
     // it had, the confirm screen is gone.
     let atlas = atlas();
-    // confirm_experiments::footer_pair's Back, for a 480-wide screen
-    // (COLUMN_SPACING is 10).
+    // Back in the grid's last row, for a 480-wide screen (columnSpacing 10). The message is 3 to 5
+    // lines in any font, so this height is on the row.
+    let row = 190.0;
     let back_x = ((480.0_f32 - (150.0 * 2.0 + 10.0)) / 2.0).trunc() + 150.0 + 10.0 + 1.0;
-    f.title
-        .press_rules(&atlas, (back_x, 262.0 - 45.0 + 1.0), (480.0, 262.0));
+    f.title.press_rules(&atlas, (back_x, row), (480.0, 262.0));
     assert!(f.title.confirm_experiments.borrow().is_none());
     assert!(f.title.take_reopen_data_packs());
     assert_eq!(
@@ -1090,10 +1090,26 @@ fn offer_data_packs_with_a_feature_asks_and_the_confirm_screen_decides() {
     // asks for the read.
     f.title
         .offer_data_packs(&f.root, vec!["vanilla".into(), "test_feature".into()]);
+    // Escape on the packs' details goes back to the question.
+    let details = |f: &Fixture| {
+        f.title
+            .confirm_experiments
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .details
+    };
+    assert!(
+        f.title
+            .press_rules(&atlas, (240.0, row - 40.0), (480.0, 262.0))
+    );
+    assert!(details(&f));
+    f.title.escape();
+    assert!(!details(&f));
     // The Proceed button, left of the pair.
     let proceed_x = ((480.0_f32 - (150.0 * 2.0 + 10.0)) / 2.0).trunc() + 1.0;
     f.title
-        .press_rules(&atlas, (proceed_x, 262.0 - 45.0 + 1.0), (480.0, 262.0));
+        .press_rules(&atlas, (proceed_x, row), (480.0, 262.0));
     assert!(f.title.confirm_experiments.borrow().is_none());
     assert!(f.title.preparing());
     assert_eq!(
