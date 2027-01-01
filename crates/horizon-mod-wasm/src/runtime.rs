@@ -252,13 +252,32 @@ pub(crate) fn test_engine() -> Engine {
 pub(crate) fn engine_config() -> wasmtime::Config {
     let mut config = wasmtime::Config::new();
     without_threads(&mut config);
+    // iOS forbids runtime executable code generation (W^X / JIT) on physical
+    // devices; target Pulley bytecode (already compiled into wasmtime).
+    // Physical iOS also rejects Wasmtime's default 4 GiB virtual memory
+    // reservation per linear memory with ENOMEM (os error 12), and Pulley's
+    // interpreter eagerly allocates `max_wasm_stack` per Store (128 MiB x 49
+    // mods OOMs `Store::new`).
+    #[cfg(target_os = "ios")]
+    let max_wasm_stack = 2 * 1024 * 1024;
+    #[cfg(not(target_os = "ios"))]
+    let max_wasm_stack = horizon_guest_stack::GUEST_STACK_BYTES;
+    #[cfg(target_os = "ios")]
+    {
+        config
+            .target("pulley64")
+            .expect("wasmtime pulley64 target is enabled");
+        config.signals_based_traps(false);
+        config.memory_reservation(0);
+        config.memory_guard_size(0);
+        config.memory_reservation_for_growth(1 << 20);
+        config.memory_may_move(true);
+    }
     config.epoch_interruption(ENGINE_CONFIG.1);
-    config.max_wasm_stack(horizon_guest_stack::GUEST_STACK_BYTES);
+    config.max_wasm_stack(max_wasm_stack);
     // Wasmtime validates this bound even for synchronous engines. No async
     // support or fiber execution is enabled by setting its size.
-    config.async_stack_size(
-        horizon_guest_stack::GUEST_STACK_BYTES + horizon_guest_stack::HOST_HEADROOM,
-    );
+    config.async_stack_size(max_wasm_stack + horizon_guest_stack::HOST_HEADROOM);
     config
 }
 

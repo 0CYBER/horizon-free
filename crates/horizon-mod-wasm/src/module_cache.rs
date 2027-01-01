@@ -177,7 +177,9 @@ impl ModuleCache {
         engine: &Engine,
         bytes: &[u8],
     ) -> wasmtime::Result<(Module, Source)> {
-        let child = if cfg!(test) {
+        // iOS forbids spawning child executables from an app sandbox, and the
+        // embedded host has no `--compile-wasm-module` entry point.
+        let child = if cfg!(any(test, target_os = "ios")) {
             None
         } else {
             Some((
