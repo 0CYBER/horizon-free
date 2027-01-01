@@ -405,7 +405,17 @@ impl Title {
                     return Action::None;
                 };
                 match id {
-                    13 => self.edit_world(world.name.clone(), world),
+                    // WorldListEntry.editWorld: a world that can't be accessed isn't edited.
+                    13 => {
+                        match crate::save::SessionLock::acquire(&self.saves.join(&world.folder)) {
+                            Ok(_) => self.edit_world(world.name.clone(), world),
+                            Err(error) => {
+                                log::error!("Failed to access level {}: {error}", world.folder);
+                                self.return_to_list(Some(&world.folder));
+                                self.pending_toast = Some(WorldToast::AccessFailure(world.folder));
+                            }
+                        }
+                    }
                     14 => self.set_mode(Mode::Delete { world }),
                     _ => {
                         let level = Level::read(&self.saves.join(&world.folder));
@@ -508,7 +518,10 @@ impl Title {
                         });
                         return Action::None;
                     }
-                    35 => world_management::rename(&self.saves, &world.folder, &name),
+                    35 => {
+                        self.rename_world(&world.folder, &name);
+                        return Action::None;
+                    }
                     36 => {
                         self.return_to_list(Some(&world.folder));
                         return Action::None;
@@ -517,8 +530,6 @@ impl Title {
                 };
                 if let Err(error) = result {
                     self.failed(error);
-                } else if id == 35 {
-                    self.return_to_list(Some(&world.folder));
                 } else if id == 30 {
                     self.icons.borrow_mut().clear();
                 }

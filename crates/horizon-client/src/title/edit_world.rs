@@ -87,11 +87,18 @@ impl Title {
         if horizon_core::java_character::is_blank(name) {
             return;
         }
-        let folder = world.folder.clone();
-        match world_management::rename(&self.saves, &folder, name) {
-            Ok(()) => self.return_to_list(Some(&folder)),
-            Err(error) => self.failed(error),
+        let (folder, name) = (world.folder.clone(), name.clone());
+        self.rename_world(&folder, &name);
+    }
+
+    /// `EditWorldScreen.onRename`: back to the list either way, with a toast when the name
+    /// could not be saved.
+    pub(super) fn rename_world(&mut self, folder: &str, name: &str) {
+        if let Err(error) = world_management::rename(&self.saves, folder, name) {
+            log::error!("Failed to access world '{folder}': {error}");
+            self.pending_toast = Some(WorldToast::AccessFailure(folder.to_owned()));
         }
+        self.return_to_list(Some(folder));
     }
 
     pub(super) fn draw_adopt_regions(
