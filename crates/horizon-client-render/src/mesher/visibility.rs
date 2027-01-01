@@ -47,8 +47,18 @@ fn visibility_rows(open: &[u16; 256]) -> u64 {
     let mut region = [0u16; 256];
     let mut result = 0u64;
     for start in 0..256 {
-        while unvisited[start] != 0 {
-            let seed = unvisited[start] & unvisited[start].wrapping_neg();
+        // Only a component reaching the section boundary contributes face pairs.
+        // Leave its interior cells available for the flood fill, but never seed
+        // a component from an interior cell alone.
+        let (y, z) = (start >> 4, start & 15);
+        let face_cells = if y == 0 || y == 15 || z == 0 || z == 15 {
+            u16::MAX
+        } else {
+            0x8001
+        };
+        while unvisited[start] & face_cells != 0 {
+            let candidates = unvisited[start] & face_cells;
+            let seed = candidates & candidates.wrapping_neg();
             region[start] = fill_row(seed, unvisited[start]);
             let (mut lo, mut hi) = (start, start);
             loop {

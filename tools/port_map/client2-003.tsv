@@ -29,7 +29,7 @@ TranslucencyPointOfView.equals	inline	crates/horizon-client-render/src/gfx/trans
 TranslucencyPointOfView.hashCode	skip:java		hash for a map key
 VisGraph.setOpaque	inline	crates/horizon-client-render/src/mesher/visibility.rs::solid_rows	mark opaque cells in packed rows
 VisGraph.getIndex	inline	crates/horizon-client-render/src/mesher/visibility.rs::visibility_rows	cell index y<<8 | z<<4 | x in the seen map
-VisGraph.floodFill	inline	crates/horizon-client-render/src/mesher/visibility.rs::visibility_rows	flood fill from each open cell; gap: minor: no shortcut for sections with fewer than 256 opaque cells, which vanilla marks fully visible
+VisGraph.floodFill	inline	crates/horizon-client-render/src/mesher/visibility.rs::visibility_rows	flood fill from each boundary-connected open component; gap: minor: no shortcut for sections with fewer than 256 opaque cells, which vanilla marks fully visible
 VisGraph.addEdges	inline	crates/horizon-client-render/src/mesher/visibility.rs::visibility_rows	the faces of the section a cell touches
 VisGraph.getNeighborIndexAtFace	inline	crates/horizon-client-render/src/mesher/visibility.rs::visibility_rows	the neighbour index inside the section, -1 at its border
 VisibilitySet.add	inline	crates/horizon-client-render/src/mesher/visibility.rs::visibility_rows	sets the bit for each pair of faces an open region touches (bit a*6+b)
