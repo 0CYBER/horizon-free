@@ -1,0 +1,1 @@
+horizon-client game::use_hand::bow_enchantment_tests::bow_draw_consumes_the_arrow_before_the_durability_reward lib daily resources

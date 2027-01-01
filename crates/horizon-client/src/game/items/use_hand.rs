@@ -1027,6 +1027,33 @@ impl Game<'_> {
         };
         let ammo_count = i32::try_from(ammo.count).unwrap_or(i32::MAX);
         let first_empty = ammo_use < 0 || ammo_use > ammo_count;
+        // A data pack can put the bow itself in #minecraft:arrows.
+        let held = self.held().is_some();
+        // Consume ammo before shooting. Bow damage can trigger an
+        // advancement reward that replaces the contents of this slot.
+        if !self.creative
+            && let Some(i) = arrow_slot
+        {
+            let cell = self.stack_in_mut(i);
+            if let Some(s) = cell.as_mut() {
+                if ammo_use > 0 && !first_empty {
+                    s.count = s.count.saturating_sub(ammo_use as u32);
+                    if s.count == 0 {
+                        *cell = None;
+                    }
+                } else if ammo_use < 0 {
+                    // Vanilla's grow(-amount) wraps at i32::MIN and empties the stack.
+                    s.count = if ammo_use == i32::MIN {
+                        0
+                    } else {
+                        s.count.saturating_add(ammo_use.unsigned_abs())
+                    };
+                    if s.count == 0 {
+                        *cell = None;
+                    }
+                }
+            }
+        }
         // Drawn arrows counted arithmetically, not collected first: a
         // data-pack `projectile_count` has no upper bound, and the volley
         // must not allocate (or fill) one entry per arrow before the
@@ -1120,7 +1147,6 @@ impl Game<'_> {
             self.native_entity_shoot_bow(player, &name, projectile, power * 3.0);
             // ProjectileWeaponItem.shoot: one point of wear per arrow, and a
             // bow that breaks mid-volley shoots no more.
-            let held = self.held().is_some();
             self.damage_held(1);
             if held && self.held().is_none() {
                 break;
@@ -1137,35 +1163,6 @@ impl Game<'_> {
         self.audio
             .play("minecraft:entity.arrow.shoot", Some(feet), 1.0, pitch);
         self.award_stat("used", &stack.item, 1);
-        // useAmmo's `split(ammo_use)` settles the source stack for the first
-        // drawn projectile, and nothing for the rest: a positive amount
-        // shrinks the stack by it and an amount over the stack split
-        // nothing, a 0 (creative, Infinity) split nothing either, and a
-        // negative amount's split grew the stack by |amount| — except
-        // i32::MIN, whose wrapping negation in vanilla `grow(-amount)`
-        // stays i32::MIN and empties the stack instead.
-        if !self.creative
-            && let Some(i) = arrow_slot
-        {
-            let cell = self.stack_in_mut(i);
-            if let Some(s) = cell.as_mut() {
-                if ammo_use > 0 && !first_empty {
-                    s.count = s.count.saturating_sub(ammo_use as u32);
-                    if s.count == 0 {
-                        *cell = None;
-                    }
-                } else if ammo_use < 0 {
-                    s.count = if ammo_use == i32::MIN {
-                        0
-                    } else {
-                        s.count.saturating_add(ammo_use.unsigned_abs())
-                    };
-                    if s.count == 0 {
-                        *cell = None;
-                    }
-                }
-            }
-        }
     }
     /// `EnchantmentHelper.processProjectileCount` for `weapon`: the arrows a
     /// shot draws (1, plus Multishot's 2). `ProjectileWeaponItem.draw`
