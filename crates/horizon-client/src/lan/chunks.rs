@@ -1224,10 +1224,10 @@ impl Bodies {
             };
             self.done[i].get_or_init(|| {
                 let body = column.write_body(*shared);
-                // Compression is the other big cost of a column: do it here, on every core,
-                // not on each connection's writer thread.
+                // Warm reusable compressed frames on the encoding threads, not the
+                // connection's writer thread. Private frames stay the writer's work.
                 if !self.later.contains(&i) {
-                    super::conn::precompress(&body);
+                    super::conn::precompress(&body, *shared);
                 }
                 std::sync::Mutex::new(body)
             });

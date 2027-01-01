@@ -131,6 +131,18 @@ impl SharedFrames {
             && cache.pop(chunk_cache::Why::Budget)
         {}
     }
+    /// Whether a writer looks this body up instead of compressing it privately.
+    fn uses_cache(&self, shared: bool) -> bool {
+        shared || !self.adaptive
+    }
+
+    /// Warm only an entry the packet writer can subsequently reuse.
+    fn warm(&self, body: &[u8], threshold: usize, shared: bool) {
+        if self.uses_cache(shared) {
+            let _ = self.contents(body, threshold, shared);
+        }
+    }
+
     /// `frame::contents(body, Some(threshold))`, compressed only when no
     /// connection has sent the same body lately or compresses it now.
     pub(super) fn contents(
@@ -140,7 +152,7 @@ impl SharedFrames {
         shared: bool,
     ) -> horizon_protocol::Result<Arc<[u8]>> {
         let stats = chunk_cache::stats();
-        if self.adaptive && !shared {
+        if !self.uses_cache(shared) {
             // Sent to one connection: nobody else will ask for it.
             let start = Instant::now();
             let contents = horizon_protocol::frame::contents(body, Some(threshold))?;
@@ -248,15 +260,14 @@ impl SharedFrames {
 /// has logged in: what [`precompress`] compresses for.
 pub(super) static REMOTE_THRESHOLD: AtomicI32 = AtomicI32::new(-1);
 
-/// Compress `body` into the shared frames now, on the calling (worker) thread, when a remote
-/// connection has logged in, so the connections' writer threads find it done instead of each
-/// compressing its chunk columns one after another.
-pub(in crate::lan) fn precompress(body: &[u8]) {
+/// Warm a frame on the calling (worker) thread when a compressed remote connection has
+/// logged in and its writer will use the shared frame cache.
+pub(in crate::lan) fn precompress(body: &[u8], shared: bool) {
     let Ok(t) = usize::try_from(REMOTE_THRESHOLD.load(Ordering::Relaxed)) else {
         return;
     };
     if body.len() >= t.max(SHARED_FRAME_MIN) {
-        let _ = SharedFrames::get().contents(body, t, true);
+        SharedFrames::get().warm(body, t, shared);
     }
 }
 
@@ -351,4 +362,42 @@ pub(in crate::lan) fn frame_body_tallied(
         return Ok(());
     }
     frame_body(writer, body, out, shared)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warmup_respects_owned_shared_and_legacy_frame_admission() {
+        let body = vec![42; SHARED_FRAME_MIN + 1];
+        let expected = horizon_protocol::frame::contents(&body, Some(256)).unwrap();
+        let mut adaptive = SharedFrames::new(usize::MAX);
+        adaptive.adaptive = true;
+        adaptive.warm(&body, 256, false);
+        assert_eq!(adaptive.census(), (0, 0));
+        let owned = adaptive.contents(&body, 256, false).unwrap();
+        assert_eq!(&*owned, &*expected);
+        assert_eq!(adaptive.census(), (0, 0));
+
+        adaptive.warm(&body, 256, true);
+        assert_eq!(adaptive.census(), (1, expected.len()));
+        let shared = adaptive.contents(&body, 256, true).unwrap();
+        assert_eq!(&*shared, &*expected);
+        assert_eq!(adaptive.census(), (1, expected.len()));
+        assert!(Arc::ptr_eq(
+            &shared,
+            &adaptive.contents(&body, 256, true).unwrap()
+        ));
+
+        let legacy = SharedFrames::new(usize::MAX);
+        legacy.warm(&body, 256, false);
+        assert_eq!(legacy.census(), (1, expected.len()));
+        let owned = legacy.contents(&body, 256, false).unwrap();
+        assert_eq!(&*owned, &*expected);
+        assert!(Arc::ptr_eq(
+            &owned,
+            &legacy.contents(&body, 256, false).unwrap()
+        ));
+    }
 }
