@@ -284,6 +284,12 @@ impl Game<'_> {
         };
         let fully = outcome.fully_blocked;
         let Some(m) = self.mobs.iter().find(|m| m.id == id) else {
+            // The ender dragon is not one of `mobs`. It holds no weapon to disable a shield with.
+            if let Some(d) = self.dragon.get(id) {
+                let dragon = ([d.position.x, d.position.z], 0.0);
+                let blocked = outcome.blocked;
+                self.blocked_by_attacker(&component, dragon, fully, at, source, attack, blocked);
+            }
             return;
         };
         let (mx, mz) = (m.position.x, m.position.z);

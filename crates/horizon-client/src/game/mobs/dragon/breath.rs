@@ -191,7 +191,7 @@ impl Game<'_> {
                 .map(|m| (m.id, m.bounds(), m.position))
                 .collect()
         };
-        let mut harmed: Vec<(FightWho, f32)> = Vec::new();
+        let mut harmed: Vec<(FightWho, f32, [f64; 3])> = Vec::new();
         let mut harmed_mobs: Vec<(u32, i32, [f64; 3])> = Vec::new();
         let ticking = self.entity_ticking_area();
         let mut clouds = self.breath_clouds.lift();
@@ -247,7 +247,7 @@ impl Game<'_> {
                 );
             for victim in breath_victims(c.age, &mut c.victims, inside) {
                 match victim {
-                    Victim::Player(who) => harmed.push((who, amount)),
+                    Victim::Player(who) => harmed.push((who, amount, c.at)),
                     Victim::Mob(id) => harmed_mobs.push((id, i32::from(!c.from_dragon), c.at)),
                 }
             }
@@ -255,9 +255,15 @@ impl Game<'_> {
         });
         self.breath_clouds
             .restore(clouds, horizon_client::join_seq::RestoreOrder::SpawnsFirst);
-        for (who, amount) in harmed {
+        for (who, amount, at) in harmed {
+            let cloud = horizon_client::health::Attack {
+                position: Some(at),
+                ..Default::default()
+            };
             self.as_fight_player(who, |g| {
-                g.dragon_hurts_player("minecraft:indirect_magic", amount);
+                g.with_attack(cloud, |g| {
+                    g.dragon_hurts_player("minecraft:indirect_magic", amount);
+                });
             });
         }
         for (id, amplifier, at) in harmed_mobs {

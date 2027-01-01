@@ -754,34 +754,13 @@ impl Game<'_> {
         self.give_player_effect("minecraft:wither", 40, 0);
     }
     pub(in crate::game) fn hurt_player_by(&mut self, damage_type: &str, amount: f32) {
-        self.hurt_player_caused_by(damage_type, amount, None);
-    }
-    /// [`Self::hurt_player_by`] with the living non-player that caused the damage
-    /// (`DamageSource.getEntity`), when there is one: the difficulty then scales it
-    /// (`DamageSource.scalesWithDifficulty`).
-    pub(in crate::game) fn hurt_player_caused_by(
-        &mut self,
-        damage_type: &str,
-        amount: f32,
-        cause: Option<u32>,
-    ) {
         let attack = self.current_attack();
         let events_before = self.player.as_ref().map_or(0, |p| p.events.len());
         let source = self.health_resources.damage.id(damage_type);
         if self.player.is_some()
             && let Some(id) = source
         {
-            let causing = cause.map_or(0, |id| id as i32);
-            let _ = self.hurt_player_equipment(
-                id,
-                amount,
-                None,
-                cause.is_some(),
-                causing,
-                false,
-                &attack,
-                None,
-            );
+            let _ = self.hurt_player_equipment(id, amount, None, false, 0, false, &attack, None);
         }
         let recorded = self
             .player

@@ -1235,13 +1235,83 @@ impl Game<'_> {
     fn dragon_hurts_player(&mut self, damage_type: &str, amount: f32) {
         let dragon = self.dragon.as_ref().map(|d| d.id);
         self.note_dragon_attacker(damage_type);
-        self.hurt_player_caused_by(damage_type, amount, dragon);
+        self.dragon_hits_player(damage_type, amount);
         // EnderDragon.hurt(List) runs effects even when hurtServer refused.
         // The breath cloud's indirect magic never runs them.
         if damage_type == "minecraft:mob_attack"
             && let Some(id) = dragon
         {
             self.thorns(id);
+        }
+    }
+    /// `LivingEntity.hurtServer` of the player in place by the active dragon: the
+    /// shield, the damage, then `dealDefaultKnockback`, away from the dragon or from
+    /// the breath cloud at the running attack's position.
+    fn dragon_hits_player(&mut self, damage_type: &str, amount: f32) {
+        let dragon = self.dragon.as_ref().map(|d| (d.id, d.position));
+        let causing = dragon.map_or(0, |(id, _)| id as i32);
+        let contact = damage_type == "minecraft:mob_attack";
+        let mut attack = self.current_attack();
+        attack.attacker = causing;
+        if contact {
+            attack.position = dragon.map(|(_, at)| [at.x, at.y, at.z]);
+        }
+        let from = attack.position;
+        let Some(id) = self.health_resources.damage.id(damage_type) else {
+            return;
+        };
+        let blocking = self.player_blocking(from, damage_type, false);
+        let before = self
+            .player
+            .as_mut()
+            .map(|p| (p.velocity, std::mem::take(&mut p.health.sync_velocity)));
+        let events_before = self.player.as_ref().map_or(0, |p| p.events.len());
+        let outcome = self
+            .hurt_player_equipment(
+                id,
+                amount,
+                blocking,
+                dragon.is_some(),
+                causing,
+                false,
+                &attack,
+                None,
+            )
+            .unwrap_or_default();
+        let recorded = self
+            .player
+            .as_ref()
+            .is_some_and(|p| super::combat::hit_recorded(p.events.get(events_before..), Some(id)));
+        self.combat.finish_hit(damage_type, recorded);
+        let source = HurtSource {
+            damage_type,
+            causing,
+            direct: if contact { causing } else { 0 },
+            position: from,
+        };
+        // `blockUsingItem` asks for a living direct entity, which a cloud isn't.
+        let attacker = dragon.map(|(id, _)| id);
+        self.after_block(outcome, (attacker, !contact), source, &attack);
+        if outcome.knockback
+            && let Some(p) = self.player.as_mut()
+        {
+            let (xd, zd) = from.map_or((0.0, 0.0), |from| {
+                (from[0] - p.position.x, from[2] - p.position.z)
+            });
+            if outcome.blocked <= 0.0 {
+                p.health.indicate_damage(xd, zd, self.yaw);
+            }
+            self.knock_back_player(f64::from(0.4_f32), xd, zd, source, &attack, amount);
+        }
+        // `blockedByItem` pulls the player even when the cooldown then refuses the hit, but
+        // without `markHurt` their client, which moves them, is not told.
+        if let Some((velocity, marked)) = before
+            && let Some(p) = self.player.as_mut()
+        {
+            if !p.health.sync_velocity {
+                p.velocity = velocity;
+            }
+            p.health.sync_velocity |= marked;
         }
     }
     /// The causing entity of the dragon's next `damage_type` damage, for the

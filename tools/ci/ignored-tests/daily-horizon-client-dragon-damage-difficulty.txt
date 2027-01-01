@@ -1,2 +1,4 @@
 # The dragon's contacts and breath scale with the difficulty for the host and guests, using prepared vanilla resources.
 horizon-client game::dragon::wing_push_tests::the_dragons_hits_on_players_scale_with_the_difficulty lib daily resources
+# A shield stops the contacts, and what lands knocks back 0.4, for the host and guests.
+horizon-client game::dragon::wing_push_tests::the_dragons_hits_meet_the_shield_and_knock_back lib daily resources

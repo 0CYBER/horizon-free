@@ -3,6 +3,20 @@ use crate::game::native_entity_refs::tests::with_game;
 use horizon_client::{items::ItemStack, motion::PlayerMotion};
 use horizon_core::geometry::Vec3;
 
+/// `LivingEntity.DEFAULT_KNOCKBACK`.
+const KNOCKBACK: f64 = 0.4_f32 as f64;
+fn dragon_at(at: Vec3) -> super::Dragon {
+    let mut dragon = super::Dragon::new(at, 0.0, 1);
+    dragon.id = 900;
+    dragon
+}
+/// The velocity an airborne player keeps of a landed wing hit, the dragon standing east of them:
+/// the wing's push, then `LivingEntity.knockback` halving what is there and adding 0.4 away.
+fn winged(before: Vec3, push: Vec3) -> Vec3 {
+    let v = before.add_vector(push);
+    Vec3::new(v.x / 2.0 - KNOCKBACK, v.y, v.z / 2.0)
+}
+
 #[test]
 #[ignore = "daily"]
 fn wing_contacts_restore_motion_and_sync_only_when_hurt_is_refused() {
@@ -12,11 +26,12 @@ fn wing_contacts_restore_motion_and_sync_only_when_hurt_is_refused() {
         let push = Vec3::new(0.5, f64::from(0.2_f32), -0.25);
         g.player = Some(PlayerMotion::new(g.motion, Vec3::new(30.0, 64.0, 0.5)).unwrap());
         g.player.as_mut().unwrap().velocity = initial;
+        g.dragon.replace(dragon_at(Vec3::new(34.0, 64.0, 0.5)));
         g.armor[1] = Some(ItemStack::new("minecraft:leather_chestplate", 1));
         g.dragon_wing_knock_back(push, false, true);
         let p = g.player.as_ref().unwrap();
         assert_eq!(p.health.health(), 15.0);
-        assert_eq!(p.velocity, initial.add_vector(push));
+        assert_eq!(p.velocity, winged(initial, push));
         assert!(p.health.sync_velocity);
         assert_eq!(g.armor[1].as_ref().unwrap().damage, 1);
 
@@ -25,7 +40,7 @@ fn wing_contacts_restore_motion_and_sync_only_when_hurt_is_refused() {
         g.dragon_wing_knock_back(push, false, true);
         let p = g.player.as_ref().unwrap();
         assert_eq!(p.health.health(), 15.0);
-        assert_eq!(p.velocity, initial.add_vector(push));
+        assert_eq!(p.velocity, winged(initial, push));
         assert!(!p.health.sync_velocity);
         assert_eq!(g.armor[1].as_ref().unwrap().damage, 1);
 
@@ -34,7 +49,7 @@ fn wing_contacts_restore_motion_and_sync_only_when_hurt_is_refused() {
         g.dragon_wing_knock_back(push, true, true);
         let p = g.player.as_ref().unwrap();
         assert_eq!(p.health.health(), 15.0);
-        assert_eq!(p.velocity, initial.add_vector(push));
+        assert_eq!(p.velocity, winged(initial, push));
         assert!(p.health.sync_velocity);
         assert_eq!(g.armor[1].as_ref().unwrap().damage, 1);
 
@@ -47,7 +62,7 @@ fn wing_contacts_restore_motion_and_sync_only_when_hurt_is_refused() {
         g.dragon_wing_knock_back(push, false, true);
         let p = g.player.as_ref().unwrap();
         assert_eq!(p.health.health(), 10.0);
-        assert_eq!(p.velocity, initial.add_vector(push).add_vector(push));
+        assert_eq!(p.velocity, winged(winged(initial, push), push));
         assert!(p.health.sync_velocity);
         assert_eq!(g.armor[1].as_ref().unwrap().damage, 2);
 
@@ -61,7 +76,7 @@ fn wing_contacts_restore_motion_and_sync_only_when_hurt_is_refused() {
         g.dragon_wing_knock_back(push, false, true);
         let p = g.player.as_ref().unwrap();
         assert_eq!(p.health.health(), 10.0);
-        assert_eq!(p.velocity, initial.add_vector(push).add_vector(push));
+        assert_eq!(p.velocity, winged(winged(initial, push), push));
         assert!(!p.health.sync_velocity);
         assert_eq!(g.armor[1].as_ref().unwrap().damage, 2);
     });
@@ -78,9 +93,7 @@ fn a_shield_faces_the_dragons_origin_not_the_wing_push() {
         g.selected = 0;
         g.using = Some((0, 20));
         g.yaw = 0.0;
-        let mut dragon = super::Dragon::new(Vec3::new(0.0, 0.0, 4.0), 0.0, 1);
-        dragon.id = 900;
-        g.dragon.replace(dragon);
+        g.dragon.replace(dragon_at(Vec3::new(0.0, 0.0, 4.0)));
         assert!(
             g.player_blocking(Some([0.0, 0.0, 4.0]), "minecraft:mob_attack", false)
                 .is_some()
@@ -110,6 +123,7 @@ fn a_team_protected_player_is_pushed_but_not_hurt_by_a_wing() {
         let push = Vec3::new(0.5, f64::from(0.2_f32), -0.25);
         g.player = Some(PlayerMotion::new(g.motion, Vec3::new(30.0, 64.0, 0.5)).unwrap());
         g.player.as_mut().unwrap().velocity = initial;
+        g.dragon.replace(dragon_at(Vec3::new(34.0, 64.0, 0.5)));
         g.armor[1] = Some(ItemStack::new("minecraft:leather_chestplate", 1));
         g.dragon_wing_knock_back(push, false, false);
         let p = g.player.as_ref().unwrap();
@@ -121,7 +135,7 @@ fn a_team_protected_player_is_pushed_but_not_hurt_by_a_wing() {
         g.dragon_wing_knock_back(push, false, true);
         let p = g.player.as_ref().unwrap();
         assert_eq!(p.health.health(), 15.0);
-        assert_eq!(p.velocity, initial.add_vector(push).add_vector(push));
+        assert_eq!(p.velocity, winged(initial.add_vector(push), push));
         assert!(p.health.sync_velocity);
         assert_eq!(g.armor[1].as_ref().unwrap().damage, 1);
     });
@@ -209,15 +223,18 @@ fn the_dragons_hits_on_players_scale_with_the_difficulty() {
         ] {
             g.world.health_rules.difficulty = difficulty;
             for who in [FightWho::Host, FightWho::Guest(12)] {
-                let mut dragon = super::Dragon::new(Vec3::new(3.0, 64.0, 9.0), 0.0, 1);
-                dragon.id = 900;
-                g.dragon.replace(dragon);
+                g.dragon.replace(dragon_at(Vec3::new(3.0, 64.0, 9.0)));
                 assert_eq!(
                     blow(g, who, head).0,
                     by_head,
                     "head, {who:?}, {difficulty:?}"
                 );
-                let pushed = if by_wing > 0.0 { PUSH } else { Vec3::ZERO };
+                // Half the wing's push, then 0.4 away from the dragon to the south.
+                let pushed = if by_wing > 0.0 {
+                    Vec3::new(0.25, 0.25, -0.125 - KNOCKBACK)
+                } else {
+                    Vec3::ZERO
+                };
                 assert_eq!(
                     blow(g, who, wing),
                     (by_wing, pushed),
@@ -236,5 +253,125 @@ fn the_dragons_hits_on_players_scale_with_the_difficulty() {
                 );
             }
         }
+    });
+}
+
+/// `LivingEntity.hurtServer` of the dragon's hits: a shield raised towards the dragon stops its
+/// contacts, never its breath (`#bypasses_shield`), and what lands knocks the player 0.4 away from
+/// the dragon, or from the breath's cloud (`dealDefaultKnockback`).
+#[test]
+#[ignore = "daily"]
+fn the_dragons_hits_meet_the_shield_and_knock_back() {
+    use super::{Breath, FightWho};
+    use crate::game::Game;
+
+    const AT: Vec3 = Vec3::new(3.0, 64.0, 5.0);
+    /// Health lost, the velocity left, whether the player is sent it, and the shield's wear.
+    type Left = (f32, Vec3, bool, u32);
+    fn ready(g: &mut Game<'_>, ground: bool, held: Option<&ItemStack>, yaw: f32) {
+        g.creative = false;
+        let fresh = PlayerMotion::new(g.motion, AT).unwrap();
+        let p = g.player.as_mut().unwrap();
+        p.health = fresh.health;
+        p.velocity = Vec3::ZERO;
+        p.ground.on_ground = ground;
+        g.selected = 0;
+        g.inventory[0] = held.cloned();
+        g.using = held.map(|_| (0, 20));
+        g.yaw = yaw;
+    }
+    fn left(g: &Game<'_>) -> Left {
+        let p = g.player.as_ref().unwrap();
+        let wear = g.inventory[0].as_ref().map_or(0, |s| s.damage);
+        let lost = 20.0 - p.health.health();
+        (lost, p.velocity, p.health.sync_velocity, wear)
+    }
+    let head = |g: &mut Game<'_>| g.dragon_hurts_player("minecraft:mob_attack", 10.0);
+
+    let shield = ItemStack::new("minecraft:shield", 1);
+    // Stops half of what comes from the front.
+    let mut half = shield.clone();
+    half.data_mut().other.push((
+        "minecraft:blocks_attacks".into(),
+        horizon_client_core::scoreboard::json_to_tag(&serde_json::json!({
+            "damage_reductions": [{"base": 0.0, "factor": 0.5}],
+            "item_damage": {"threshold": 100.0, "base": 0.0, "factor": 0.0},
+        })),
+    ));
+    let away = Vec3::new(0.0, 0.0, -KNOCKBACK);
+    // `blockedByItem` pulls 0.5 towards the dragon, which the 0.4 away then halves.
+    let halved = Vec3::new(0.0, 0.0, 0.25 - KNOCKBACK);
+    crate::game::native_guest_turn_tests::with_guests(|g| {
+        g.player = Some(PlayerMotion::new(g.motion, AT).unwrap());
+        // Loaded: nothing hurts a player whose client is still loading.
+        let hub = &mut g.lan.as_mut().unwrap().hub;
+        hub.update_guest(12, |guest| guest.load_timeout = 0)
+            .unwrap();
+        g.dragon.replace(dragon_at(Vec3::new(3.0, 64.0, 9.0)));
+        for who in [FightWho::Host, FightWho::Guest(12)] {
+            // South (yaw 0) is towards the dragon. The shield wears by floor(1 + 10).
+            for (case, ground, held, yaw, expected) in [
+                ("bare", false, None, 0.0, (10.0, away, true, 0)),
+                (
+                    "on the ground",
+                    true,
+                    None,
+                    0.0,
+                    (10.0, Vec3::new(0.0, 0.4, -KNOCKBACK), true, 0),
+                ),
+                (
+                    "blocked",
+                    false,
+                    Some(&shield),
+                    0.0,
+                    (0.0, Vec3::ZERO, false, 11),
+                ),
+                (
+                    "from behind",
+                    false,
+                    Some(&shield),
+                    180.0,
+                    (10.0, away, true, 0),
+                ),
+                ("halved", false, Some(&half), 0.0, (5.0, halved, true, 0)),
+            ] {
+                let mut seen = None;
+                g.as_fight_player(who, |g| {
+                    ready(g, ground, held, yaw);
+                    head(g);
+                    let first = left(g);
+                    // The neck's hit right after is refused in the cooldown: it wears the shield
+                    // again, but the player is sent no velocity, so it doesn't move them, not even
+                    // by the pull of an item that stops only half.
+                    g.player.as_mut().unwrap().health.sync_velocity = false;
+                    head(g);
+                    let refused = (first.0, first.1, false, 2 * first.3);
+                    assert_eq!(left(g), refused, "{case}, refused, {who:?}");
+                    seen = Some(first);
+                });
+                assert_eq!(seen, Some(expected), "{case}, {who:?}");
+            }
+        }
+
+        // A fireball's cloud a block to the west, in front of the shield, one tick before its
+        // five-tick check.
+        ready(g, false, Some(&shield), 90.0);
+        g.breath_clouds.clear();
+        g.breath_clouds.push(Breath {
+            attachment_lifetime: Default::default(),
+            join: Default::default(),
+            id: 901,
+            at: [2.0, 64.0, 5.0],
+            motion: [0.0; 3],
+            radius: 3.0,
+            age: 19,
+            duration: 600,
+            from_dragon: false,
+            victims: Vec::new(),
+            potion: None,
+        });
+        g.begin_ordered_ticks();
+        g.tick_breath();
+        assert_eq!(left(g), (6.0, Vec3::new(KNOCKBACK, 0.0, 0.0), true, 0));
     });
 }

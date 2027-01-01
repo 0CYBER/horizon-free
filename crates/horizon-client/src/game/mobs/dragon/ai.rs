@@ -1098,43 +1098,7 @@ impl Game<'_> {
             before
         });
         if hurts {
-            let origin = self
-                .dragon
-                .as_ref()
-                .map(|d| [d.position.x, d.position.y, d.position.z]);
-            let blocking = self.player_blocking(origin, "minecraft:mob_attack", false);
-            let attack = self.current_attack();
-            let causing = self.dragon.as_ref().map_or(0, |d| d.id as i32);
-            let living_cause = self.dragon.is_some();
-            let events_before = self.player.as_ref().map_or(0, |p| p.events.len());
-            if let Some(id) = self.health_resources.damage.id("minecraft:mob_attack")
-                && let Ok(outcome) = self.hurt_player_equipment(
-                    id,
-                    5.0,
-                    blocking,
-                    living_cause,
-                    causing,
-                    false,
-                    &attack,
-                    None,
-                )
-            {
-                let recorded = self.player.as_ref().is_some_and(|p| {
-                    super::combat::hit_recorded(p.events.get(events_before..), Some(id))
-                });
-                self.combat.finish_hit("minecraft:mob_attack", recorded);
-                self.after_block(
-                    outcome,
-                    (self.dragon.as_ref().map(|d| d.id), false),
-                    HurtSource {
-                        damage_type: "minecraft:mob_attack",
-                        causing,
-                        direct: causing,
-                        position: origin,
-                    },
-                    &attack,
-                );
-            }
+            self.dragon_hits_player("minecraft:mob_attack", 5.0);
         }
         if let Some((velocity, marked)) = before
             && let Some(p) = self.player.as_mut()

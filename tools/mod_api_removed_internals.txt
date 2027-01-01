@@ -14,6 +14,8 @@ horizon_client::game::creative_screen::NarratedCell::plain  kind=field  #32712
 horizon_client::game::creative_screen::NarratedCell::position  kind=field  #32712
 # Display frames now use the entity view angles so only yaw wraps.
 horizon_client::game::text_displays::angle  kind=fn  #31633
+# The dragon's hits share dragon_hits_player; hurt_player_by is again the source without a cause.
+horizon_client::game::creatures::Game<'_>::hurt_player_caused_by  kind=method  #32757
 # The server icon's size is read where the status icon is chosen: lan::status_icon.
 horizon_client::game::dedicated::png_size  kind=fn  #32685
 # Runtime layout combinations are now owned snapshots, not permanently leaked tables.
