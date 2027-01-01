@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     fast_hash::{FxHashMap, FxHashSet},
-    lod::{Column, Span, Surface},
+    lod::{Column, Span, Surface, packed_columns::PackedColumns},
     streaming::LodDetail,
 };
 use horizon_world::{
@@ -571,7 +571,7 @@ fn fill_under_surface(column: &mut Column, fluid: impl Fn(BlockStateId) -> bool)
 /// used to evaluate the lattice first and throw all of it away in the per-cell
 /// cache check below.
 fn cached_grid(
-    cache: &FxHashMap<(i32, i32), Arc<[Column; 256]>>,
+    cache: &FxHashMap<(i32, i32), PackedColumns>,
     x: i32,
     z: i32,
     width: i32,
@@ -580,20 +580,32 @@ fn cached_grid(
     if width > 16 || cache.is_empty() {
         return None;
     }
-    let mut columns = Vec::with_capacity(side * side);
-    for dz in 0..side {
-        for dx in 0..side {
-            let (wx, wz) = (x + dx as i32 * width, z + dz as i32 * width);
-            let cached = cache.get(&(wx >> 4, wz >> 4))?;
-            columns.push(Column::reduced(
-                cached,
-                (wx & 15) as usize,
-                (wz & 15) as usize,
-                width as usize,
-            ));
-        }
+    let at = |cell: usize| {
+        (
+            x + (cell % side) as i32 * width,
+            z + (cell / side) as i32 * width,
+        )
+    };
+    let chunk = |cell: usize| {
+        let (wx, wz) = at(cell);
+        (wx >> 4, wz >> 4)
+    };
+    if !(0..side * side).all(|cell| cache.contains_key(&chunk(cell))) {
+        return None;
     }
-    Some(columns)
+    let mut unpacked = FxHashMap::default();
+    let reduced = |cell: usize| {
+        let (wx, wz) = at(cell);
+        let key = chunk(cell);
+        let columns = unpacked.entry(key).or_insert_with(|| cache[&key].unpack());
+        Column::reduced(
+            columns,
+            (wx & 15) as usize,
+            (wz & 15) as usize,
+            width as usize,
+        )
+    };
+    Some((0..side * side).map(reduced).collect())
 }
 
 pub(super) struct VanillaLodSampler {
@@ -604,7 +616,9 @@ pub(super) struct VanillaLodSampler {
     islands: EndIslands,
     /// Grass under snow, whose sides are white at the top.
     snowy_grass: Option<BlockStateId>,
-    cache: FxHashMap<(i32, i32), Arc<[Column; 256]>>,
+    /// Generated chunks, to answer for again without generating them: only the sampler with the
+    /// builder fills it, the sampling threads' stay empty.
+    cache: FxHashMap<(i32, i32), PackedColumns>,
     order: VecDeque<(i32, i32)>,
     details: Vec<LodDetail>,
     /// Reduced far detail: `lod_grid` approximates wide cells.
@@ -660,7 +674,7 @@ impl LodSampler for VanillaLodSampler {
         let mut missing = Vec::new();
         for &key in chunks {
             if let Some(columns) = self.cache.get(&key) {
-                self.details.push((key, columns.clone()));
+                self.details.push((key, columns.unpack()));
             } else {
                 missing.push(key);
             }
@@ -677,7 +691,7 @@ impl LodSampler for VanillaLodSampler {
             if !self.cache.contains_key(&key) {
                 self.order.push_back(key);
             }
-            self.cache.insert(key, columns.clone());
+            self.cache.insert(key, PackedColumns::new(&columns));
             self.details.push((key, columns));
         }
         // Also with nothing new: the limit shrinks when the machine runs short of memory.
@@ -708,7 +722,7 @@ impl LodSampler for VanillaLodSampler {
             && let Some(columns) = self.cache.get(&(x >> 4, z >> 4))
         {
             return Column::reduced(
-                columns,
+                &columns.unpack(),
                 (x & 15) as usize,
                 (z & 15) as usize,
                 width as usize,
@@ -731,6 +745,7 @@ impl LodSampler for VanillaLodSampler {
                     return vec![Column::default(); side * side];
                 }
             };
+        let mut unpacked = FxHashMap::default();
         samples
             .into_iter()
             .enumerate()
@@ -739,11 +754,12 @@ impl LodSampler for VanillaLodSampler {
                     x + (index % side) as i32 * width,
                     z + (index / side) as i32 * width,
                 );
+                let key = (wx >> 4, wz >> 4);
                 if width <= 16
-                    && let Some(columns) = self.cache.get(&(wx >> 4, wz >> 4))
+                    && let Some(columns) = self.cache.get(&key)
                 {
                     return Column::reduced(
-                        columns,
+                        unpacked.entry(key).or_insert_with(|| columns.unpack()),
                         (wx & 15) as usize,
                         (wz & 15) as usize,
                         width as usize,
@@ -833,7 +849,7 @@ mod tests {
     /// old override produced, including negative chunk coordinates.
     #[test]
     fn cached_grid_equals_each_cells_reduction() {
-        let mut cache: FxHashMap<(i32, i32), Arc<[Column; 256]>> = FxHashMap::default();
+        let mut cache: FxHashMap<(i32, i32), PackedColumns> = FxHashMap::default();
         let columns: Arc<[Column; 256]> = Arc::new(std::array::from_fn(|i| {
             Column::from_surface(Some(Surface {
                 height: 60 + i as i32 % 8,
@@ -842,8 +858,8 @@ mod tests {
                 biome: 0,
             }))
         }));
-        cache.insert((0, 0), columns.clone());
-        cache.insert((-1, -1), columns.clone());
+        cache.insert((0, 0), PackedColumns::new(&columns));
+        cache.insert((-1, -1), PackedColumns::new(&columns));
         for (x, z) in [(0, 0), (4, 4), (8, 8), (-8, -8), (-16, -16)] {
             let fast = cached_grid(&cache, x, z, 4, 2)
                 .unwrap_or_else(|| panic!("inside cached chunks at {x},{z}"));
@@ -1395,10 +1411,7 @@ mod tests {
         }
         sampler.request_detail(&[key], [-1024, 0]);
         let cached = sampler.drain_details();
-        assert!(
-            Arc::ptr_eq(&cached[0].1, &generated),
-            "reuses completed compact data"
-        );
+        assert!(cached[0].1 == generated, "the chunk kept, as it was made");
         drop(sampler);
         let mut worker = terrain.generator.worker();
         let started = std::time::Instant::now();

@@ -15,6 +15,7 @@ mod mesh;
 #[cfg(test)]
 pub(crate) use mesh::{far_look, far_top_vertex};
 pub mod packed;
+pub mod packed_columns;
 mod plan;
 mod samples;
 mod scheduling;
