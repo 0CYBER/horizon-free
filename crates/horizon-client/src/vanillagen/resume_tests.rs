@@ -86,6 +86,11 @@ fn a_resumed_proto_chunk_is_the_regenerated_one() {
         std::env::var("HORIZON_RESUME_SIDE").map_or(5, |v| v.parse().expect("a side"));
     let tables = Arc::new(SaveTables::new(&assets));
     let (mut seen, mut changed_on_disk) = (std::collections::BTreeSet::new(), 0);
+    // A data pack's build range, and a vanilla dimension's blocks and biomes in it.
+    let pack_shape = |base: crate::chunk::LevelShape, min_y, height| {
+        let (sky, ceiling) = (base.sky_light, base.has_ceiling);
+        crate::chunk::LevelShape::new(min_y, height, height, sky, ceiling).expect("a range")
+    };
     for (dimension, shape, origin) in [
         (
             "minecraft:overworld",
@@ -98,7 +103,27 @@ fn a_resumed_proto_chunk_is_the_regenerated_one() {
             (40, 7),
         ),
         ("minecraft:the_end", crate::chunk::LevelShape::END, (70, -2)),
+        ("minecraft:the_end", crate::chunk::LevelShape::END, (-2, 0)),
+        (
+            "minecraft:overworld",
+            pack_shape(crate::chunk::LevelShape::OVERWORLD, -32, 288),
+            (-3, -3),
+        ),
+        (
+            "minecraft:the_nether",
+            pack_shape(crate::chunk::LevelShape::NETHER, 32, 128),
+            (40, 7),
+        ),
+        (
+            "minecraft:the_end",
+            pack_shape(crate::chunk::LevelShape::END, -128, 512),
+            (-2, 0),
+        ),
     ] {
+        let mut overrides = WorldgenOverrides::default();
+        let range = serde_json::json!({"min_y": shape.min_y, "height": shape.height});
+        let types = horizon_world::worldgen::overrides::DIMENSION_TYPES;
+        overrides.set(types, dimension, range.to_string());
         // Placing a structure piece changes it (a mineshaft corridor places its spawner once), and
         // a generator keeps its pieces: each way of loading gets its own, as after a restart.
         let new_terrain = || {
@@ -111,7 +136,7 @@ fn a_resumed_proto_chunk_is_the_regenerated_one() {
                         biomes: &biomes,
                         item_data: &item_data,
                     },
-                    &WorldgenOverrides::default(),
+                    &overrides,
                     12345,
                     WorldGen::preset_from_settings(None),
                     dimension,
@@ -123,6 +148,7 @@ fn a_resumed_proto_chunk_is_the_regenerated_one() {
             )
         };
         let [terrain, old, new] = [new_terrain(), new_terrain(), new_terrain()];
+        assert_eq!(terrain.generator.level(), (shape.min_y, shape.height));
         let folder = tempfile::tempdir().expect("folder");
         let save = Arc::new(SaveDir::new(folder.path().into(), shape));
         let _ = save.tables.set(tables.clone());
@@ -133,7 +159,7 @@ fn a_resumed_proto_chunk_is_the_regenerated_one() {
             biomes: biomes.clone(),
         };
         let generator = persistent(&terrain);
-        let mut worker = generator.worker();
+        let mut fresh_worker = generator.worker();
         let at: Vec<(i32, i32)> = (0..side * side)
             .map(|i| (origin.0 + (i % side) as i32, origin.1 + (i / side) as i32))
             .collect();
@@ -142,11 +168,11 @@ fn a_resumed_proto_chunk_is_the_regenerated_one() {
         // undecorated ones beside it hold what their neighbours' features wrote into them.
         let mut grid: Vec<Option<Proto>> = at
             .iter()
-            .map(|&(x, z)| Some(terrain.proto(&mut worker, x, z)))
+            .map(|&(x, z)| Some(terrain.proto(&mut fresh_worker, x, z)))
             .collect();
         for z in 1..side - 1 {
             for x in 1..side / 2 {
-                decorate(&terrain, &mut worker, &mut grid, side, (x, z));
+                decorate(&terrain, &mut fresh_worker, &mut grid, side, (x, z));
             }
         }
         let protos: Vec<&Proto> = grid.iter().flatten().collect();
@@ -184,15 +210,61 @@ fn a_resumed_proto_chunk_is_the_regenerated_one() {
             let got = record(&new, &resumed[i]);
             assert_eq!(got, expected, "{dimension} {x} {z}");
             collect_strings(&got.tag, &mut seen);
-            // Outside the Overworld a loaded record's noise biomes come back shifted by the level's
-            // offset on either path, so only the Overworld's is the stored one again.
-            if dimension == "minecraft:overworld" {
-                let stored = save.read_record("region", x, z).expect("record");
-                changed_on_disk += usize::from(got != stored);
+            let stored = save.read_record("region", x, z).expect("record");
+            changed_on_disk += usize::from(got != stored);
+            // Builds of December 2026 saved the biomes of a chunk they had loaded too high, and
+            // higher again each time: from the level's floor, counted from the column's.
+            let moved = (shape.min_y - shape.column().min_y()) as usize / 16;
+            let all = shape.section_count().checked_div(moved);
+            for times in all.into_iter().flat_map(|all| [1, 2, all]) {
+                let mut saved = save
+                    .load_proto(x, z, &assets.registry, &biomes)
+                    .expect("saved proto chunk");
+                let noise = saved.noise_biomes.as_mut().expect("noise biomes");
+                let filler = PalettedContainer::new(BIOME_STRATEGY, 0);
+                noise.splice(0..0, vec![filler; moved * times]);
+                noise.truncate(shape.section_count());
+                // The same noise biomes under block biomes made from them, by a generator since
+                // replaced: nothing to repair.
+                let sound = noise.clone();
+                let mut replaced = save
+                    .load_proto(x, z, &assets.registry, &biomes)
+                    .expect("saved proto chunk");
+                replaced.noise_biomes = Some(sound.clone());
+                let above = (shape.min_y - replaced.column.min_y()) as usize / 16;
+                let sections = replaced.column.sections.iter_mut().skip(above);
+                for (section, noise) in sections.zip(&sound) {
+                    Arc::make_mut(section).biomes =
+                        PalettedContainer::new(BLOCK_BIOME_STRATEGY, noise.get(0));
+                }
+                let mut proto = new
+                    .resume_proto(&mut new_worker, &replaced)
+                    .expect("resumed");
+                new.restore_proto(&mut proto, replaced);
+                let kept = new.saved_proto(&proto).expect("saved form").noise_biomes;
+                assert_eq!(kept, Some(sound), "{dimension} {x} {z}, {times}");
+                let mut proto = new.resume_proto(&mut new_worker, &saved).expect("resumed");
+                new.restore_proto(&mut proto, saved);
+                let repaired = record(&new, &Some(proto));
+                assert_eq!(repaired, stored, "{dimension} {x} {z}, moved {times} times");
             }
+            // Biomes the generator no longer makes stay, over the same filler too.
+            let mut saved = save
+                .load_proto(x, z, &assets.registry, &biomes)
+                .expect("saved proto chunk");
+            let gone = biomes.saved_id("test:gone").into();
+            let noise: Vec<_> = (0..shape.section_count())
+                .map(|i| PalettedContainer::new(BIOME_STRATEGY, if i < moved { 0 } else { gone }))
+                .collect();
+            saved.noise_biomes = Some(noise.clone());
+            let mut proto = new.resume_proto(&mut new_worker, &saved).expect("resumed");
+            new.restore_proto(&mut proto, saved);
+            let kept = new.saved_proto(&proto).expect("saved form").noise_biomes;
+            assert_eq!(kept, Some(noise), "{dimension} {x} {z}");
         }
         for z in 1..side - 1 {
             for x in side / 2..side - 1 {
+                decorate(&terrain, &mut fresh_worker, &mut grid, side, (x, z));
                 decorate(&old, &mut worker, &mut regenerated, side, (x, z));
                 decorate(&new, &mut new_worker, &mut resumed, side, (x, z));
             }
@@ -203,9 +275,29 @@ fn a_resumed_proto_chunk_is_the_regenerated_one() {
             let full = |c: &Chunk| encode_with(c, &assets.registry, &biomes, Some(&tables), shape);
             assert_eq!(full(&b), full(&a), "{dimension} {:?}", at[i]);
             assert_eq!(format!("{:?}", b.entities), format!("{:?}", a.entities));
+            // Both paths read the same record: the chunk that was never saved is the one to match.
+            let fresh = terrain.finish(grid[i].take().unwrap());
+            for y in shape.min_y..shape.min_y + shape.height {
+                for z in 0..16 {
+                    for x in 0..16 {
+                        assert_eq!(
+                            b.biome(x, y, z),
+                            fresh.biome(x, y, z),
+                            "{dimension} {:?} at {x} {y} {z}",
+                            at[i]
+                        );
+                        assert_eq!(
+                            b.block(x, y, z),
+                            fresh.block(x, y, z),
+                            "{dimension} {:?} at {x} {y} {z}",
+                            at[i]
+                        );
+                    }
+                }
+            }
         }
     }
-    eprintln!("{changed_on_disk} Overworld records differ from the stored ones; saw {seen:?}");
+    eprintln!("{changed_on_disk} records differ from the stored ones; saw {seen:?}");
     assert_eq!(changed_on_disk, 0, "saved again");
     // What the comparison is worth: these have to be among the chunks.
     for name in [

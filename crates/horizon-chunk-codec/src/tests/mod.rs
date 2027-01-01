@@ -300,14 +300,7 @@ fn proto_nbt_round_trips() {
         assert_eq!(nbt_bytes(&decoded), expected);
         assert_eq!(nbt_bytes(&read_tag(&record).unwrap()), expected);
         assert!(
-            save::decode_proto(
-                &decoded,
-                ctx.registry,
-                ctx.biomes,
-                ctx.tables,
-                ctx.shape.column()
-            )
-            .is_some()
+            save::decode_proto(&decoded, ctx.registry, ctx.biomes, ctx.tables, ctx.shape).is_some()
         );
     }
 }

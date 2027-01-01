@@ -93,5 +93,113 @@ fn bake_upgraded_biomes_handles_extreme_chunk_coords_without_overflow() {
         let mut chunk = Chunk::with_layout(cx, cz, crate::chunk::ColumnLayout::default());
         save.bake_upgraded_biomes(&tag, &mut chunk, &biomes);
     }
+    // The level's lowest and highest biomes reach its ends, whatever the column holds past them.
+    let shape = LevelShape::NETHER;
+    let save = SaveDir::new(dir.clone(), shape);
+    let wastes = biomes.saved_id("minecraft:nether_wastes");
+    let mut chunk = Chunk::with_layout(0, 0, shape.column());
+    let blocks = || (0..256).flat_map(|y| (0..256).map(move |i| (i & 15, y, i >> 4)));
+    for (x, y, z) in blocks() {
+        chunk.set_biome_block(x, y, z, wastes);
+    }
+    save.bake_upgraded_biomes(&tag, &mut chunk, &biomes);
+    for (x, y, z) in blocks() {
+        assert_eq!(chunk.biome(x, y, z), wastes, "{x} {y} {z}");
+    }
+    // Vanilla saves such a chunk again before its block biomes are made: with the default ones.
+    let palette = |id: &str| Tag::compound([("palette", Tag::List(vec![Tag::String(id.into())]))]);
+    let section = |y: i8| {
+        Tag::compound([
+            ("Y", Tag::Byte(y)),
+            ("biomes", palette("minecraft:plains")),
+            ("noise_biomes", palette("minecraft:nether_wastes")),
+        ])
+    };
+    let mut record = tag.clone();
+    let Tag::Compound(fields) = &mut record else {
+        unreachable!()
+    };
+    fields.insert(
+        "DataVersion".into(),
+        Tag::Int(horizon_world::WORLD_DATA_VERSION),
+    );
+    fields.insert("xPos".into(), Tag::Int(0));
+    fields.insert("zPos".into(), Tag::Int(0));
+    fields.insert("sections".into(), Tag::List((0..16).map(section).collect()));
+    let record = NamedTag {
+        name: "".into(),
+        tag: record,
+    };
+    let chunk = save
+        .decode_full_chunk(&record, backend_tests::registry(), &biomes)
+        .expect("finished but for its biomes");
+    for (x, y, z) in blocks() {
+        assert_eq!(chunk.biome(x, y, z), wastes, "{x} {y} {z}");
+    }
+    // Across its edges the noise biomes of an unfinished neighbour count, without them the block at
+    // each cell's corner. Those a Horizon build of December 2026 had moved up do not count.
+    let soul = biomes.saved_id("minecraft:soul_sand_valley");
+    assert_ne!(soul, biomes.saved_id("minecraft:crimson_forest"));
+    // Soul sand valley where `soul` says so of a section's block, crimson forest elsewhere.
+    let mixed = |soul: fn(i32) -> bool| {
+        let names = ["minecraft:crimson_forest", "minecraft:soul_sand_valley"];
+        let word = |word| {
+            (0..64)
+                .filter(|bit| soul(word * 64 + bit))
+                .fold(0, |bits, bit| bits | 1 << bit)
+        };
+        Tag::compound([
+            (
+                "palette",
+                Tag::List(names.map(|id| Tag::String(id.into())).into()),
+            ),
+            ("data", Tag::LongArray((0..64).map(word).collect())),
+        ])
+    };
+    let corners = mixed(|block| block & 0x333 == 0);
+    let valley = palette("minecraft:soul_sand_valley");
+    // Only cells above the level, which read its highest block, find the forest.
+    let forest_on_top = mixed(|block| block >> 8 != 15);
+    let crimson = biomes.saved_id("minecraft:crimson_forest");
+    let nothing: &[u16] = &[];
+    for (case, per_block, top, noise, also) in [
+        (
+            "both",
+            palette("minecraft:crimson_forest"),
+            palette("minecraft:crimson_forest"),
+            Some("minecraft:soul_sand_valley"),
+            nothing,
+        ),
+        ("blocks", corners.clone(), valley.clone(), None, nothing),
+        ("top", corners.clone(), forest_on_top, None, &[crimson][..]),
+        // The first biome of this table.
+        ("moved", corners, valley, Some("minecraft:plains"), nothing),
+    ] {
+        let sections = (0..16).map(|y| {
+            let per_block = if y == 15 { &top } else { &per_block };
+            let mut fields = vec![("Y", Tag::Byte(y)), ("biomes", per_block.clone())];
+            fields.extend(noise.map(|id| ("noise_biomes", palette(id))));
+            Tag::compound(fields)
+        });
+        let beside = NamedTag {
+            name: "".into(),
+            tag: Tag::compound([
+                ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
+                ("status", Tag::String("minecraft:terrain".into())),
+                ("xPos", Tag::Int(-1)),
+                ("zPos", Tag::Int(0)),
+                ("sections", Tag::List(sections.collect())),
+            ]),
+        };
+        save.write_records("region", vec![((-1, 0), Some(beside))], true)
+            .unwrap();
+        let chunk = save
+            .decode_full_chunk(&record, backend_tests::registry(), &biomes)
+            .expect("finished but for its biomes");
+        let made: std::collections::BTreeSet<_> =
+            blocks().map(|(x, y, z)| chunk.biome(x, y, z)).collect();
+        let expected = [wastes, soul].iter().chain(also).copied().collect();
+        assert_eq!(made, expected, "{case}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }

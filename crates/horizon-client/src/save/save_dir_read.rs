@@ -482,6 +482,8 @@ impl SaveDir {
             .map_or_else(|| horizon_core::biome::obfuscate_seed(0), |c| c.biome_seed);
         let pos = ChunkPos::new(chunk.x, chunk.z);
         let layout = chunk.layout();
+        // The level's lowest and highest block; the column may have more.
+        let (floor, top) = (self.shape.min_y, self.shape.min_y + self.shape.height - 1);
         let mut neighbours = HashMap::new();
         for dx in -1..=1 {
             for dz in -1..=1 {
@@ -498,13 +500,8 @@ impl SaveDir {
                 let Some(Tag::List(sections)) = root.tag.get("sections") else {
                     continue;
                 };
-                let per_block = number(root.tag.get("DataVersion")).is_some_and(|v| v >= 5116);
-                for section in sections {
-                    if let Some(y) = number(section.get("Y"))
-                        && let Some(palette) = section_biomes(section, biomes, per_block)
-                    {
-                        neighbours.insert((key, y as i32), palette);
-                    }
+                for (y, palette) in sampled_biomes(&root.tag, sections, biomes) {
+                    neighbours.insert((key, y), palette);
                 }
             }
         }
@@ -514,19 +511,15 @@ impl SaveDir {
             layout.height(),
             seed,
             |[x, y, z]| {
-                let y = y.clamp(layout.min_y() >> 2, (layout.max_y() - 1) >> 2);
-                if let Some(palette) = neighbours.get(&((x >> 2, z >> 2), y >> 2)) {
-                    let index = if palette.strategy().entries() == 64 {
-                        (y & 3) << 4 | (z & 3) << 2 | (x & 3)
-                    } else {
-                        (y & 3) << 10 | (z & 3) << 6 | (x & 3) << 2 | 0x222
-                    };
-                    return palette.get(index as usize);
+                // `ChunkAccess.getBiome`: a cell above the level reads its highest block.
+                let y = (y * 4).clamp(floor, top);
+                if let Some(palette) = neighbours.get(&((x >> 2, z >> 2), y >> 4)) {
+                    return biome_at(palette, [x * 4, y, z * 4]);
                 }
                 // At the edge of saved terrain extend the last available cell.
                 let x = x.wrapping_sub(pos.x.wrapping_mul(4)).clamp(0, 3);
                 let z = z.wrapping_sub(pos.z.wrapping_mul(4)).clamp(0, 3);
-                u32::from(chunk.biome(x * 4 + 2, y * 4 + 2, z * 4 + 2))
+                u32::from(chunk.biome(x * 4 + 2, y, z * 4 + 2))
             },
         ) else {
             return;
@@ -666,15 +659,14 @@ impl SaveDir {
     ) -> Option<SavedNoiseBiomes> {
         let root = self.read_record("region", x, z)?;
         let status = ChunkStatus::parse(&record_status(&root.tag)?).ok()?;
-        let layout = self.shape.column();
         Some(SavedNoiseBiomes {
-            layout,
-            sections: noise_biomes(&root.tag, biomes, layout)?,
+            shape: self.shape,
+            sections: noise_biomes(&root.tag, biomes, self.shape)?,
             status,
             // `decode_proto` upgrades saved blocks even when it cannot read the retrogen.
             upgrading: (root.tag.get("retrogen")).is_some_and(|data| {
                 BelowZeroRetrogen::from_nbt(data).is_ok()
-                    || holds_saved_blocks(&root.tag, registry, layout)
+                    || holds_saved_blocks(&root.tag, registry, self.shape.column())
             }),
         })
     }
@@ -701,8 +693,7 @@ impl SaveDir {
             return Ok(None);
         };
         let tables = self.tables.get().map(|t| &**t);
-        let Some(mut proto) = decode_proto(&root, registry, biomes, tables, self.shape.column())
-        else {
+        let Some(mut proto) = decode_proto(&root, registry, biomes, tables, self.shape) else {
             if self.backend.is_none() && self.decode_full_chunk(&root, registry, biomes).is_some() {
                 return Err(Unread { whole: true });
             }

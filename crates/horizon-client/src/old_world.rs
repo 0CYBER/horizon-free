@@ -125,7 +125,7 @@ impl SavedOldWorld {
         z: i32,
         saved: &SavedNoiseBiomes,
     ) -> Option<Arc<BiomeChunk<BiomeId>>> {
-        let (min, height) = (saved.layout.min_y(), saved.layout.height());
+        let (min, height) = (saved.shape.min_y, saved.shape.height);
         let mut noise = BiomeChunk::new(ChunkPos::new(x, z), min, height, BiomeId(0)).ok()?;
         noise
             .fill(min, min + height - 1, |[qx, qy, qz]| {
@@ -301,7 +301,8 @@ impl OldWorld for SavedOldWorld {
         let kept = saved.and_then(|saved| self.noise_chunk(x, z, &saved));
         let made = kept.or_else(|| {
             let chunk = self.old_chunk(x, z, false)?;
-            let (min, height) = (chunk.min_y(), chunk.sections.len() as i32 * 16);
+            // As `noise_chunk`'s: the generator reads both kinds side by side.
+            let (min, height) = (self.save.shape.min_y, self.save.shape.height);
             let mut biomes = BiomeChunk::new(ChunkPos::new(x, z), min, height, BiomeId(0)).ok()?;
             biomes
                 .fill(min, min + height - 1, |[qx, qy, qz]| {
@@ -433,14 +434,14 @@ mod tests {
         let mut region =
             RegionFile::open_writable(folder.path().join("region/r.0.0.mca"), true).unwrap();
         let string = |s: &str| Tag::String(s.into());
-        let desert = || {
+        let desert_section = || {
             Tag::compound([(
                 "noise_biomes",
                 Tag::compound([("palette", Tag::List(vec![string("minecraft:desert")]))]),
             )])
         };
         for (x, old) in [(0, true), (1, false), (20, false)] {
-            let mut section = desert();
+            let mut section = desert_section();
             let Tag::Compound(fields) = &mut section else {
                 unreachable!()
             };
@@ -490,5 +491,56 @@ mod tests {
             view.column_biome(15, 0, 0),
             old.data.biome_id("minecraft:savanna").unwrap()
         );
+
+        // A finished old chunk and a half-generated one, in a data pack's build range.
+        let shape = crate::chunk::LevelShape::new(-32, 288, 288, true, false).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(folder.path().join("region")).unwrap();
+        let mut region =
+            RegionFile::open_writable(folder.path().join("region/r.0.0.mca"), true).unwrap();
+        let mut chunk = Chunk::with_layout(0, 0, shape.column());
+        for y in 0..16 {
+            for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
+                chunk.set_biome_block(x, y, z, savanna);
+            }
+        }
+        let mut full = crate::save::encode_with(&chunk, &assets.registry, &biomes, None, shape);
+        let mut half = desert_section();
+        let Tag::Compound(fields) = &mut half else {
+            unreachable!()
+        };
+        fields.insert("Y".into(), Tag::Byte(0));
+        let half = NamedTag {
+            name: "".into(),
+            tag: Tag::compound([
+                ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
+                ("xPos", Tag::Int(1)),
+                ("zPos", Tag::Int(0)),
+                ("yPos", Tag::Int(-2)),
+                ("status", string("minecraft:noise_biomes")),
+                ("sections", Tag::List(vec![half])),
+            ]),
+        };
+        let Tag::Compound(fields) = &mut full.tag else {
+            unreachable!()
+        };
+        fields.insert("blending_data".into(), Tag::Compound(Default::default()));
+        for (x, record) in [(0, &full), (1, &half)] {
+            let record =
+                ChunkRecord::from_nbt(record, Compression::Zlib, 0, Limits::saved()).unwrap();
+            region.write(ChunkPos::new(x, 0), &record).unwrap();
+        }
+        drop(region);
+        let save = Arc::new(SaveDir::new(folder.path().into(), shape));
+        let data = GeneratorData::load(&root.join("worldgen"), &assets.registry).unwrap();
+        let old = SavedOldWorld::new(save, assets, biomes, data);
+        for (x, biome) in [(0, "minecraft:savanna"), (1, "minecraft:desert")] {
+            let kept = old.old_biomes(x, 0).expect("kept");
+            let sections = (0..).map_while(|i| kept.section(i)).count();
+            assert_eq!((kept.quart_range().0, sections), (-8, 18), "chunk {x}");
+            let biome = old.data.biome_id(biome).unwrap();
+            assert_eq!(*kept.noise_biome([x * 4, 0, 0]), biome);
+            assert_ne!(*kept.noise_biome([x * 4, 4, 0]), biome, "the section above");
+        }
     }
 }

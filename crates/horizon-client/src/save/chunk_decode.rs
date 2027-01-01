@@ -158,6 +158,7 @@ pub(super) fn decode_column(
 ) -> Option<Chunk> {
     let tag = &root.tag;
     let block_biomes = number(tag.get("DataVersion")).is_some_and(|v| v >= 5116);
+    let baked = has_block_biomes(tag);
     let Tag::Int(x) = tag.get("xPos")? else {
         return None;
     };
@@ -197,7 +198,7 @@ pub(super) fn decode_column(
                 target.blocks = blocks;
             }
         }
-        if let Some(container) = section_biomes(section, biomes, block_biomes) {
+        if let Some(container) = section_biomes(section, biomes, block_biomes, baked) {
             Arc::make_mut(&mut chunk.sections[si]).biomes = container;
         }
     }
@@ -209,12 +210,65 @@ pub(super) fn section_biomes(
     section: &Tag,
     biomes: &Biomes,
     per_block: bool,
+    baked: bool,
 ) -> Option<PalettedContainer> {
-    if let Some(b) = section.get("biomes") {
-        biome_palette(b, biomes, per_block)
-    } else {
-        biome_palette(section.get("noise_biomes")?, biomes, false)
+    let noise = section.get("noise_biomes");
+    match section.get("biomes") {
+        Some(b) if baked || noise.is_none() => biome_palette(b, biomes, per_block),
+        _ => biome_palette(noise?, biomes, false),
     }
+}
+
+/// Whether a record's block biomes were made: before its `biomes` status they are only the
+/// default ones, which vanilla saves too.
+pub(super) fn has_block_biomes(tag: &Tag) -> bool {
+    record_status(tag)
+        .and_then(|status| ChunkStatus::parse(&status).ok())
+        .is_none_or(|status| status >= ChunkStatus::Biomes)
+}
+
+/// The biomes another chunk's are made from, by section Y: the noise biomes of a chunk still being
+/// made, else its block biomes (`ChunkStatusTasks.makeNoiseBiomeResolver`).
+pub(super) fn sampled_biomes(
+    tag: &Tag,
+    sections: &[Tag],
+    biomes: &Biomes,
+) -> Vec<(i32, PalettedContainer)> {
+    let per_block = number(tag.get("DataVersion")).is_some_and(|v| v >= 5116);
+    let noise = |s: &Tag| biome_palette(s.get("noise_biomes")?, biomes, false);
+    let blocks = |s: &Tag| biome_palette(s.get("biomes")?, biomes, per_block);
+    // A Horizon build of December 2026 saved these too high
+    // (`vanillagen::noise_biomes_saved_too_high`): only the block biomes are right.
+    let moved = has_block_biomes(tag)
+        && sections.iter().any(|s| {
+            (noise(s).zip(blocks(s)))
+                .is_some_and(|(noise, blocks)| is_only_filled(&noise, |at| biome_at(&blocks, at)))
+        });
+    sections
+        .iter()
+        .filter_map(|s| {
+            let noise = if moved { None } else { noise(s) };
+            Some((number(s.get("Y"))? as i32, noise.or_else(|| blocks(s))?))
+        })
+        .collect()
+}
+
+/// Whether a section's noise biomes are only the table's first one, and its block biomes were made
+/// from others. Two blocks from its sides a block takes its biome from the section's own cells.
+pub(crate) fn is_only_filled(noise: &PalettedContainer, block: impl Fn([i32; 3]) -> u32) -> bool {
+    let inner = || 2..14;
+    noise.is_uniform(0) && inner().any(|y| inner().any(|z| inner().any(|x| block([x, y, z]) != 0)))
+}
+
+/// The biome a section's palette, of blocks or of 4x4x4 cells, has at a block.
+pub(super) fn biome_at(palette: &PalettedContainer, [x, y, z]: [i32; 3]) -> u32 {
+    let (shift, mask) = match palette.strategy().entries() {
+        64 => (2, 3),
+        _ => (0, 15),
+    };
+    let [x, y, z] = [x, y, z].map(|v| (v >> shift & mask) as usize);
+    let side = mask as usize + 1;
+    palette.get((y * side + z) * side + x)
 }
 
 pub(super) fn biome_palette(
@@ -482,8 +536,8 @@ pub(super) fn decode_after_sections(
 
 /// The noise biomes in a chunk's record ([`SaveDir::saved_noise_biomes`]).
 pub(crate) struct SavedNoiseBiomes {
-    pub layout: ColumnLayout,
-    /// One container per section of the level.
+    pub shape: LevelShape,
+    /// One container per section of the level, from its floor up.
     pub sections: Vec<PalettedContainer>,
     /// The status the record is at.
     pub status: ChunkStatus,
@@ -491,11 +545,13 @@ pub(crate) struct SavedNoiseBiomes {
     /// has yet to reach `noise_biomes`, whatever it saved.
     pub upgrading: bool,
 }
-/// The `noise_biomes` of a record's sections, one container per section of the level.
+/// The `noise_biomes` of a record's sections, one container per section of the level from its own
+/// floor up, as the generator and [`encode_proto`] count them. A column's sections
+/// ([`LevelShape::column`]) can start lower.
 pub(super) fn noise_biomes(
     tag: &Tag,
     biomes: &Biomes,
-    layout: ColumnLayout,
+    shape: LevelShape,
 ) -> Option<Vec<PalettedContainer>> {
     let Some(Tag::List(sections)) = tag.get("sections") else {
         return None;
@@ -503,15 +559,16 @@ pub(super) fn noise_biomes(
     if !sections.iter().any(|s| s.get("noise_biomes").is_some()) {
         return None;
     }
-    let mut values = vec![PalettedContainer::new(BIOME_STRATEGY, 0); layout.sections()];
+    let mut values = vec![PalettedContainer::new(BIOME_STRATEGY, 0); shape.section_count()];
     for section in sections {
         if let Some(y) = number(section.get("Y"))
-            && let Some(si) = layout.section_index(y as i32 * 16)
+            && let Ok(si) = usize::try_from(y as i32 - shape.min_section())
+            && let Some(value) = values.get_mut(si)
             && let Some(container) = section
                 .get("noise_biomes")
                 .and_then(|b| biome_palette(b, biomes, false))
         {
-            values[si] = container;
+            *value = container;
         }
     }
     Some(values)
@@ -547,8 +604,9 @@ pub fn decode_proto(
     registry: &BlockRegistry,
     biomes: &Biomes,
     tables: Option<&SaveTables>,
-    layout: ColumnLayout,
+    shape: LevelShape,
 ) -> Option<SavedProto> {
+    let layout = shape.column();
     let status = ChunkStatus::parse(&chunk_status(&root.tag)?).ok()?;
     let retrogen = root
         .tag
@@ -586,7 +644,7 @@ pub fn decode_proto(
         && retrogen
             .as_ref()
             .is_some_and(|data| data.reruns(ChunkStatus::Terrain));
-    let noise_biomes = noise_biomes(&root.tag, biomes, layout);
+    let noise_biomes = noise_biomes(&root.tag, biomes, shape);
     let base = number(root.tag.get("yPos")).map_or(column.min_y(), |y| y as i32 * 16);
     if let Some(Tag::List(sections)) = root.tag.get("PostProcessing") {
         for (si, marks) in sections.iter().enumerate() {

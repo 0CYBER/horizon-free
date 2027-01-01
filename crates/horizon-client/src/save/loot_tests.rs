@@ -931,7 +931,7 @@ fn a_full_chunks_block_entity_items_are_decoded_against_the_worlds_registry() {
         &registry,
         &biomes,
         Some(&tables),
-        ColumnLayout::VANILLA,
+        LevelShape::OVERWORLD,
     )
     .expect("load proto chunk");
     let again = encode_proto(&loaded, &registry, &biomes, None, LevelShape::OVERWORLD);

@@ -8404,7 +8404,7 @@ fn an_upgrade_that_does_not_list_features_keeps_the_saved_ones() {
             name: "".into(),
             tag,
         };
-        let proto = decode_proto(&root, &registry, &biomes, None, ColumnLayout::VANILLA)
+        let proto = decode_proto(&root, &registry, &biomes, None, LevelShape::OVERWORLD)
             .expect("resumable");
         assert_eq!(proto.decorated, decorated, "{target}: {rerun}");
     }

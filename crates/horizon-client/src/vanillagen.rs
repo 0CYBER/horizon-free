@@ -303,6 +303,34 @@ fn add_default_block_entities(kinds: &[Option<&str>], out: &mut Chunk, raw: &mut
     }
 }
 
+/// Whether `saved` was written by a Horizon build of December 2026 that had loaded the chunk
+/// before. Each time it counted the record's sections from the column's floor and wrote them from
+/// the level's, `step` sections above it: the biomes moved up by the difference and the table's
+/// first biome filled the sections below. The block biomes stayed in place (`block`, in a section),
+/// so they contradict that filling, which they never do in a sound record. Only such a record,
+/// whose other sections are the generator's own, moved, is taken for one.
+fn noise_biomes_saved_too_high(
+    saved: &[PalettedContainer],
+    step: usize,
+    block: impl Fn(usize, [i32; 3]) -> u32,
+    generated: impl FnOnce() -> Vec<[u32; 64]>,
+) -> bool {
+    let mut sections = saved.iter().enumerate();
+    if step == 0 || !sections.any(|(i, s)| crate::save::is_only_filled(s, |at| block(i, at))) {
+        return false;
+    }
+    let generated = generated();
+    (1..=saved.len().div_ceil(step)).any(|times| {
+        let (filler, moved) = saved.split_at((times * step).min(saved.len()));
+        filler.iter().all(|section| section.is_uniform(0))
+            && moved.iter().zip(&generated).all(|(section, generated)| {
+                let mut values = [0u32; 64];
+                section.unpack(&mut values);
+                values == *generated
+            })
+    })
+}
+
 impl VanillaTerrain {
     /// Saved quart biomes as the generator's ids, by section; `None` for one it doesn't know.
     /// Saved ids belong to the client's biome table. The generator has its own ordering and
@@ -330,6 +358,16 @@ impl VanillaTerrain {
                 container.unpack(&mut values);
                 std::array::from_fn(|i| by_saved_id.get(&values[i]).copied())
             })
+            .collect()
+    }
+    /// The noise biomes of `chunk`'s own generation, by section, as saved ids.
+    fn generated_noise_biomes(&self, chunk: &ProtoChunk) -> Vec<[u32; 64]> {
+        let id = |id: horizon_world::worldgen::biome::BiomeId| {
+            u32::from(self.biome_map.get(id.0 as usize).copied().unwrap_or(0))
+        };
+        chunk
+            .noise_biome_sections()
+            .map(|section| section.map(id))
             .collect()
     }
     /// Generated native entities use their declared type; undeclared signs
@@ -1887,7 +1925,18 @@ impl ChunkGenerator for VanillaTerrain {
                 .is_some_and(|extras| extras.root.contains_key(&"blending_data".into()));
         chunk.old_structures = upgraded.then(|| column.structure_refs.clone());
         chunk.terrain.set_below_zero_retrogen(retrogen.clone());
-        if !terrain_pending && let Some(noise_biomes) = noise_biomes {
+        if !terrain_pending
+            && let Some(noise_biomes) = noise_biomes
+            && !noise_biomes_saved_too_high(
+                &noise_biomes,
+                usize::try_from((chunk.terrain.min_y() - column.min_y()) >> 4).unwrap_or(0),
+                |i, [x, y, z]| {
+                    let floor = chunk.terrain.min_y() + i as i32 * 16;
+                    u32::from(column.biome(x, floor + y, z))
+                },
+                || self.generated_noise_biomes(chunk),
+            )
+        {
             let sections = self
                 .generator_biomes(&noise_biomes)
                 .iter()
