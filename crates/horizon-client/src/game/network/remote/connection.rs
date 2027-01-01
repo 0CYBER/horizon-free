@@ -725,7 +725,7 @@ impl Game<'_> {
             level_players: HashMap::new(),
             level_player_names: HashMap::new(),
             level_player_textures: HashMap::new(),
-            seen_players: std::collections::HashSet::new(),
+            seen_players: HashMap::new(),
             glowing: Default::default(),
             own_invisible: false,
             own_glowing: false,

@@ -274,6 +274,12 @@ impl Game<'_> {
     pub(super) fn apply_player_info_remove_packet(&mut self, p: play::PlayerInfoRemove) {
         if let Some(r) = self.remote.as_mut() {
             for u in p.uuids {
+                // The seen player's `PlayerInfo` keeps the skin it had.
+                if let Some(seen) = r.seen_players.get_mut(&u)
+                    && let Some(skin) = r.skins.get(&u)
+                {
+                    seen.skin = skin.clone();
+                }
                 r.players.remove(&u);
                 r.tab_players.remove(&u);
                 r.chat_sessions.remove(&u);

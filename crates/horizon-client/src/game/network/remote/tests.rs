@@ -3849,7 +3849,7 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         assert_eq!(remote.entities[&31].position, [10.0, 64.0, 12.0]);
         assert_eq!(game.remote_camera_id(), Some(31));
         assert_eq!(remote.level_players.get(&31), None);
-        assert!(!remote.seen_players.contains(&stranger));
+        assert!(!remote.seen_players.contains_key(&stranger));
         assert!(!bound[0].state().removed, "its sound is untouched");
         assert!(!game.controls_camera());
         assert!(game.hides_as_camera(31));
@@ -3882,7 +3882,7 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         let remote = game.remote.as_ref().unwrap();
         assert!(!remote.entities.contains_key(&32));
         assert_eq!(remote.level_players.get(&32), None);
-        assert!(!remote.seen_players.contains(&stranger));
+        assert!(!remote.seen_players.contains_key(&stranger));
         assert!(game.mobs.iter().all(|m| m.id != 32));
 
         // The roster entry arrives (unlisted): the same packet now spawns
@@ -3901,7 +3901,7 @@ fn add_entity_refuses_a_player_with_no_player_info_entry() {
         let remote = game.remote.as_ref().unwrap();
         assert_eq!(remote.entities[&31].kind, "minecraft:player");
         assert_eq!(remote.level_players.get(&31), Some(&stranger));
-        assert!(remote.seen_players.contains(&stranger));
+        assert!(remote.seen_players.contains_key(&stranger));
         assert_eq!(
             game.remote_camera_id(),
             None,
@@ -3979,7 +3979,7 @@ fn add_entity_spawns_a_known_but_unlisted_player() {
         let remote = game.remote.as_ref().unwrap();
         assert_eq!(remote.entities[&41].kind, "minecraft:player");
         assert_eq!(remote.level_players.get(&41), Some(&known));
-        assert!(remote.seen_players.contains(&known));
+        assert!(remote.seen_players.contains_key(&known));
         let mob = game.mobs.iter().find(|m| m.id == 41).unwrap();
         assert_eq!(&*mob.kind.id, "minecraft:player");
     });

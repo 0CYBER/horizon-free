@@ -19,6 +19,8 @@ horizon_client::game::dedicated::png_size  kind=fn  #32685
 # Runtime layout combinations are now owned snapshots, not permanently leaked tables.
 horizon_client::game::runtime_levels::Leaked::tables  kind=field  #30298
 horizon_client::game::runtime_levels::leaked_table  kind=fn  #30298
+# The social screen counts its own rows, the players who left included.
+horizon_client::game::remote::Remote::seen_players_other_than_self  kind=method  #32692
 # The local hand queues and tick picks now live in HandInput and Crosshair.
 horizon_client::game::Game<'_>::attack_clicks  kind=field  #28905
 horizon_client::game::Game<'_>::clicks  kind=field  #28905

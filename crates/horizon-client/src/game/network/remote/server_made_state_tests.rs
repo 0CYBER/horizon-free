@@ -158,3 +158,42 @@ fn a_server_cannot_grow_the_social_names_or_missing_maps_without_end() {
         assert!(game.social.names.contains_key(&2));
     });
 }
+
+/// `SocialInteractionsPlayerList.addSeenPlayers`: a player seen in the world stays on the All
+/// tab after they leave; one who was only in the player list does not.
+#[test]
+#[ignore = "daily"]
+fn a_seen_player_stays_on_the_social_screen_after_they_leave() {
+    with_game(|game| {
+        let _server = connect_menu_test(game);
+        spawn_menu_test(game);
+        players(game, 1 | 8, 1..3);
+        let builtin = &game.remote.as_ref().unwrap().builtin;
+        let entity_types = builtin.get("minecraft:entity_type").unwrap();
+        let kind = entity_types.id("minecraft:player").unwrap();
+        game.handle_packet(C::AddEntity(play::AddEntity {
+            id: 41,
+            uuid: 1,
+            kind,
+            position: [3.0, 64.0, 3.0],
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        }))
+        .unwrap();
+        assert_eq!(game.social_view().other_players, 2);
+        let worn = "entity/player/slim/alex".to_owned();
+        game.remote.as_mut().unwrap().skins.insert(1, worn.clone());
+        game.handle_packet(C::PlayerInfoRemove(play::PlayerInfoRemove {
+            uuids: vec![1, 2],
+        }))
+        .unwrap();
+        let view = game.social_view();
+        assert_eq!(view.other_players, 1);
+        let rows: Vec<_> = view.entries.iter().map(|e| (&*e.name, e.removed)).collect();
+        assert_eq!(rows, [("p1", true)]);
+        assert_eq!(game.remote.as_ref().unwrap().seen_players[&1].skin, worn);
+    });
+}

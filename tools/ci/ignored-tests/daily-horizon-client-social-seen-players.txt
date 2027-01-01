@@ -1,0 +1,1 @@
+horizon-client game::remote::server_made_state_tests::a_seen_player_stays_on_the_social_screen_after_they_leave lib daily game-boot
