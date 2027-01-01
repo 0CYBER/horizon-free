@@ -23,8 +23,8 @@ cargo doc -p horizon-mod-api --no-deps --open
 
 An item marked **Not on wasm** is unavailable to [WebAssembly mods](../how-to/wasm-mods.md).
 
-[Hook notes](hook-notes.md) holds longer explanations that go with groups of hooks, and
-[NeoForge counterparts](neoforge-counterparts.md) lists each hook's NeoForge event or method.
+[Hook notes](hook-notes.md) ([source folder on GitHub](https://github.com/horizon-rust/horizon/tree/main/crates/horizon-mod-vocab/src/hooks)) holds longer explanations that go with groups of hooks, and
+[NeoForge counterparts](neoforge-counterparts.md) ([source folder on GitHub](https://github.com/horizon-rust/horizon/tree/main/crates/horizon-mod-vocab/src/hooks)) lists each hook's NeoForge event or method.
 For `level_load`, `level_unload` and `LevelRef` random access, see
 [Server level lifetime](../concepts/hooks-and-the-host.md#server-level-lifetime):
 the 300-tick idle close in the hook notes applies only to extra levels.
