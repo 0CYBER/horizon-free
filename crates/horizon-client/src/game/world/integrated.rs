@@ -1495,6 +1495,10 @@ impl Game<'_> {
             // `IntegratedServer.getSingleplayerProfile`: the window's own player logs in
             // through memory as the account's profile, whatever the hello says.
             singleplayer_profile: Some((launch.player.clone(), owner)),
+            favicon: horizon_client::lan::status_icon::load(
+                std::path::Path::new(""),
+                &self.world_root,
+            ),
             // IntegratedServer.initServer: the MOTD names the owner and the world.
             ..NetConfig::lan(
                 0,

@@ -7,6 +7,8 @@
 # (`cfg=` alone: the unconditional ones). Lines starting with # are comments.
 # Display frames now use the entity view angles so only yaw wraps.
 horizon_client::game::text_displays::angle  kind=fn  #31633
+# The server icon's size is read where the status icon is chosen: lan::status_icon.
+horizon_client::game::dedicated::png_size  kind=fn  #32685
 # Runtime layout combinations are now owned snapshots, not permanently leaked tables.
 horizon_client::game::runtime_levels::Leaked::tables  kind=field  #30298
 horizon_client::game::runtime_levels::leaked_table  kind=fn  #30298

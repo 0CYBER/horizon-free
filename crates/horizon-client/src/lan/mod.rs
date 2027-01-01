@@ -71,6 +71,7 @@ mod restart;
 pub mod scoreboard;
 mod solids;
 mod sound_order;
+pub mod status_icon;
 mod terrain_view;
 pub mod tracking;
 pub mod viewed_levels;

@@ -1,7 +1,6 @@
 use super::{
     Game, HubConfig, LanSettings, Lists, LoginGate, NameAndId, NetConfig, NetLog, OnlineMode,
     Result, ServerProperties, ban_screen, bind_address, events, forwarding_secret, log, log_from,
-    png_size,
 };
 use horizon_client::{
     lan::{SecureChat, arrivals::Transfers},
@@ -95,9 +94,8 @@ impl Game<'_> {
         } else {
             Vec::new()
         };
-        let favicon = std::fs::read("server-icon.png")
-            .ok()
-            .filter(|b| png_size(b) == Some((64, 64)));
+        let favicon =
+            horizon_client::lan::status_icon::load(std::path::Path::new(""), &self.world_root);
         // Behind a Velocity proxy: `forwarding.secret` in the server folder, like the proxy's own file.
         let forwarding_secret = forwarding_secret(online.is_some())?;
         // `[transfer]` on: a player's only way in must be the proxy, or one who joins this server
