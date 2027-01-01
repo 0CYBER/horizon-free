@@ -57,6 +57,62 @@ pub(super) fn level_loading(progress: Option<f32>, tr: Tr<'_>) -> ScreenInfo {
     }
 }
 
+/// `SlotWidget.getItemNarration`: the item's name, after its count past one.
+pub(super) fn slot_item(count: u32, name: &str, tr: Tr<'_>) -> String {
+    if count == 1 {
+        name.to_owned()
+    } else {
+        tr("narration.count_and_item", &[&count.to_string(), name])
+    }
+}
+
+/// A slot's usage, `narration.slot.usage.*.<action>`, focused then hovered.
+pub(super) fn slot_usage(action: &str, args: &[&str], tr: Tr<'_>) -> [String; 2] {
+    ["focused", "hovered"].map(|by| tr(&format!("narration.slot.usage.{by}.{action}"), args))
+}
+
+/// A slot the narrator can speak of (`SlotWidget`). Under the mouse its hint is
+/// the tooltip drawn this frame.
+pub(super) struct SpokenSlot {
+    pub(super) rect: [f32; 4],
+    pub(super) title: String,
+    pub(super) usage: Option<[String; 2]>,
+    pub(super) hint: Option<String>,
+}
+
+/// A `SlotGroup` over `rect`: one narratable of the screen, which says the slot
+/// under the mouse or the focused one. They are apart, as rows are, so that
+/// neither gets a place among the two: a slot's title has its own.
+pub(super) fn slot_group(
+    name: &str,
+    order: i32,
+    rect: [f32; 4],
+    hovered: Option<SpokenSlot>,
+    focused: Option<SpokenSlot>,
+) {
+    use horizon_client::widgets::{Narratable, What, key_of, narratable};
+    let list = key_of(&("slots", name));
+    let row = hovered.as_ref().map(|_| 0);
+    narratable(|| {
+        Narratable::container_list(1, row, rect)
+            .key(list)
+            .order(order)
+    });
+    for (row, slot) in [hovered, focused].into_iter().enumerate() {
+        let Some(slot) = slot else { continue };
+        narratable(|| {
+            let (title, usage) = (slot.title, slot.usage);
+            let place = slot.rect.map(|v| v as i32);
+            let mut slot_widget = Narratable::new(What::Slot { title, usage }, slot.rect)
+                .key(key_of(&(list, place)))
+                .hovered(row == 0)
+                .child_of(list, row);
+            slot_widget.hint = slot.hint;
+            slot_widget
+        });
+    }
+}
+
 /// `BookEditScreen.getNarrationMessage`: its title and the page indicator.
 pub(super) fn book_edit(page: usize, pages: usize, tr: Tr<'_>) -> ScreenInfo {
     let indicator = tr(
@@ -83,8 +139,7 @@ pub(super) fn book_view(page: usize, pages: usize, text: &str, tr: Tr<'_>) -> Sc
 }
 
 /// An `AbstractContainerScreen` opens: its narration is its title, which
-/// its drawer names with `name_container` once it knows the menu (the
-/// creative inventory's is empty). Slots are never narrated.
+/// its drawer names with `name_container` once it knows the menu.
 pub(super) fn begin_container(id: &'static str) {
     horizon_client::widgets::begin_screen(|| ScreenInfo::new(id, ""));
 }

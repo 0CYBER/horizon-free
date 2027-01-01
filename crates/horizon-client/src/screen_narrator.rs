@@ -386,6 +386,13 @@ fn narrate(
             }
             out.add_lines(ElementType::Usage, lines);
         }
+        What::Slot { title, usage } => {
+            out.add(ElementType::Title, title.clone());
+            if let Some([when_focused, when_hovered]) = usage {
+                let usage = if focused { when_focused } else { when_hovered };
+                out.add(ElementType::Usage, usage.clone());
+            }
+        }
         What::List {
             kind,
             total,

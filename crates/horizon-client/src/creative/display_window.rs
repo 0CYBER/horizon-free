@@ -18,6 +18,13 @@ impl DisplayWindow {
             .get(self.first_row * 9 + cell)
             .filter(|s| s.count > 0)
     }
+
+    /// Display slot `slot`'s place in the whole scrolled grid, and how many
+    /// cells that grid has (never less than the 45 shown).
+    pub fn place(&self, slot: usize) -> (usize, usize) {
+        let cell = slot - Creative::DISPLAY;
+        (self.first_row * 9 + cell, self.items.len().max(45))
+    }
 }
 
 impl Creative {

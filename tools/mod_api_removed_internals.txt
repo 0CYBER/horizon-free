@@ -5,6 +5,13 @@
 # One line per path: the path as internals.json writes it, then the issue, as `path  #issue`. A line for some of a
 # path's entries names their kind, their cfg or both: `path  kind=field  #issue`, `path  kind=fn  cfg=unix  #issue`
 # (`cfg=` alone: the unconditional ones). Lines starting with # are comments.
+# The creative grid narrates the hovered and the focused cell only, with nothing kept for the others.
+horizon_client::game::creative_screen::CreativeNarration::cells  kind=field  #32712
+horizon_client::game::creative_screen::CreativeNarration::names  kind=field  #32712
+horizon_client::game::creative_screen::Game<'_>::creative_cell_name  kind=method  #32712
+horizon_client::game::creative_screen::NarratedCell  kind=struct  #32712
+horizon_client::game::creative_screen::NarratedCell::plain  kind=field  #32712
+horizon_client::game::creative_screen::NarratedCell::position  kind=field  #32712
 # Display frames now use the entity view angles so only yaw wraps.
 horizon_client::game::text_displays::angle  kind=fn  #31633
 # The server icon's size is read where the status icon is chosen: lan::status_icon.
