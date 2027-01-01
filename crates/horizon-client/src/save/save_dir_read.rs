@@ -641,16 +641,35 @@ impl SaveDir {
         registry: &BlockRegistry,
         biomes: &Biomes,
     ) -> Option<Chunk> {
-        let root = match self.far_chunk(x, z, registry, biomes)? {
-            BackendChunk::Chunk(chunk) => return chunk.light_loaded.then_some(*chunk),
-            BackendChunk::Tag(root) => root,
+        match self.read_far(x, z, registry, biomes) {
+            FarRead::Full(chunk) => Some(*chunk),
+            FarRead::Unfinished | FarRead::Unread => None,
+        }
+    }
+    /// [`Self::load_far`], telling a chunk saved before it was finished from one that could not be read.
+    pub fn read_far(&self, x: i32, z: i32, registry: &BlockRegistry, biomes: &Biomes) -> FarRead {
+        let lit = |chunk: Box<Chunk>| match chunk.light_loaded {
+            true => FarRead::Full(chunk),
+            false => FarRead::Unfinished,
+        };
+        let root = match self.far_chunk(x, z, registry, biomes) {
+            Some(BackendChunk::Chunk(chunk)) => return lit(chunk),
+            Some(BackendChunk::Tag(root)) => root,
+            None => return FarRead::Unread,
         };
         let tables = self.tables.get().map(|t| &**t);
-        let mut chunk = decode_with(&root, registry, biomes, tables, self.shape.column())?;
+        let Some(mut chunk) = decode_with(&root, registry, biomes, tables, self.shape.column())
+        else {
+            // As `decode_with` turns it away.
+            return match chunk_status(&root.tag) {
+                Some(s) if s != "minecraft:full" && s != "full" => FarRead::Unfinished,
+                _ => FarRead::Unread,
+            };
+        };
         self.bake_upgraded_biomes(&root.tag, &mut chunk, biomes);
         load_light(&root.tag, &mut chunk, self.shape.sky_light);
         // Without its saved light (`isLightOn`) it would need the light engine: not one for the far ring.
-        chunk.light_loaded.then_some(chunk)
+        lit(Box::new(chunk))
     }
     /// Chunks queued for the writer thread and not yet in their region files.
     pub fn pending_writes(&self) -> usize {

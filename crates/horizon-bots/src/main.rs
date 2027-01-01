@@ -130,7 +130,7 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.4.1 server (offline
                          server's replies pile up)
   --join-every SECONDS   default 1
   --seconds N            how long to run after the first bot joins; default 60
-  --view-distance N      what the bots ask for; default 10
+  --view-distance N      what the bots ask for, 2 to 127; default 10
   --seed N               default 12345
   --explore-speed B      blocks a second an explore bot flies; default 22 (as fast as chunks come)
   --explore-distance B   stop exploring after B blocks, then hold position; default unlimited
@@ -462,9 +462,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
                 }
             }
             "--view-distance" => {
-                o.view_distance = value.parse().map_err(|_| number("2 to 32"))?;
-                if !(2..=32).contains(&o.view_distance) {
-                    return Err(number("2 to 32"));
+                o.view_distance = value.parse().map_err(|_| number("2 to 127"))?;
+                if !(2..=127).contains(&o.view_distance) {
+                    return Err(number("2 to 127"));
                 }
             }
             "--seed" => o.seed = value.parse().map_err(|_| number("a number"))?,
@@ -2605,7 +2605,7 @@ mod tests {
             ("--explore-speed", "inf"),
             ("--view-distance", "-5"),
             ("--view-distance", "1"),
-            ("--view-distance", "33"),
+            ("--view-distance", "128"),
             ("--attack-after", "NaN"),
             ("--far-after", "-1"),
             ("--clicks", "-12"),
@@ -2624,7 +2624,7 @@ mod tests {
             ("--explore-speed", "0.5"),
             ("--explore-speed", "200"),
             ("--view-distance", "2"),
-            ("--view-distance", "32"),
+            ("--view-distance", "127"),
             ("--attack-after", "0"),
             ("--far-after", "1.5"),
             ("--clicks", "0"),

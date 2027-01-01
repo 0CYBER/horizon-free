@@ -37,6 +37,7 @@ struct LodDecoded {
     order: std::collections::VecDeque<(i32, i32)>,
 }
 mod far_regions;
+pub use far_regions::{FarRead, RegionBits, Unsaved, region_bit};
 pub mod level_mods;
 mod respawn;
 mod saved_range;

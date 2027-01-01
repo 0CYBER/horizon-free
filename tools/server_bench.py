@@ -989,6 +989,13 @@ def server_command(kind, directory, args):
     if getattr(args, 'regions_on', False):
         # Region ticking (docs/hosting.md, "Regions"), with its default deadline.
         toml.write_text(toml.read_text() + '\n[regions]\nenabled = true\n')
+    if getattr(args, 'max_view_distance', 0):
+        # The far ring (docs/hosting.md, "Seeing further"): saved chunks past the view distance.
+        text, found = re.subn(r'(?m)^max_view_distance = \d+', f'max_view_distance = {args.max_view_distance}',
+                              toml.read_text())
+        if not found:
+            raise RuntimeError('server.toml has no max_view_distance to set')
+        toml.write_text(text)
     return [server, '--dir', directory, 'run']
 
 
@@ -1298,7 +1305,10 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
                 server.console(f'summon {mob_kind} {x} 100 {z} {{PersistenceRequired:1b}}')
         time.sleep(5)
         report = out / f'{name}-bots.json'
-        gate = bool(bots and (args.world or args.wait_ready))
+        # The far ring is a circle and goes on filling while a bot moves: the bots never hold a whole square of it,
+        # so the warm-up covers its fill.
+        far_ring = kind == 'horizon' and args.max_view_distance > int(view)
+        gate = bool(bots and (args.world or args.wait_ready) and not far_ring)
         total = (bots * args.join_every + (args.ready_timeout if gate else 0) + args.warmup + args.seconds
                  + (200 if args.grid else 0))
         # The summary comes back on stdout after the per-second lines, so it works over ssh too.
@@ -1306,7 +1316,8 @@ def run_once(kind, bots, behaviour, args, out, regions=None):
         bot_process = subprocess.Popen(['true'] if bots == 0 else [
              *bots_command(args), '--server', f'{args.connect}:{port}', '--bots', str(bots),
              '--behaviour', behaviour, '--join-every', str(args.join_every), '--seconds', str(int(total)),
-             '--seed', str(args.seed), '--report', '-', '--stdin-stop', '--view-distance', view,
+             '--seed', str(args.seed), '--report', '-', '--stdin-stop', '--view-distance',
+             str(args.max_view_distance if far_ring else view),
              *(['--explore-speed', str(args.explore_speed)] if args.explore_speed else []),
              *(['--height', '0', '--ground'] if args.ground else []),
              *(['--say-every', str(args.chat_every)] if args.chat_every else []),
@@ -1758,6 +1769,9 @@ def parse_args(argv=None):
     parser.add_argument('--view', type=int, default=0,
                         help='view distance of the server and the bots (default 10, or '
                              'HORIZON_BENCH_VIEW)')
+    parser.add_argument('--max-view-distance', type=int, default=0, metavar='CHUNKS',
+                        help='horizon only: server.toml max_view_distance, which the bots ask for too: the saved '
+                             'chunks past the view distance (use --world with a pregenerated world)')
     parser.add_argument('--ground', action='store_true',
                         help='a flat survival world, the bots walking on its ground and saying so in every move '
                              "(what the anticheat's ground check judges)")
@@ -1783,6 +1797,8 @@ def parse_args(argv=None):
         parser.error('--spread is the side of the square in blocks, 0 (off) or more')
     if args.linger < 0:
         parser.error('--linger is seconds to measure after the bots leave, 0 (off) or more')
+    if args.max_view_distance and not 2 <= args.max_view_distance <= 127:
+        parser.error('--max-view-distance is 2 to 127: what a client can ask for')
     if args.clone_players and not args.world:
         parser.error('--clone-players needs --world')
     return args

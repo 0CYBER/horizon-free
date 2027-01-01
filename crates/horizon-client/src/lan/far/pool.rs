@@ -7,13 +7,16 @@
 //! - What the server can spare: all the readers while every tick is short and a CPU is idle,
 //!   halved each second either stops being true, down to [`MIN_READERS`], and back one at a time
 //!   after a calm spell (`lan::brake`).
+//! - What the save doesn't have is known by region ([`Absent`]), so the columns of a world that ends inside the
+//!   players' reach are not read one by one.
 //! - Bytes: the bodies kept, read ahead or for players walking back, are at most [`BYTES`].
 
-use super::{ReadBody, Reader, Source, View};
+use super::{Empty, ReadBody, Reader, Source, Unsaved, View};
 use crate::{
     fast_hash::{FxHashMap, FxHashSet},
     lan::brake::{Brake, Pace},
     lan::terrain_view::Faces,
+    save::{RegionBits, region_bit},
 };
 use std::{
     collections::VecDeque,
@@ -99,6 +102,22 @@ impl Entry {
     }
 }
 
+/// A region of a level of the store.
+type Region = (u32, i32, i32);
+
+fn region((level, x, z): Column) -> Region {
+    (level, x >> 5, z >> 5)
+}
+
+/// The columns of a region the save has none to send of, for [`MISSING_FOR`] from `at`: those it doesn't hold,
+/// and those read and found not to be finished. The second stay known for as long as nothing of the region is
+/// written (`Unsaved::revision`).
+struct Absent {
+    at: Instant,
+    revision: u64,
+    columns: RegionBits,
+}
+
 /// An entry's place in the order they are dropped in.
 type Place = (Column, Variant, u64, Instant);
 
@@ -115,6 +134,7 @@ struct State {
     /// Columns being read, true once what is read is out of date.
     reading: FxHashMap<Column, Vec<(Variant, bool)>>,
     entries: FxHashMap<Column, Vec<Entry>>,
+    absent: FxHashMap<Region, Absent>,
     awaited: VecDeque<Place>,
     sent: VecDeque<Place>,
     bytes: usize,
@@ -158,6 +178,39 @@ impl State {
         self.bytes += entry.bytes();
         self.count += 1;
         self.entries.entry(column).or_default().push(entry);
+    }
+
+    /// What is known of a column's region, unless it has to be looked at again.
+    fn region(&mut self, column: Column) -> Option<&mut Absent> {
+        self.absent
+            .get_mut(&region(column))
+            .filter(|absent| absent.at.elapsed() < MISSING_FOR)
+    }
+
+    fn is_absent(&mut self, column: Column) -> bool {
+        let (word, bit) = region_bit(column.1, column.2);
+        self.region(column)
+            .is_some_and(|absent| absent.columns[word] & bit != 0)
+    }
+
+    /// A column's region was looked at.
+    fn looked(&mut self, column: Column, now: Unsaved) {
+        let mut columns = now.unsaved;
+        if let Some(old) = self.absent.get(&region(column))
+            && old.revision == now.revision
+        {
+            for i in 0..columns.len() {
+                columns[i] |= old.columns[i] & !now.queued[i];
+            }
+        }
+        self.absent.insert(
+            region(column),
+            Absent {
+                at: Instant::now(),
+                revision: now.revision,
+                columns,
+            },
+        );
     }
 
     fn live(&mut self, (column, variant, place, _): Place) -> bool {
@@ -214,6 +267,7 @@ impl State {
         if self.watching.iter().any(|of| of.0 == level) {
             return;
         }
+        self.absent.retain(|region, _| region.0 != level);
         self.entries.retain(|column, variants| {
             if column.0 != level {
                 return true;
@@ -254,6 +308,7 @@ impl State {
                     .get(&column)
                     .is_some_and(|r| r.iter().any(|r| r.0 == variant));
                 if read
+                    || self.is_absent(column)
                     || self.entry(column, variant).is_some()
                     || want.source.save.pending_writes() > WRITE_BACKLOG
                 {
@@ -269,20 +324,44 @@ impl State {
         None
     }
 
-    fn read(&mut self, column: Column, variant: Variant, body: Option<ReadBody>) {
+    /// A column is no longer being read. Whether what was read of it is still up to date.
+    fn finish(&mut self, column: Column, variant: Variant) -> bool {
         let Some(reads) = self.reading.get_mut(&column) else {
-            return;
+            return false;
         };
         let Some(at) = reads.iter().position(|r| r.0 == variant) else {
-            return;
+            return false;
         };
         let (_, stale) = reads.swap_remove(at);
         if reads.is_empty() {
             self.reading.remove(&column);
         }
-        if !stale {
-            self.insert(column, variant, body);
+        !stale
+    }
+
+    /// Keeps what was read of a column, `revision` being its region's when the read began.
+    fn read(&mut self, want: &Want, revision: Option<u64>, body: Result<ReadBody, Empty>) {
+        let (column, variant) = (want.column, want.variant);
+        if !self.finish(column, variant)
+            || matches!(body, Err(Empty::Unfinished)) && self.unfinished(column, revision)
+        {
+            return;
         }
+        self.insert(column, variant, body.ok());
+    }
+
+    /// A column was read under this revision of its region and is not finished. Under another one it may have been
+    /// finished since: it is then not noted here (false), but kept as an entry, which runs out.
+    fn unfinished(&mut self, column: Column, revision: Option<u64>) -> bool {
+        let Some(absent) = self
+            .region(column)
+            .filter(|absent| Some(absent.revision) == revision)
+        else {
+            return false;
+        };
+        let (word, bit) = region_bit(column.1, column.2);
+        absent.columns[word] |= bit;
+        true
     }
 }
 
@@ -325,7 +404,7 @@ struct Speed {
 }
 
 impl Pool {
-    pub fn start(read_one: Reader) -> Arc<Self> {
+    pub fn start(Reader { read, unsaved }: Reader) -> Arc<Self> {
         let threads = (horizon_threads::available_parallelism().map_or(1, |n| n.get()) / 2)
             .clamp(MIN_READERS, MAX_READERS);
         let pool = Arc::new(Self {
@@ -348,21 +427,34 @@ impl Pool {
             }),
         });
         for n in 0..threads {
-            let (pool, read_one) = (pool.clone(), read_one.clone());
+            let (pool, read, unsaved) = (pool.clone(), read.clone(), unsaved.clone());
             // Encoding a chunk asks the mods for their block entities' update tags
             // (`block_entity_update_tag`), which can enter a wasm mod: it needs the guest stack.
             let _ = horizon_guest_stack::spawn(format!("Far chunk reader #{n}"), move || {
                 while let Some(Job(want)) = pool.take(n) {
                     let (_, x, z) = want.column;
-                    let body = read_one(&want.source, x, z, want.view.as_ref());
-                    if let Some((body, _)) = &body {
+                    let known = pool.lock().region(want.column).map(|a| a.revision);
+                    let mut revision = known;
+                    if known.is_none()
+                        && let Some(now) = unsaved(&want.source, x, z)
+                    {
+                        revision = Some(now.revision);
+                        let mut state = pool.lock();
+                        state.looked(want.column, now);
+                        if state.is_absent(want.column) {
+                            state.finish(want.column, want.variant);
+                            continue;
+                        }
+                    }
+                    let body = read(&want.source, x, z, want.view.as_ref());
+                    if let Ok((body, _)) = &body {
                         // A running mean, roughly: the share needs no better.
                         let mean = pool.body.load(Ordering::Relaxed);
                         pool.body
                             .store(mean - mean / 16 + body.len() / 16, Ordering::Relaxed);
                     }
                     let mut state = pool.lock();
-                    state.read(want.column, want.variant, body);
+                    state.read(&want, revision, body);
                     state.trim(BYTES.saturating_sub(pool.protected.load(Ordering::Relaxed)));
                 }
             });
@@ -498,6 +590,9 @@ impl Pool {
         let mut state = self.lock();
         let state = &mut *state;
         state.watching.insert((column.0, ring));
+        if state.is_absent(column) {
+            return Found::Missing;
+        }
         let variant = (0, 0);
         let places = state.places;
         let Some(entry) = state.entry(column, variant) else {
@@ -525,6 +620,9 @@ impl Pool {
     /// The body read for one ring, which keeps it from here on. None: not read.
     pub fn claim(&self, column: Column, variant: Variant) -> Option<Option<(Arc<[u8]>, Faces)>> {
         let mut state = self.lock();
+        if state.is_absent(column) {
+            return Some(None);
+        }
         let entry = state.entry(column, variant)?;
         if entry.expired() {
             state.remove(column, variant);
@@ -540,6 +638,10 @@ impl Pool {
     /// A column changed: what was read of it, or is being read, is out of date.
     pub fn changed(&self, column: Column) {
         let mut state = self.lock();
+        if let Some(absent) = state.absent.get_mut(&region(column)) {
+            let (word, bit) = region_bit(column.1, column.2);
+            absent.columns[word] &= !bit;
+        }
         while let Some(variant) = state
             .entries
             .get(&column)
@@ -596,6 +698,10 @@ impl Pool {
         state
             .players
             .retain(|_, d| d.served.is_some_and(|at| at.elapsed() < STALE));
+        // Nobody asked for these regions again since they ran out.
+        state
+            .absent
+            .retain(|_, absent| absent.at.elapsed() < 2 * MISSING_FOR);
         self.players.store(state.players.len(), Ordering::Relaxed);
         log::debug!(
             "far ring: {next} of {} readers (tick {mspt:?} ms, idle CPUs {idle:?}), {} players, \
@@ -631,8 +737,12 @@ impl Pool {
     /// Every entry as if kept that much longer.
     #[cfg(test)]
     pub fn age(&self, by: Duration) {
-        for entry in self.lock().entries.values_mut().flatten() {
+        let mut state = self.lock();
+        for entry in state.entries.values_mut().flatten() {
             entry.at -= by;
+        }
+        for absent in state.absent.values_mut() {
+            absent.at -= by;
         }
     }
 

@@ -111,7 +111,82 @@ impl FarRegions {
     }
 }
 
+/// What a far read of a chunk found ([`SaveDir::read_far`]).
+pub enum FarRead {
+    Full(Box<Chunk>),
+    /// Saved before it was full or lit: so until its region is written again.
+    Unfinished,
+    /// Not saved, or not readable just now.
+    Unread,
+}
+
+/// A bit for each chunk of a region.
+pub type RegionBits = [u64; 16];
+
+/// The word and the bit of chunk `x z` in its region's [`RegionBits`].
+pub fn region_bit(x: i32, z: i32) -> (usize, u64) {
+    let i = ((z & 31) * 32 + (x & 31)) as usize;
+    (i / 64, 1 << (i % 64))
+}
+
+/// What a region file doesn't hold, read from its header alone.
+pub struct Unsaved {
+    /// The same for as long as no chunk of the region was written.
+    pub revision: u64,
+    /// The chunks neither in the file nor on their way to it.
+    pub unsaved: RegionBits,
+    /// The chunks on their way to it: whatever the file says of them is about to change.
+    pub queued: RegionBits,
+}
+
 impl SaveDir {
+    /// What the region of chunk `x z` doesn't hold. `None` when its header can't say: it is being written,
+    /// or the saves are not region files.
+    pub fn far_unsaved(&self, x: i32, z: i32) -> Option<Unsaved> {
+        use std::hash::Hasher;
+        if self.backend.is_some() {
+            return None;
+        }
+        let region = (x >> 5, z >> 5);
+        // Before the header: a chunk leaves the queue only once it is in the file.
+        let mut queued = RegionBits::default();
+        for &(folder, x, z) in self.pending.lock().ok()?.keys() {
+            if folder == Folder::Region && (x >> 5, z >> 5) == region {
+                let (word, bit) = region_bit(x, z);
+                queued[word] |= bit;
+            }
+        }
+        let stamp = || {
+            let cache = self.regions.lock().ok()?;
+            Some(cache.written.get(&region).copied().unwrap_or(0))
+        };
+        let before = stamp()?;
+        if before & 1 == 1 {
+            return None;
+        }
+        let path = || self.region_path("region", region.0, region.1);
+        let header = self.far_regions.header(region, before, path);
+        let mut unsaved = RegionBits::default();
+        let mut revision = crate::fast_hash::FxHasher::default();
+        revision.write_u64(before);
+        for z in 0..32 {
+            for x in 0..32 {
+                let at = ChunkPos::new(region.0 * 32 + x, region.1 * 32 + z);
+                let saved = header.as_ref().and_then(|header| header.timestamp(at));
+                revision.write_u64(saved.map_or(u64::MAX, u64::from));
+                let (word, bit) = region_bit(x, z);
+                if saved.is_none() && queued[word] & bit == 0 {
+                    unsaved[word] |= bit;
+                }
+            }
+        }
+        (stamp()? == before).then(|| Unsaved {
+            revision: revision.finish(),
+            unsaved,
+            queued,
+        })
+    }
+
     /// The saved chunk `x z` for a far reader, brought to the current
     /// version: its queued write, else its record in the region file. `None`
     /// for a chunk not saved, without opening a file where there is none.
@@ -212,6 +287,32 @@ mod tests {
         let root = save.far_record(x, z)?;
         let field = |name| number(root.tag.get(name)).unwrap();
         Some((field("xPos"), field("zPos"), field("version")))
+    }
+
+    /// A region without a file holds nothing. A chunk queued is not called unsaved before it is in the file,
+    /// and a write changes the revision.
+    #[test]
+    fn a_region_header_tells_the_chunks_not_saved() {
+        let (dir, save) = save_dir("unsaved");
+        let has = |bits: &RegionBits, (x, z)| {
+            let (word, bit) = region_bit(x, z);
+            bits[word] & bit != 0
+        };
+        let (a, b) = ((-3, 5), (-4, 5));
+        let none = save.far_unsaved(a.0, a.1).unwrap();
+        assert_eq!(none.unsaved, [u64::MAX; 16]);
+        write(&save, &[(a, &record(a, 1))]);
+        save.pending
+            .lock()
+            .unwrap()
+            .insert((Folder::Region, b.0, b.1), (0, record(b, 1)));
+        let one = save.far_unsaved(b.0, b.1).unwrap();
+        assert!(!has(&one.unsaved, a) && !has(&one.queued, a));
+        assert!(!has(&one.unsaved, b) && has(&one.queued, b));
+        assert!(has(&one.unsaved, (-5, 5)));
+        assert_ne!(one.revision, none.revision);
+        assert_eq!(save.far_unsaved(a.0, a.1).unwrap().revision, one.revision);
+        let _ = fs::remove_dir_all(dir);
     }
 
     /// The writer puts a chunk in the first free sectors and then frees its
