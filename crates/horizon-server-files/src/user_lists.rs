@@ -610,6 +610,7 @@ impl<E: Entry> UserList<E> {
         let previous = self.map.snapshot();
         let result = self
             .load_detailed_strict(true)
+            .map(|_| ())
             .map_err(|error| match error {
                 LoadError::Read(e) => format!("{}: {e}", self.file.display()),
                 LoadError::Parse(e) => e,
@@ -621,13 +622,20 @@ impl<E: Entry> UserList<E> {
     }
 
     pub(crate) fn load_detailed(&mut self) -> Result<(), LoadError> {
+        self.load_detailed_strict(false).map(|_| ())
+    }
+
+    /// Like [`Self::load_detailed`], returning the primary file's raw text when
+    /// it was read directly without backup recovery (`None` when missing or
+    /// recovered from a backup copy).
+    pub(crate) fn load_detailed_with_text(&mut self) -> Result<Option<String>, LoadError> {
         self.load_detailed_strict(false)
     }
 
-    fn load_detailed_strict(&mut self, strict: bool) -> Result<(), LoadError> {
+    fn load_detailed_strict(&mut self, strict: bool) -> Result<Option<String>, LoadError> {
         match read_saved(&self.file, |bytes| Self::whole(&read_utf8(bytes))) {
             Ok((text, copy)) => {
-                if let Some(copy) = copy {
+                if let Some(ref copy) = copy {
                     log::warn!(
                         "{} was cut off by an interrupted save; loading its complete copy {}",
                         self.file.display(),
@@ -635,9 +643,10 @@ impl<E: Entry> UserList<E> {
                     );
                 }
                 self.load_str_strict(&text, strict)
-                    .map_err(LoadError::Parse)
+                    .map_err(LoadError::Parse)?;
+                Ok(copy.is_none().then_some(text))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(LoadError::Read(e)),
         }
     }

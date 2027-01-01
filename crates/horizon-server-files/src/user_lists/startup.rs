@@ -16,10 +16,10 @@ pub fn load_dedicated_lists(
             warn(&format!("Failed to save {what}: {e}"));
         }
     };
-    load(bans, "user banlist", &warn)?;
-    save("user banlist", bans.save());
-    load(ip_bans, "ip banlist", &warn)?;
-    save("ip banlist", ip_bans.save());
+    let text = load(bans, "user banlist", &warn)?;
+    save("user banlist", save_changed(bans, text));
+    let text = load(ip_bans, "ip banlist", &warn)?;
+    save("ip banlist", save_changed(ip_bans, text));
     let operators = load(ops, "operators list", &warn);
     if let Err(e) = &operators {
         // Keep the original file for repair instead of overwriting it with an empty or partial list.
@@ -28,8 +28,8 @@ pub fn load_dedicated_lists(
     if let Err(e) = white.load() {
         warn(&format!("Failed to load white-list: {e}"));
     }
-    if operators.is_ok() {
-        save("operators list", ops.save());
+    if let Ok(text) = operators {
+        save("operators list", save_changed(ops, text));
     }
     if !white.file.exists() {
         save("white-list", white.save());
@@ -37,21 +37,34 @@ pub fn load_dedicated_lists(
     Ok(())
 }
 
-fn load<E: Entry>(list: &mut UserList<E>, what: &str, warn: &impl Fn(&str)) -> Result<(), String> {
-    match list.load_detailed() {
-        Ok(()) => {}
-        Err(LoadError::Read(e)) => warn(&format!(
-            "Failed to load {what}: {}: {e}",
-            list.file.display()
-        )),
-        Err(LoadError::Parse(e)) => {
-            return Err(format!(
+// Missing and recovered files still need their primary copy written.
+fn save_changed<E: Entry>(list: &UserList<E>, original: Option<String>) -> std::io::Result<()> {
+    let json = list.to_json();
+    if original.as_deref() == Some(json.as_str()) {
+        return Ok(());
+    }
+    list.write(&json)
+}
+
+fn load<E: Entry>(
+    list: &mut UserList<E>,
+    what: &str,
+    warn: &impl Fn(&str),
+) -> Result<Option<String>, String> {
+    match list.load_detailed_with_text() {
+        Ok(text) => Ok(text),
+        Err(LoadError::Read(e)) => {
+            warn(&format!(
                 "Failed to load {what}: {}: {e}",
                 list.file.display()
             ));
+            Ok(None)
         }
+        Err(LoadError::Parse(e)) => Err(format!(
+            "Failed to load {what}: {}: {e}",
+            list.file.display()
+        )),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -127,6 +140,41 @@ mod tests {
         );
         for file in ["banned-ips.json", "ops.json", "whitelist.json"] {
             assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), "[]");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unchanged_lists_are_not_rewritten_on_reopen() {
+        let dir = crate::durable::scratch_dir("unchanged-lists");
+        start(&dir).unwrap();
+        let before: Vec<_> = [
+            "banned-players.json",
+            "banned-ips.json",
+            "ops.json",
+            "whitelist.json",
+        ]
+        .into_iter()
+        .map(|file| {
+            let path = dir.join(file);
+            // Distinguish rewrites even on filesystems with coarse timestamps.
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+                .unwrap();
+            (file, fs::metadata(&path).unwrap().modified().unwrap())
+        })
+        .collect();
+        // Second startup should leave already-canonical list files untouched.
+        start(&dir).unwrap();
+        for (file, modified) in before {
+            assert_eq!(
+                fs::metadata(dir.join(file)).unwrap().modified().unwrap(),
+                modified,
+                "{file} should not be rewritten when unchanged"
+            );
         }
         fs::remove_dir_all(dir).unwrap();
     }
