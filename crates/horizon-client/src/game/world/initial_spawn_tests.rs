@@ -185,7 +185,8 @@ fn a_join_ends_when_chunks_of_its_spawn_fail_to_generate() {
         (1000.5, "0", None),
         (968.5, "0", None),
     ];
-    for (from_nether, (x, radius, lands)) in [false, true].map(|n| places.map(|p| (n, p))).concat() {
+    for (from_nether, (x, radius, lands)) in [false, true].map(|n| places.map(|p| (n, p))).concat()
+    {
         native_guest_turn_tests::with_guests(|game| {
             assert!(game.ui.rules.set_string("respawn_radius", radius));
             // The chunk of block (968, 1000).
@@ -208,7 +209,9 @@ fn a_join_ends_when_chunks_of_its_spawn_fail_to_generate() {
                 game.pending_spawns.is_empty().then_some(())
             });
             let guest = game.lan.as_ref().unwrap().hub.guest(13);
-            let placed = guest.filter(|g| g.placed).map(|g| g.position[0] as i32 >> 4);
+            let placed = guest
+                .filter(|g| g.placed)
+                .map(|g| g.position[0] as i32 >> 4);
             assert_eq!(placed, lands);
             assert_eq!(guest.is_none_or(|g| g.disconnect_pending), lands.is_none());
             assert!(lands.is_none_or(|x| game.streaming.is_lit(x, 62)));

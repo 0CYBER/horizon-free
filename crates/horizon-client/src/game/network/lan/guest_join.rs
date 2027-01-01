@@ -69,7 +69,10 @@ impl Game<'_> {
         let reason = super::initial_spawn::failed_spawn_chunk(chunk);
         log::error!("{}", reason.plain());
         if let Some(host) = self.lan.as_mut() {
-            (host.hub).kick(conn, horizon_client::lan::data::component_nbt(&reason.component()));
+            (host.hub).kick(
+                conn,
+                horizon_client::lan::data::component_nbt(&reason.component()),
+            );
         }
     }
 

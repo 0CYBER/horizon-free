@@ -171,7 +171,14 @@ fn an_exit_portal_reaching_into_a_failed_chunk_is_replaced() {
     type Fails = fn(i32, i32) -> bool;
     // The portal's blocks along x, where the traveller comes from, the first chunk waited for,
     // those that were saved finished, and whether the portal is used.
-    type Case = (Fails, std::ops::RangeInclusive<i32>, i32, i32, &'static [i32], bool);
+    type Case = (
+        Fails,
+        std::ops::RangeInclusive<i32>,
+        i32,
+        i32,
+        &'static [i32],
+        bool,
+    );
     let half: Case = (|x, z| (x, z) == (2, 0), 31..=31, -8, -2, &[1], false);
     let whole: Case = (|x, z| (x, z) == (3, 0), 14..=16, 18, -1, &[], false);
     let frame: Case = (|x, z| (x, z) == (2, 0), 14..=15, 14, -2, &[0, 1], true);
