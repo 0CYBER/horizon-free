@@ -32,7 +32,26 @@ impl Game<'_> {
     /// station Enter reaches true without calling the station sink. The
     /// caller sends entry only while a field has focus; nothing here opens
     /// or closes a keyboard.
+    /// Built-in fields get their text through `screen_text_typed`, which offers
+    /// each printable character to `ScreenEvent.CharacterTyped.Pre` first,
+    /// mirroring `ime_commit`; an editor overlay and mod fields keep their own
+    /// hook paths (`editor_text_pre` and `screen_chars_typed`).
     pub(super) fn text_entry(&mut self, entry: TextEntry<'_>) -> bool {
+        use TextEntry::*;
+        match entry {
+            Text(t) if self.active_editor_overlay().is_none() && !self.pad_mod_field_focused() => {
+                // A cancelled character must not wedge the keyboard open:
+                // with nothing left to type this still returns true.
+                let Some(left) = self.screen_text_typed(t) else {
+                    return true;
+                };
+                self.text_entry_inner(TextEntry::Text(&left))
+            }
+            other => self.text_entry_inner(other),
+        }
+    }
+
+    fn text_entry_inner(&mut self, entry: TextEntry<'_>) -> bool {
         use TextEntry::*;
         let (key, text) = match entry {
             Text(t) => (None, Some(t)),

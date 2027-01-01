@@ -110,13 +110,10 @@ impl Game<'_> {
         };
         match event {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
-                if let PhysicalKey::Code(k) = event.physical_key
-                    && self.settings.keys.translate(k) == Self::trigger_key(screen).map(Ok)
-                {
-                    screen.trigger_released(self);
-                    return true;
+                match event.physical_key {
+                    PhysicalKey::Code(k) => self.overlay_key_released(k),
+                    _ => false,
                 }
-                false
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -128,6 +125,18 @@ impl Game<'_> {
             }
             _ => false,
         }
+    }
+
+    /// A registered overlay screen takes its trigger key let go.
+    pub(in crate::game) fn overlay_key_released(&mut self, key: KeyCode) -> bool {
+        let Some(screen) = self.overlay_screen() else {
+            return false;
+        };
+        if self.settings.keys.translate(key) == Self::trigger_key(screen).map(Ok) {
+            screen.trigger_released(self);
+            return true;
+        }
+        false
     }
 
     pub(in crate::game) fn overlay_control_name(&self) -> Option<&'static str> {

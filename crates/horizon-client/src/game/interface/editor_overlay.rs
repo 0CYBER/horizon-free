@@ -130,7 +130,7 @@ impl Game<'_> {
     }
 
     /// Preserve the editor's ordinary grouped insert; only allocate if characters are removed.
-    pub(super) fn editor_text_pre<'a>(&self, text: &'a str) -> Option<Cow<'a, str>> {
+    pub(in crate::game) fn editor_text_pre<'a>(&self, text: &'a str) -> Option<Cow<'a, str>> {
         if !listened(HookId::ScreenCharTypedPre) {
             return Some(Cow::Borrowed(text));
         }

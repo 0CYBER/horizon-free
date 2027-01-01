@@ -2,7 +2,6 @@
 //! shortcuts of `EditBox`, `MultiLineEditBox` and `TextFieldHelper`.
 use super::*;
 use horizon_client::clipboard::{self, EditShortcut};
-use winit::event::KeyEvent;
 
 impl Game<'_> {
     /// Runs `f` with `user_input` saying whether it handles input, then restores it, so a
@@ -31,17 +30,18 @@ impl Game<'_> {
         self.clipboard.set_text(text);
         true
     }
-    /// `InputWithModifiers.isSelectAll`/`isCopy`/`isPaste`/`isCut` of a key
-    /// press (or repeat): the keyboard's modifier state, or a modifier key an
-    /// agent holds.
-    pub(super) fn edit_shortcut(&self, event: &KeyEvent) -> Option<EditShortcut> {
-        if event.state != ElementState::Pressed {
+    /// `edit_shortcut` on a key's fields, for a press no window event
+    /// carries (the touch aux grid's synthetic keys).
+    pub(in crate::game) fn edit_shortcut_key(
+        &self,
+        logical_key: &winit::keyboard::Key,
+        physical_key: winit::keyboard::PhysicalKey,
+        pressed: bool,
+    ) -> Option<EditShortcut> {
+        if !pressed {
             return None;
         }
-        self.held_shortcut(clipboard::shortcut_letter(
-            &event.logical_key,
-            event.physical_key,
-        ))
+        self.held_shortcut(clipboard::shortcut_letter(logical_key, physical_key))
     }
     /// The edit shortcut `letter` makes with the modifiers held now.
     pub(super) fn held_shortcut(&self, letter: Option<char>) -> Option<EditShortcut> {

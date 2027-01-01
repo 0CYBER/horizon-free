@@ -1620,8 +1620,15 @@ impl Game<'_> {
             .map_or(0.0, |t| now.duration_since(t).as_secs_f32().min(0.05));
         self.pad.menu.last_poll = Some(now);
         self.key_focus_frame();
-        let in_menu =
-            self.pad_in_menu() && (self.settings.controller.enabled || self.pad.menu.keyboard);
+        // A screen change releases aux latches (a held F3 included) without
+        // waiting for another menu touch to arrive.
+        self.touch_menu_screen_changed();
+        // A touch-opened on-screen keyboard (part 9b) also keeps the menu
+        // state alive without a controller, or it would close itself here.
+        let in_menu = self.pad_in_menu()
+            && (self.settings.controller.enabled
+                || self.pad.menu.keyboard
+                || self.touch_menu.osk_touch);
         if !in_menu {
             let menu = &mut self.pad.menu;
             menu.keyboard = false;
@@ -1672,6 +1679,15 @@ impl Game<'_> {
             self.pad_take_pointer(event_loop);
         }
         if !self.pad.in_use && !self.pad.menu.keyboard {
+            // A touch-opened keyboard still owes its ownership checks:
+            // a prompt coming or going, and the screen it opened over
+            // being replaced, close or restore it exactly as they do
+            // for the pad's keyboard, instead of leaving it attached
+            // to a screen it no longer types into.
+            if self.touch_menu.osk_touch && self.pad.menu.osk.is_some() {
+                let _ = self.pad_prompt_frame(&[]);
+                self.pad_keyboard_follows_screen();
+            }
             self.pad_show_os_pointer(true);
             return;
         }
@@ -2418,7 +2434,11 @@ impl Game<'_> {
     }
 
     /// Horizon's own keyboard over the focused field.
-    fn pad_open_horizon_keyboard(&mut self) {
+    pub(super) fn pad_open_horizon_keyboard(&mut self) {
+        // The keyboard opens over the prompt that is up now: a first tap in a
+        // fresh dialog lands before any poll recorded it, and the next poll
+        // must not see a new prompt and close the keyboard that just opened.
+        self.pad.menu.prompt = self.pad_prompt_key();
         let suggests = self.screen == Screen::Chat && self.title.is_none() && !self.dialog_open();
         self.pad.menu.osk = Some(Keyboard::new(self.pad_enter_keeps_typing(), suggests));
         self.pad.menu.osk_screen = self.key_screen();
@@ -2472,7 +2492,7 @@ impl Game<'_> {
     /// What a key of the on-screen keyboard does: the same as a typed key in
     /// the field that has focus. Maps OSK output to `TextEntry` and dispatches
     /// through the same sinks; closing rule below is pad-side and unchanged.
-    fn pad_osk_output(&mut self, out: osk::Output) {
+    pub(super) fn pad_osk_output(&mut self, out: osk::Output) {
         use osk::Output;
         let is_enter = matches!(out, Output::Enter | Output::Done);
         let check_keyboard_close = match out {
@@ -2547,8 +2567,10 @@ impl Game<'_> {
             let options = &self.ui.options;
             keyboard.draw(&mut ui, at_top, options.pad_glyphs);
             ui.finish();
+            self.draw_touch_aux(batch);
             return;
         }
+        self.draw_touch_aux(batch);
         if !self.pad.in_use && !self.pad.menu.keyboard {
             return;
         }
@@ -2860,6 +2882,36 @@ mod tests {
                 ])]),
             ),
         ])
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_keyboard_opened_in_a_fresh_dialog_survives_the_next_poll() {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            game.title = None;
+            game.screen = Screen::Playing;
+            game.show_dialog(&name_dialog());
+            assert!(
+                game.pad.menu.prompt.is_none(),
+                "a fresh dialog was not polled yet"
+            );
+
+            game.pad_open_horizon_keyboard();
+            assert!(game.pad.menu.osk.is_some());
+
+            game.pad_prompt_changed();
+            assert!(
+                game.pad.menu.osk.is_some(),
+                "the next poll closed the keyboard it just opened"
+            );
+
+            game.close_dialogs();
+            game.pad_prompt_changed();
+            assert!(
+                game.pad.menu.osk.is_none(),
+                "a real prompt change no longer closes the keyboard"
+            );
+        });
     }
 
     #[test]

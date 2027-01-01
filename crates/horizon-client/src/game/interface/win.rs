@@ -8,10 +8,7 @@ use horizon_client::{
     hud::{EndPortalFill, HudBatch},
     win_screen::{Key, WinScreen},
 };
-use winit::{
-    event::{ElementState, KeyEvent},
-    keyboard::{KeyCode, PhysicalKey},
-};
+use winit::keyboard::KeyCode;
 
 /// What closing the screen does (`WinScreen.onFinished`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,12 +87,9 @@ impl Game<'_> {
             .draw_contents(batch, &self.gui.atlas, delta_ticks);
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
     }
-    /// `WinScreen.keyPressed` / `keyReleased`; Escape closes it (`onClose`).
-    pub(super) fn win_key(&mut self, event: &KeyEvent) -> Result<()> {
-        let PhysicalKey::Code(code) = event.physical_key else {
-            return Ok(());
-        };
-        let pressed = event.state == ElementState::Pressed;
+    /// `win_key` on a key's fields, for a press no window event carries
+    /// (the touch aux grid's synthetic keys).
+    pub(in crate::game) fn win_key_code(&mut self, code: KeyCode, pressed: bool) -> Result<()> {
         if code == KeyCode::Escape && pressed {
             return self.close_win_screen();
         }

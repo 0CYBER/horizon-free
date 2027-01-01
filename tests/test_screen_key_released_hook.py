@@ -21,7 +21,7 @@ class ScreenKeyReleasedHookTests(unittest.TestCase):
         gate = method(hooks.replace("pub(super) fn", "fn"), "screen_key_released")
         mapping = method(source, "mapped_key_event")
         button = method(source.replace("pub(super) fn keyboard_button(", "    fn keyboard_button("), "keyboard_button")
-        start = source.index("            if let WindowEvent::KeyboardInput", source.index("let result: Result<()> = (|| {"))
+        start = source.rindex("            if !pressed", 0, source.index("&& self.screen_key_released(key)", source.index("fn screen_key_input")))
         opening = source.index("{", source.index("&& self.screen_key_released(key)", start))
         end, depth = opening + 1, 1
         while depth:
@@ -79,6 +79,13 @@ impl Game {
     GATE
     MAPPING
     fn dispatch(&mut self, event: WindowEvent) -> Result<()> {
+        let (pressed, key) = match event {
+            WindowEvent::KeyboardInput { event } => (
+                event.state == ElementState::Pressed,
+                match event.physical_key { PhysicalKey::Code(key) => Some(key), PhysicalKey::Unidentified => None },
+            ),
+            WindowEvent::Other => (false, None),
+        };
         DISPATCH
         self.handled += 1; Ok(())
     }

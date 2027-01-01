@@ -16,7 +16,6 @@ use horizon_client::{
     widgets::{self, Narratable, join_for_narration},
 };
 use horizon_protocol::packets::play::{self, Serverbound as S};
-use winit::{event::KeyEvent, keyboard::PhysicalKey};
 
 pub(super) struct WorldOptions {
     remote: bool,
@@ -1495,15 +1494,17 @@ impl Game<'_> {
         self.chat_line(message);
     }
 
-    pub(super) fn world_options_key(&mut self, event: &KeyEvent) {
-        if event.state != winit::event::ElementState::Pressed {
-            return;
-        }
-        let PhysicalKey::Code(key) = event.physical_key else {
-            return;
-        };
+    /// `world_options_key` on a key's fields, for a press no window event
+    /// carries (the touch aux grid's synthetic keys).
+    pub(in crate::game) fn world_options_key_code(
+        &mut self,
+        key: winit::keyboard::KeyCode,
+        logical_key: &winit::keyboard::Key,
+        text: Option<&str>,
+    ) {
         let ctrl = self.has_control_down_with_quirk();
-        let shortcut = self.edit_shortcut(event);
+        let shortcut =
+            self.edit_shortcut_key(logical_key, winit::keyboard::PhysicalKey::Code(key), true);
         let types_text = self.types_text();
         let shift = self.has_shift_down();
         let (w, h) = self.gui_size();
@@ -1524,7 +1525,7 @@ impl Game<'_> {
                     // control socket's `\b`, not a key's.
                     if !handled
                         && types_text
-                        && let Some(text) = event.text.as_deref()
+                        && let Some(text) = text
                     {
                         self.world_options_text(Some(text));
                     }
@@ -1636,7 +1637,7 @@ impl Game<'_> {
             // `world_options_text`, the control socket's `\b`).
             if !o.port.key(key, ctrl, false)
                 && types_text
-                && let Some(text) = event.text.as_deref()
+                && let Some(text) = text
             {
                 self.world_options_text(Some(text));
             }

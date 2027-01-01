@@ -21,7 +21,7 @@ impl Game<'_> {
     pub(super) fn dispatch_window_event(
         &mut self,
         event_loop: &dyn EventLoopCtl,
-        mut event: WindowEvent,
+        event: WindowEvent,
         origin: input_trace::InputOrigin,
     ) {
         self.observe_window_input(&event);
@@ -34,102 +34,23 @@ impl Game<'_> {
             self.dispatch_closing_save_event(event_loop, event);
             return;
         }
-        // ScreenEvent.KeyPressed.Pre: the open screen hears of the key before
-        // it acts on it, and a cancelled press goes no further — no focus
-        // move, no Escape-close, no inventory or hotbar key, no typing by the
-        // key itself. It fires after the window's own
-        // shortcuts (fullscreen, screenshot, the debug keys, the narrator) so
-        // those keep working with a mod that cancels; the key's release still
-        // comes through.
-        //
-        // A key's characters are a separate callback of GLFW's, and it comes
-        // after the key callback (`KeyboardHandler.charTyped`): they are taken
-        // off the key here and dispatched once the screen has acted on it, on
-        // the screen that is open then (`ScreenEvent.CharacterTyped.Pre`).
-        // Options keeps its text on the key: its own key path routes a key's
-        // text between its boxes and its key-bind capture, and no key that
-        // carries text closes that screen or moves its focus. The title's
-        // screens keep theirs while no box has focus: Space presses a button
-        // there, and the box that opens must not take its character.
-        if let WindowEvent::KeyboardInput { event, .. } = &event
-            && event.state == ElementState::Pressed
-            && let Some(editor) = self.active_editor_overlay()
-            && let PhysicalKey::Code(key) = event.physical_key
-            && self.screen_key_pressed(key, event.repeat)
-        {
-            // CharacterTyped is separate, including for a cancelled key press.
-            if self.types_text()
-                && let Some(text) = event.text.as_deref()
-            {
-                self.screen_text_each(text, |game, c| {
-                    if !c.chars().next().is_some_and(char::is_control) {
-                        game.editor_input(editor, None, Some(c));
-                    }
-                });
-            }
-            return;
-        }
-        let mut typed: Option<String> = None;
-        if let WindowEvent::KeyboardInput {
-            event: key_event, ..
-        } = &mut event
-            && key_event.state == ElementState::Pressed
-            && self.active_editor_overlay().is_none()
-        {
-            let title_text = control::title_owns_text(&self.screen, self.title.is_some());
-            if self.screen_hooks_open()
-                && self.screen != Screen::Options
-                && (!title_text || self.title.as_mut().is_some_and(|t| t.has_caret_field()))
-            {
-                typed = key_event.text.take().map(|text| text.to_string());
-            }
-            let canceled = match key_event.physical_key {
-                PhysicalKey::Code(key) => self.screen_key_pressed(key, key_event.repeat),
-                PhysicalKey::Unidentified(_) => false,
-            };
-            if self.screen_hooks_open()
-                && (self.screen == Screen::Options || (title_text && self.types_text()))
-            {
-                // The hook after the key's own, then the text the key path
-                // types in place (its own routing keeps it).
-                if let Some(text) = key_event.text.as_deref() {
-                    let left = self.screen_text_typed(text);
-                    if left.as_deref() != Some(text) {
-                        key_event.text = left.map(Into::into);
-                    }
+        if let WindowEvent::KeyboardInput { event, .. } = &event {
+            let result = self.screen_key_input(
+                event_loop,
+                event.physical_key,
+                event.state == ElementState::Pressed,
+                event.repeat,
+                event.text.as_deref(),
+                &event.logical_key,
+            );
+            self.apply_pending_mod_link();
+            if let Err(e) = result {
+                if self.export.is_some() {
+                    self.abort_export(Some(e.to_string()));
                 }
+                self.error = Some(e.into());
+                self.exit_on_error(event_loop);
             }
-            if canceled {
-                // charTyped is a separate callback: the characters still
-                // reach the text box, without the key's own effects. Options'
-                // characters already passed the hook in place.
-                if let Some(text) = typed.as_deref() {
-                    self.screen_chars_typed(Some(text));
-                } else if self.screen == Screen::Options
-                    && let Some(text) = key_event.text.as_deref()
-                    && self.types_text()
-                {
-                    let text: String = text.chars().filter(|c| !c.is_control()).collect();
-                    if !text.is_empty() {
-                        // Err only says no box of the screen takes it.
-                        let _ = self.type_chars_into_screen(&text);
-                    }
-                }
-                return;
-            }
-        }
-        // Screen.keyPressed: Tab, the arrows and Enter move and press the
-        // menu's focus, unless the focused widget or the screen keeps them.
-        if let WindowEvent::KeyboardInput {
-            event: key_event, ..
-        } = &event
-            && key_event.state == ElementState::Pressed
-            && let PhysicalKey::Code(key) = key_event.physical_key
-            && self.key_focus_key(event_loop, key)
-        {
-            // The keyboard's focus took the key; its characters are a separate
-            // callback and still come (`KeyboardHandler.charTyped`).
-            self.screen_chars_typed(typed.as_deref());
             return;
         }
         // The Post a mouse input owes once the screen's arms below have handled
@@ -142,31 +63,13 @@ impl Game<'_> {
             {
                 self.track_drag_button(*button, *state == ElementState::Pressed);
             }
-            // A registered overlay screen takes its trigger key let go and clicks on it.
+            // A registered overlay screen takes clicks on it; its trigger
+            // key let go is the keyboard path's (`screen_key_input`).
             if matches!(self.screen, Screen::Overlay(_))
                 && self.active_editor_overlay().is_none()
                 && self.overlay_event(&event)
             {
                 return Ok(());
-            }
-            if let WindowEvent::KeyboardInput { event, .. } = &event
-                && event.state == ElementState::Released
-                && let PhysicalKey::Code(key) = event.physical_key
-                && self.screen_key_released(key)
-            {
-                // Screen cancellation must not leave a held keyboard mapping down.
-                self.keys.remove(&key);
-                self.mapped_key_event(key, false, false)?;
-                return Ok(());
-            }
-            if let WindowEvent::KeyboardInput { event, .. } = &event
-                && event.state == ElementState::Released
-                && self.screen == Screen::Options
-                && let PhysicalKey::Code(key) = event.physical_key
-            {
-                self.ui.options.modifiers = self.modifiers().bits;
-                let events = self.ui.options.key_released(&mut self.settings, key);
-                self.handle_option_events(events)?;
             }
             // ScreenEvent.MouseButtonPressed.Pre / MouseButtonReleased.Pre:
             // the open screen hears of the press before anything reads it, and
@@ -265,9 +168,6 @@ impl Game<'_> {
                 WindowEvent::MouseInput { state, button, .. } => {
                     self.dispatch_screen_button(event_loop, state, button, origin)?
                 }
-                WindowEvent::KeyboardInput { event, .. } => {
-                    self.dispatch_screen_key(event_loop, event, &mut typed)?
-                }
                 WindowEvent::RedrawRequested => self.redraw_window(event_loop)?,
                 _ => {}
             }
@@ -279,10 +179,6 @@ impl Game<'_> {
         {
             self.screen_mouse_post(post);
         }
-        // ScreenEvent.CharacterTyped.Pre: GLFW's char callback comes after its
-        // key callback, so a key's characters reach the screen the key left
-        // open, after the key's own effects (`KeyboardHandler.charTyped`).
-        self.screen_chars_typed(typed.as_deref());
         self.apply_pending_mod_link();
         if let Err(e) = result {
             if self.export.is_some() {
@@ -343,6 +239,59 @@ impl Game<'_> {
                 self.pending_dropped_files.push(path.clone());
             }
         }
+    }
+
+    /// The window's own key shortcuts, before any screen or gate:
+    /// fullscreen and screenshot by their bindings (`handleGlobalKeyPress`,
+    /// in that order), the debug keys, and the narrator hotkey. Whether the
+    /// key was taken. A physical key and the touch aux grid's synthetic
+    /// keys both come through here, so a rebound shortcut stays rebound.
+    pub(in crate::game) fn global_key_input(
+        &mut self,
+        key: KeyCode,
+        pressed: bool,
+        repeat: bool,
+        logical_key: &winit::keyboard::Key,
+    ) -> bool {
+        if pressed
+            && horizon_client::keybinds::key_name(key)
+                == Some(self.settings.keys.get("key.fullscreen"))
+            && !(self.screen == Screen::Options && self.options_waiting_for_key())
+            // handleGlobalKeyPress returns early while the debug modifier is down: F3+F11 is a
+            // debug combination, not the window's fullscreen shortcut.
+            && !self.debug_keys.modifier_down
+        {
+            self.last_input = Instant::now();
+            if !repeat {
+                self.toggle_fullscreen();
+            }
+            return true;
+        }
+        // A screenshot is a window shortcut too: vanilla takes it before a
+        // screen or a text box consumes the key (`handleGlobalKeyPress`), so
+        // it works with chat, a sign or a book open.
+        if pressed {
+            self.last_input = Instant::now();
+            if self.screenshot_shortcut(key, repeat) {
+                return true;
+            }
+        }
+        // KeyboardHandler.keyPress: the debug keys come before the game's.
+        {
+            use horizon_client::debug_keys::KeyAction;
+            let action = match (pressed, repeat) {
+                (false, _) => KeyAction::Release,
+                (_, false) => KeyAction::Press,
+                (_, true) => KeyAction::Repeat,
+            };
+            if self.debug_key(key, action) {
+                return true;
+            }
+        }
+        // KeyboardHandler.keyPress: the narrator hotkey, on every screen and
+        // in game, before the screen takes the key.
+        self.narrator_hotkey_key(logical_key, PhysicalKey::Code(key), pressed);
+        false
     }
 
     pub(super) fn window_shortcut_consumed(
@@ -406,53 +355,15 @@ impl Game<'_> {
             self.pad.keyboard_took_over = true;
         }
         if let WindowEvent::KeyboardInput { event, .. } = event
-            && event.state == ElementState::Pressed
             && let PhysicalKey::Code(key) = event.physical_key
-            && horizon_client::keybinds::key_name(key)
-                == Some(self.settings.keys.get("key.fullscreen"))
-            && !(self.screen == Screen::Options && self.options_waiting_for_key())
-            // handleGlobalKeyPress returns early while the debug modifier is down: F3+F11 is a
-            // debug combination, not the window's fullscreen shortcut.
-            && !self.debug_keys.modifier_down
+            && self.global_key_input(
+                key,
+                event.state == ElementState::Pressed,
+                event.repeat,
+                &event.logical_key,
+            )
         {
-            self.last_input = Instant::now();
-            if !event.repeat {
-                self.toggle_fullscreen();
-            }
             return true;
-        }
-        // A screenshot is a window shortcut too: vanilla takes it before a
-        // screen or a text box consumes the key (`handleGlobalKeyPress`), so
-        // it works with chat, a sign or a book open.
-        if let WindowEvent::KeyboardInput { event, .. } = event
-            && event.state == ElementState::Pressed
-            && let PhysicalKey::Code(key) = event.physical_key
-        {
-            self.last_input = Instant::now();
-            if self.screenshot_shortcut(key, event.repeat) {
-                return true;
-            }
-        }
-        // KeyboardHandler.keyPress: the debug keys come before the game's.
-        if let WindowEvent::KeyboardInput {
-            event: key_event, ..
-        } = event
-            && let PhysicalKey::Code(key) = key_event.physical_key
-        {
-            use horizon_client::debug_keys::KeyAction;
-            let action = match (key_event.state, key_event.repeat) {
-                (ElementState::Released, _) => KeyAction::Release,
-                (_, false) => KeyAction::Press,
-                (_, true) => KeyAction::Repeat,
-            };
-            if self.debug_key(key, action) {
-                return true;
-            }
-        }
-        // KeyboardHandler.keyPress: the narrator hotkey, on every screen and
-        // in game, before the screen takes the key.
-        if let WindowEvent::KeyboardInput { event, .. } = event {
-            self.narrator_hotkey(event);
         }
         if matches!(
             event,
@@ -526,7 +437,52 @@ impl Game<'_> {
         false
     }
 
+    /// The keyboard arms of the loading gate, shared by a physical key event
+    /// and a touch aux key, which cannot build a winit KeyEvent.
+    pub(super) fn loading_consumes_key(
+        &mut self,
+        physical_key: PhysicalKey,
+        pressed: bool,
+        repeat: bool,
+    ) -> bool {
+        if let Some(starting) = &self.integrated_starting
+            && starting.handle.upgrade().is_file_fixing()
+        {
+            return true;
+        }
+        let entering = self.pending_entry.is_some() && !self.graphics_api_shown();
+        if entering && pressed && physical_key == PhysicalKey::Code(KeyCode::Escape) {
+            self.displace_pending_replay(mod_api::ReplayError::Unavailable);
+            self.pending_entry = None;
+            self.perf.cancel_world_opening();
+            return true;
+        }
+        if entering || self.integrated_starting.is_some() {
+            return true;
+        }
+        if self.reload_overlay_shown() {
+            let _ = self.dispatch_window_key(
+                physical_key,
+                if pressed {
+                    ElementState::Pressed
+                } else {
+                    ElementState::Released
+                },
+                repeat,
+            );
+            return true;
+        }
+        false
+    }
+
     pub(super) fn loading_consumes_window_event(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::KeyboardInput { event, .. } = event {
+            return self.loading_consumes_key(
+                event.physical_key,
+                event.state == ElementState::Pressed,
+                event.repeat,
+            );
+        }
         // FileFixerProgressScreen: Cancel is the only way out (`shouldCloseOnEsc`
         // is false), so it takes the pointer and Escape does nothing.
         if let Some(starting) = &self.integrated_starting
@@ -553,21 +509,8 @@ impl Game<'_> {
                 }
                 _ => {}
             }
-            if matches!(event, WindowEvent::KeyboardInput { .. }) {
-                return true;
-            }
         }
         let entering = self.pending_entry.is_some() && !self.graphics_api_shown();
-        if entering
-            && matches!(event, WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Pressed
-                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape))
-        {
-            self.displace_pending_replay(mod_api::ReplayError::Unavailable);
-            self.pending_entry = None;
-            self.perf.cancel_world_opening();
-            return true;
-        }
         if (entering || self.integrated_starting.is_some())
             && !matches!(
                 event,
@@ -591,9 +534,6 @@ impl Game<'_> {
                     | WindowEvent::RedrawRequested
             )
         {
-            if let WindowEvent::KeyboardInput { event, .. } = event {
-                let _ = self.dispatch_window_key(event.physical_key, event.state, event.repeat);
-            }
             return true;
         }
         false

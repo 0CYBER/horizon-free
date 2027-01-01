@@ -363,7 +363,10 @@ impl Game<'_> {
         self.recipe_search_responder();
     }
     /// Ctrl+A/C/V/X in the search box.
-    pub(super) fn recipe_shortcut(&mut self, shortcut: horizon_client::clipboard::EditShortcut) {
+    pub(in crate::game) fn recipe_shortcut(
+        &mut self,
+        shortcut: horizon_client::clipboard::EditShortcut,
+    ) {
         if let Some(search) = self.recipe_ui.search.as_mut() {
             search.shortcut(shortcut, &mut self.clipboard);
         }
@@ -392,16 +395,12 @@ impl Game<'_> {
         self.load_language(PIRATE_SPEAK);
         self.settings.save(&Self::options_path());
     }
-    /// A key press while the search box has focus.
-    pub(super) fn recipe_key(&mut self, event: &winit::event::KeyEvent) {
-        if let Some(shortcut) = self.edit_shortcut(event) {
-            self.recipe_shortcut(shortcut);
-            return;
-        }
-        self.recipe_key_code(event.physical_key, event.text.as_deref());
-    }
-    /// `recipe_key`'s press on `physical_key` (`text`: what it types).
-    fn recipe_key_code(&mut self, physical_key: winit::keyboard::PhysicalKey, text: Option<&str>) {
+    /// A press on `physical_key` while the search box has focus (`text`: what it types).
+    pub(in crate::game) fn recipe_key_code(
+        &mut self,
+        physical_key: winit::keyboard::PhysicalKey,
+        text: Option<&str>,
+    ) {
         use winit::keyboard::PhysicalKey;
         // `EditBox.keyPressed` (the recipe book's search box): the word
         // modifier is `hasControlDownWithQuirk`.

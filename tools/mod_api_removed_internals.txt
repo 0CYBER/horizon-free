@@ -3670,5 +3670,21 @@ horizon_client_render::mesher::set_distant_merging  #32531
 horizon_client::game::Game<'_>::contact_drops  kind=field  #32640
 # A vehicle waits for the riders of every open trip at once: vehicles_of_guests_on_trips.
 horizon_client::game::server_travel::Game<'_>::carries_guest_on_trip  #32608
+# Aux keys route through the shared global and screen key dispatch: the per-screen event wrappers go.
+horizon_client::game::block_editor::Game<'_>::block_editor_key  #30661
+horizon_client::game::books::Game<'_>::book_key  #30661
+horizon_client::game::chat::Game<'_>::chat_key  #30661
+horizon_client::game::clipboard::Game<'_>::edit_shortcut  #30661
+horizon_client::game::command_blocks::Game<'_>::command_block_key  #30661
+horizon_client::game::debug_options::Game<'_>::debug_options_key  #30661
+horizon_client::game::game_window_input::Game<'_>::dispatch_screen_key  #30661
+horizon_client::game::lan_screen::Game<'_>::world_options_key  #30661
+horizon_client::game::narrator::Game<'_>::narrator_hotkey  #30661
+horizon_client::game::native_panel::Game<'_>::mod_browser_key  #30661
+horizon_client::game::recipe_book::Game<'_>::recipe_key  #30661
+horizon_client::game::screens::Game<'_>::screen_press  #30661
+horizon_client::game::sign_edit::Game<'_>::sign_edit_key  #30661
+horizon_client::game::social::Game<'_>::social_key  #30661
+horizon_client::game::win::Game<'_>::win_key  #30661
 # What a client's boat answers a click now also depends on the held item and the lead: leash::BoatClick::client_answer.
 horizon_client::game::remote::boat_interact_passes  #32641

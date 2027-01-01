@@ -600,190 +600,333 @@ impl Game<'_> {
         Ok(())
     }
 
-    pub(super) fn dispatch_screen_key(
+    /// One key press or release through the screen handling a physical key
+    /// takes: the mod screen hooks, menu focus, the overlay trigger, the
+    /// release arms, and each screen's own key arm. The touch aux grid's
+    /// synthetic keys come through here too, so Tab cycles a dialog's
+    /// fields and binding translation stays the single truth.
+    pub(in crate::game) fn screen_key_input(
         &mut self,
         event_loop: &dyn EventLoopCtl,
-        event: winit::event::KeyEvent,
+        physical_key: PhysicalKey,
+        pressed: bool,
+        repeat: bool,
+        text: Option<&str>,
+        logical_key: &winit::keyboard::Key,
+    ) -> Result<()> {
+        let key = match physical_key {
+            PhysicalKey::Code(key) => Some(key),
+            PhysicalKey::Unidentified(_) => None,
+        };
+        let mut text: Option<String> = text.map(str::to_owned);
+        // ScreenEvent.KeyPressed.Pre: the open screen hears of the key before
+        // it acts on it, and a cancelled press goes no further: no focus
+        // move, no Escape-close, no inventory or hotbar key, no typing by the
+        // key itself. It fires after the window's own shortcuts (fullscreen,
+        // screenshot, the debug keys, the narrator) so those keep working
+        // with a mod that cancels; the key's release still comes through.
+        //
+        // A key's characters are a separate callback of GLFW's, and it comes
+        // after the key callback (`KeyboardHandler.charTyped`): they are taken
+        // off the key here and dispatched once the screen has acted on it, on
+        // the screen that is open then (`ScreenEvent.CharacterTyped.Pre`).
+        // Options keeps its text on the key: its own key path routes a key's
+        // text between its boxes and its key-bind capture, and no key that
+        // carries text closes that screen or moves its focus. The title's
+        // screens keep theirs while no box has focus: Space presses a button
+        // there, and the box that opens must not take its character.
+        if pressed
+            && let Some(editor) = self.active_editor_overlay()
+            && let Some(key) = key
+            && self.screen_key_pressed(key, repeat)
+        {
+            // CharacterTyped is separate, including for a cancelled key press.
+            if self.types_text()
+                && let Some(text) = text.as_deref()
+            {
+                self.screen_text_each(text, |game, c| {
+                    if !c.chars().next().is_some_and(char::is_control) {
+                        game.editor_input(editor, None, Some(c));
+                    }
+                });
+            }
+            return Ok(());
+        }
+        let mut typed: Option<String> = None;
+        if pressed && self.active_editor_overlay().is_none() {
+            let title_text = control::title_owns_text(&self.screen, self.title.is_some());
+            if self.screen_hooks_open()
+                && self.screen != Screen::Options
+                && (!title_text || self.title.as_mut().is_some_and(|t| t.has_caret_field()))
+            {
+                typed = text.take();
+            }
+            let canceled = match key {
+                Some(key) => self.screen_key_pressed(key, repeat),
+                None => false,
+            };
+            if self.screen_hooks_open()
+                && (self.screen == Screen::Options || (title_text && self.types_text()))
+            {
+                // The hook after the key's own, then the text the key path
+                // types in place (its own routing keeps it).
+                if let Some(current) = text.as_deref() {
+                    let left = self.screen_text_typed(current);
+                    if left.as_deref() != Some(current) {
+                        // The arm below types what the hook left.
+                        text = left;
+                    }
+                }
+            }
+            if canceled {
+                // charTyped is a separate callback: the characters still
+                // reach the text box, without the key's own effects. Options'
+                // characters already passed the hook in place.
+                if let Some(text) = typed.as_deref() {
+                    self.screen_chars_typed(Some(text));
+                } else if self.screen == Screen::Options
+                    && let Some(text) = text.as_deref()
+                    && self.types_text()
+                {
+                    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                    if !text.is_empty() {
+                        // Err only says no box of the screen takes it.
+                        let _ = self.type_chars_into_screen(&text);
+                    }
+                }
+                return Ok(());
+            }
+        }
+        // Screen.keyPressed: Tab, the arrows and Enter move and press the
+        // menu's focus, unless the focused widget or the screen keeps them.
+        if pressed
+            && let Some(key) = key
+            && self.key_focus_key(event_loop, key)
+        {
+            // The keyboard's focus took the key; its characters are a separate
+            // callback and still come (`KeyboardHandler.charTyped`).
+            self.screen_chars_typed(typed.as_deref());
+            return Ok(());
+        }
+        let result: Result<()> = (|| {
+            // A registered overlay screen takes its trigger key let go.
+            if !pressed
+                && matches!(self.screen, Screen::Overlay(_))
+                && self.active_editor_overlay().is_none()
+                && let Some(key) = key
+                && self.overlay_key_released(key)
+            {
+                return Ok(());
+            }
+            if !pressed
+                && let Some(key) = key
+                && self.screen_key_released(key)
+            {
+                // Screen cancellation must not leave a held keyboard mapping down.
+                self.keys.remove(&key);
+                self.mapped_key_event(key, false, false)?;
+                return Ok(());
+            }
+            if !pressed
+                && self.screen == Screen::Options
+                && let Some(key) = key
+            {
+                self.ui.options.modifiers = self.modifiers().bits;
+                let events = self.ui.options.key_released(&mut self.settings, key);
+                self.handle_option_events(events)?;
+            }
+            self.dispatch_screen_key_fields(
+                event_loop,
+                physical_key,
+                pressed,
+                repeat,
+                text.as_deref(),
+                logical_key,
+                &mut typed,
+            )
+        })();
+        // ScreenEvent.CharacterTyped.Pre: GLFW's char callback comes after its
+        // key callback, so a key's characters reach the screen the key left
+        // open, after the key's own effects (`KeyboardHandler.charTyped`).
+        self.screen_chars_typed(typed.as_deref());
+        result
+    }
+
+    /// Each screen's own key arm, on a key's fields.
+    pub(super) fn dispatch_screen_key_fields(
+        &mut self,
+        event_loop: &dyn EventLoopCtl,
+        physical_key: PhysicalKey,
+        pressed: bool,
+        repeat: bool,
+        text: Option<&str>,
+        logical_key: &winit::keyboard::Key,
         typed: &mut Option<String>,
     ) -> Result<()> {
-        match event {
-            // ConfirmScreen.keyPressed: Escape answers no, once its delay is over.
-            event if self.screen == Screen::Dead && self.ui.death_confirm.is_some() => {
-                if event.state == ElementState::Pressed
-                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
-                    && self
-                        .ui
-                        .death_confirm
-                        .is_some_and(|t| t.elapsed().as_millis() >= 1000)
-                {
-                    self.death_confirm_answer(false)?;
-                }
+        let key = match physical_key {
+            PhysicalKey::Code(key) => Some(key),
+            PhysicalKey::Unidentified(_) => None,
+        };
+        // ConfirmScreen.keyPressed: Escape answers no, once its delay is over.
+        if self.screen == Screen::Dead && self.ui.death_confirm.is_some() {
+            if pressed
+                && key == Some(KeyCode::Escape)
+                && self
+                    .ui
+                    .death_confirm
+                    .is_some_and(|t| t.elapsed().as_millis() >= 1000)
+            {
+                self.death_confirm_answer(false)?;
             }
+        } else if self.session_joins.asking() {
             // ConfirmScreen.keyPressed: Escape answers no.
-            event if self.session_joins.asking() => {
-                if event.state == ElementState::Pressed
-                    && let PhysicalKey::Code(key) = event.physical_key
-                {
-                    self.session_join_prompt_key(key);
-                }
+            if pressed && let Some(key) = key {
+                self.session_join_prompt_key(key);
             }
-            event if self.command_prompt.is_some() => {
-                if event.state == ElementState::Pressed
-                    && let PhysicalKey::Code(key) = event.physical_key
-                {
-                    self.command_prompt_key(key);
-                }
+        } else if self.command_prompt.is_some() {
+            if pressed && let Some(key) = key {
+                self.command_prompt_key(key);
             }
-            event if self.link_prompt.is_some() => {
-                if event.state == ElementState::Pressed
-                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
-                {
-                    self.answer_link_prompt(false);
-                }
+        } else if self.link_prompt.is_some() {
+            if pressed && key == Some(KeyCode::Escape) {
+                self.answer_link_prompt(false);
             }
+        } else if self.code_of_conduct.is_some() {
             // CodeOfConductScreen.shouldCloseOnEsc is false: no key leaves the screen.
-            _ if self.code_of_conduct.is_some() => {}
-            event if self.server_packs.prompt.is_some() => {
-                if event.state == ElementState::Pressed
-                    && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
-                {
-                    self.answer_pack_prompt(false)?;
+        } else if self.server_packs.prompt.is_some() {
+            if pressed && key == Some(KeyCode::Escape) {
+                self.answer_pack_prompt(false)?;
+            }
+        } else if self.dialog_open() {
+            let shortcut = self.edit_shortcut_key(logical_key, physical_key, pressed);
+            if pressed && let Some(key) = key {
+                self.dialog_key(key, shortcut, text)?
+            }
+        } else if let Some(editor) = self.active_editor_overlay() {
+            if pressed {
+                let shortcut = self.edit_shortcut_key(logical_key, physical_key, pressed);
+                match editor {
+                    EditorOverlay::Book => match shortcut {
+                        Some(shortcut) => self.book_shortcut(shortcut),
+                        None => {
+                            let text = text
+                                .filter(|_| self.types_text())
+                                .and_then(|text| self.editor_text_pre(text));
+                            self.book_input(key, text.as_deref());
+                        }
+                    },
+                    EditorOverlay::Sign => match shortcut {
+                        Some(shortcut) => self.sign_shortcut(shortcut),
+                        None => {
+                            let text = text.and_then(|text| self.editor_text_pre(text));
+                            self.sign_input(key, text.as_deref());
+                        }
+                    },
                 }
             }
-            event if self.dialog_open() => {
-                let shortcut = self.edit_shortcut(&event);
-                if event.state == ElementState::Pressed
-                    && let PhysicalKey::Code(key) = event.physical_key
-                {
-                    self.dialog_key(key, shortcut, event.text.as_deref())?
-                }
-            }
-            event if let Some(editor) = self.active_editor_overlay() => match editor {
-                EditorOverlay::Book => self.book_key(&event),
-                EditorOverlay::Sign => self.sign_edit_key(&event),
-            },
-            event if self.screen == Screen::Chat && self.title.is_none() => {
-                if let PhysicalKey::Code(key) = event.physical_key {
-                    if event.state == ElementState::Pressed {
-                        self.keys.insert(key);
-                        self.chat_key(&event);
-                    } else {
-                        self.keys.remove(&key);
-                    }
-                }
-            }
-            event
-                if self.screen == Screen::Creative
-                    && self.creative_screen.tab().search
-                    && !self.mod_browser_typing()
-                    && event.state == ElementState::Pressed
-                    && !matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) =>
-            {
-                if let PhysicalKey::Code(key) = event.physical_key
-                    && self.search_tab_hotbar_key(key)
-                {
-                    // The hovered slot took the key, and its characters
-                    // go nowhere (`ignoreTextInput`).
-                    *typed = None;
-                } else if let Some(shortcut) = self.edit_shortcut(&event) {
-                    self.creative_search_shortcut(shortcut);
-                } else if let PhysicalKey::Code(key) = event.physical_key {
-                    if !self.creative_search_key(key) {
-                        self.creative_search_edit(event.text.as_deref());
-                    }
+        } else if self.screen == Screen::Chat && self.title.is_none() {
+            if let Some(key) = key {
+                if pressed {
+                    self.keys.insert(key);
+                    self.chat_key_fields(key, logical_key, text, pressed);
                 } else {
-                    self.creative_search_edit(event.text.as_deref());
+                    self.keys.remove(&key);
                 }
             }
-            event
-                if self.recipe_search_focused()
-                    && event.state == ElementState::Pressed
-                    && !matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) =>
+        } else if self.screen == Screen::Creative
+            && self.creative_screen.tab().search
+            && !self.mod_browser_typing()
+            && pressed
+            && key != Some(KeyCode::Escape)
+        {
+            if let Some(key) = key
+                && self.search_tab_hotbar_key(key)
             {
-                // The recipe book's search box takes every key but Escape.
-                self.recipe_key(&event);
-            }
-            event
-                if self.mod_browser_typing()
-                    && event.state == ElementState::Pressed
-                    && !matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) =>
+                // The hovered slot took the key, and its characters
+                // go nowhere (`ignoreTextInput`).
+                *typed = None;
+            } else if let Some(shortcut) =
+                self.edit_shortcut_key(logical_key, physical_key, pressed)
             {
-                // A mod's item panel's search box, as the recipe book's.
-                self.mod_browser_key(&event);
-            }
-            event
-                if self.station_typing()
-                    && event.state == ElementState::Pressed
-                    && !matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) =>
-            {
-                // The anvil rename box takes every key but Escape (AnvilScreen.keyPressed).
-                if let Some(shortcut) = self.edit_shortcut(&event) {
-                    self.station_shortcut(shortcut);
-                } else if let PhysicalKey::Code(key) = event.physical_key
-                    && self.station_key(key)
-                {
-                } else {
-                    let backspace = event.physical_key == PhysicalKey::Code(KeyCode::Backspace);
-                    self.station_text(event.text.as_deref(), backspace);
+                self.creative_search_shortcut(shortcut);
+            } else if let Some(key) = key {
+                if !self.creative_search_key(key) {
+                    self.creative_search_edit(text);
                 }
+            } else {
+                self.creative_search_edit(text);
             }
-            event
-                if self.screen == Screen::WorldOptions
-                    && !matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) =>
+        } else if self.recipe_search_focused() && pressed && key != Some(KeyCode::Escape) {
+            // The recipe book's search box takes every key but Escape.
+            if let Some(shortcut) = self.edit_shortcut_key(logical_key, physical_key, pressed) {
+                self.recipe_shortcut(shortcut);
+            } else {
+                self.recipe_key_code(physical_key, text);
+            }
+        } else if self.mod_browser_typing() && pressed && key != Some(KeyCode::Escape) {
+            // A mod's item panel's search box, as the recipe book's.
+            self.mod_browser_key_code(key, logical_key, text, pressed);
+        } else if self.station_typing() && pressed && key != Some(KeyCode::Escape) {
+            // The anvil rename box takes every key but Escape (AnvilScreen.keyPressed).
+            if let Some(shortcut) = self.edit_shortcut_key(logical_key, physical_key, pressed) {
+                self.station_shortcut(shortcut);
+            } else if let Some(key) = key
+                && self.station_key(key)
             {
-                self.world_options_key(&event)
+            } else {
+                let backspace = key == Some(KeyCode::Backspace);
+                self.station_text(text, backspace);
             }
-            event if self.screen == Screen::Win => self.win_key(&event)?,
-            event if self.screen.takes_presses() && event.state == ElementState::Pressed => {
-                self.screen_press(&event)
+        } else if self.screen == Screen::WorldOptions && key != Some(KeyCode::Escape) {
+            if pressed && let Some(key) = key {
+                self.world_options_key_code(key, logical_key, text);
             }
+        } else if self.screen == Screen::Win {
+            if let Some(key) = key {
+                self.win_key_code(key, pressed)?;
+            }
+        } else if self.screen.takes_presses() && pressed {
+            if let Some(key) = key {
+                self.screen_press_code(key, logical_key, text);
+            }
+        } else if self.screen == Screen::Options && pressed {
             // Options consumes presses; releases still reach the bound
             // gameplay mapping below, including sneak/sprint toggles.
-            event if self.screen == Screen::Options && event.state == ElementState::Pressed => {
-                if let Some(shortcut) = self.edit_shortcut(&event)
-                    && self.options_shortcut(shortcut)
-                {
+            if let Some(shortcut) = self.edit_shortcut_key(logical_key, physical_key, pressed)
+                && self.options_shortcut(shortcut)
+            {
+                return Ok(());
+            }
+            if let Some(key) = key {
+                self.options_key(key, text)?;
+            }
+        } else if self.screen == Screen::Paused
+            && pressed
+            && self.pause_menu
+            && key != Some(KeyCode::Escape)
+        {
+            if let Some(key) = key {
+                self.native_panel_key_event(key, true, repeat);
+                self.pause_key(key)?;
+            }
+        } else if self.screen == Screen::Dead && pressed {
+            if let Some(key) = key {
+                self.native_panel_key_event(key, true, repeat);
+                self.death_key(key)?;
+            }
+        } else {
+            let state = if pressed {
+                ElementState::Pressed
+            } else {
+                ElementState::Released
+            };
+            let title_press = self.dispatch_window_key(physical_key, state, repeat)?;
+            if title_press {
+                if let Some(shortcut) = self.edit_shortcut_key(logical_key, physical_key, pressed) {
+                    self.title_shortcut(shortcut);
                     return Ok(());
                 }
-                if let PhysicalKey::Code(key) = event.physical_key {
-                    self.options_key(key, event.text.as_deref())?;
-                }
-            }
-            event
-                if self.screen == Screen::Paused
-                    && event.state == ElementState::Pressed
-                    && self.pause_menu
-                    && !matches!(event.physical_key, PhysicalKey::Code(KeyCode::Escape)) =>
-            {
-                if let PhysicalKey::Code(key) = event.physical_key {
-                    self.native_panel_key_event(key, true, event.repeat);
-                }
-                if let PhysicalKey::Code(key) = event.physical_key {
-                    self.pause_key(key)?;
-                }
-            }
-            event if self.screen == Screen::Dead && event.state == ElementState::Pressed => {
-                if let PhysicalKey::Code(key) = event.physical_key {
-                    self.native_panel_key_event(key, true, event.repeat);
-                }
-                if let PhysicalKey::Code(key) = event.physical_key {
-                    self.death_key(key)?;
-                }
-            }
-            event => {
-                let title_press =
-                    self.dispatch_window_key(event.physical_key, event.state, event.repeat)?;
-                if title_press {
-                    if let Some(shortcut) = self.edit_shortcut(&event) {
-                        self.title_shortcut(shortcut);
-                        return Ok(());
-                    }
-                    self.dispatch_title_press(
-                        event_loop,
-                        event.physical_key,
-                        event.text.as_deref(),
-                    )?;
-                }
+                self.dispatch_title_press(event_loop, physical_key, text)?;
             }
         }
         Ok(())

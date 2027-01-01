@@ -180,6 +180,13 @@ const SYMBOLS_LINES: [Row; 5] = [SYMBOLS[0], SYMBOLS[1], SYMBOLS[2], SYMBOLS[3],
 const PANEL_PAD: f32 = 12.0;
 const HINT_GAP: f32 = 8.0;
 const HINT_LINE: f32 = 1.6;
+/// Key geometry, shared by drawing and touch hit-testing (`tap_at`) so the
+/// two can never drift apart.
+const UNIT: f32 = 50.0;
+const GAP: f32 = 6.0;
+const KEY_H: f32 = 38.0;
+const KEYS_W: f32 = 10.0 * UNIT + 9.0 * GAP;
+const KEYS_H: f32 = 5.0 * KEY_H + 4.0 * GAP;
 /// Between two hints on a line.
 const HINT_SEP: &str = "   ";
 
@@ -250,6 +257,9 @@ pub struct Keyboard {
     suggests: bool,
     /// The right stick has picked and not come back to rest.
     stick_out: bool,
+    /// Hint lines the last draw wrapped to, so `tap_at` hit-tests the panel
+    /// as drawn. Two until first drawn, what the hints wrap to at panel width.
+    drawn_hints: std::cell::Cell<usize>,
 }
 impl Default for Keyboard {
     fn default() -> Self {
@@ -263,6 +273,7 @@ impl Default for Keyboard {
             lines: false,
             suggests: false,
             stick_out: false,
+            drawn_hints: std::cell::Cell::new(2),
         }
     }
 }
@@ -438,20 +449,65 @@ impl Keyboard {
         })
     }
 
+    /// The keys' origin and the panel height for `hint_lines` hint lines on
+    /// a `w` by `h` screen: across the bottom, or the top when the field it
+    /// types into is in the lower half. One geometry for draw and `tap_at`.
+    fn origin(&self, w: f32, h: f32, at_top: bool, hint_lines: usize) -> (f32, f32, f32) {
+        let line_h = HINT_LINE * ui_theme::small();
+        let height = PANEL_PAD + KEYS_H + HINT_GAP + hint_lines as f32 * line_h + PANEL_PAD;
+        let x0 = ((w - KEYS_W) / 2.0).round();
+        let y0 = if at_top { 16.0 } else { h - height - 16.0 };
+        (x0, y0, height)
+    }
+
+    /// A finger tap at `at` (GUI pixels) on a `w` by `h` screen: the tapped
+    /// key becomes the focused key and presses, exactly as A on it would.
+    /// `None` outside the panel (the tap belongs to the screen under it);
+    /// `Some(None)` inside the panel but on no key (padding, gaps, hints).
+    pub fn tap_at(
+        &mut self,
+        at: (f32, f32),
+        w: f32,
+        h: f32,
+        at_top: bool,
+    ) -> Option<Option<Output>> {
+        let (x0, y0, height) = self.origin(w, h, at_top, self.drawn_hints.get());
+        if at.0 < x0 - PANEL_PAD
+            || at.0 >= x0 + KEYS_W + PANEL_PAD
+            || at.1 < y0 - PANEL_PAD
+            || at.1 >= y0 + height - PANEL_PAD
+        {
+            return None;
+        }
+        for (r, row) in self.rows().iter().enumerate() {
+            let y = y0 + r as f32 * (KEY_H + GAP);
+            if at.1 < y || at.1 >= y + KEY_H {
+                continue;
+            }
+            for (i, (_, units)) in row.iter().enumerate() {
+                let (left, _) = Self::span(row, i);
+                let x = x0 + left * (UNIT + GAP);
+                let kw = units * UNIT + (units - 1.0) * GAP;
+                if at.0 >= x && at.0 < x + kw {
+                    self.row = r;
+                    self.col = i;
+                    return Some(self.press());
+                }
+            }
+        }
+        Some(None)
+    }
+
     /// Draw the keyboard across the bottom of the screen, or the top when
     /// the field it types into is in the lower half.
     pub fn draw(&self, ui: &mut Ui, at_top: bool, glyphs: Glyphs) {
-        const UNIT: f32 = 50.0;
-        const GAP: f32 = 6.0;
-        const KEY_H: f32 = 38.0;
         const LABEL_PAD: f32 = 4.0;
-        let width = 10.0 * UNIT + 9.0 * GAP;
+        let width = KEYS_W;
         let hints = self.hint_lines(ui, glyphs, width);
+        self.drawn_hints.set(hints.len());
         let line_h = HINT_LINE * ui_theme::small();
-        let keys_h = 5.0 * KEY_H + 4.0 * GAP;
-        let height = PANEL_PAD + keys_h + HINT_GAP + hints.len() as f32 * line_h + PANEL_PAD;
-        let x0 = ((ui.w - width) / 2.0).round();
-        let y0 = if at_top { 16.0 } else { ui.h - height - 16.0 };
+        let keys_h = KEYS_H;
+        let (x0, y0, height) = self.origin(ui.w, ui.h, at_top, hints.len());
         ui.rounded(
             x0 - PANEL_PAD,
             y0 - PANEL_PAD,
@@ -621,6 +677,44 @@ mod tests {
         // The symbols grid keeps it.
         k.button(Button::RightBumper);
         assert_eq!(k.press(), Some(Output::Enter));
+    }
+
+    #[test]
+    fn tap_at_presses_the_key_under_the_finger() {
+        let mut k = Keyboard::default();
+        // Top panel on an 800x600 screen: keys start at y 16, x centred.
+        let (x0, y0, _) = k.origin(800.0, 600.0, true, 2);
+        // `q` is row 1, first key; the wide Space bar is bottom row centre.
+        assert_eq!(
+            k.tap_at((x0 + 10.0, y0 + KEY_H + GAP + 10.0), 800.0, 600.0, true),
+            Some(Some(Output::Text("q".into())))
+        );
+        assert_eq!(
+            k.tap_at(
+                (x0 + KEYS_W / 2.0, y0 + 4.0 * (KEY_H + GAP) + 10.0),
+                800.0,
+                600.0,
+                true
+            ),
+            Some(Some(Output::Text(" ".into())))
+        );
+        // Padding inside the panel presses nothing; outside is not ours.
+        assert_eq!(k.tap_at((x0 - 6.0, y0), 800.0, 600.0, true), Some(None));
+        assert_eq!(k.tap_at((10.0, 300.0), 800.0, 600.0, true), None);
+        // Shift by tap, then a letter: upper case once.
+        assert_eq!(
+            k.tap_at(
+                (x0 + 10.0, y0 + 4.0 * (KEY_H + GAP) + 10.0),
+                800.0,
+                600.0,
+                true
+            ),
+            Some(None)
+        );
+        assert_eq!(
+            k.tap_at((x0 + 10.0, y0 + KEY_H + GAP + 10.0), 800.0, 600.0, true),
+            Some(Some(Output::Text("Q".into())))
+        );
     }
 
     #[test]

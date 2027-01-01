@@ -39,7 +39,7 @@ AbstractRecipeBookScreen.initButton	port	crates/horizon-client/src/game/items/re
 AbstractRecipeBookScreen.extractRenderState	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::draw_recipe_book	in a narrow window with the book open the slots are still drawn; vanilla hides them
 AbstractRecipeBookScreen.extractSlots	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::draw_ghost	ghost recipe among the slots
 AbstractRecipeBookScreen.charTyped	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::recipe_text
-AbstractRecipeBookScreen.keyPressed	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::recipe_key
+AbstractRecipeBookScreen.keyPressed	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::recipe_key_code
 AbstractRecipeBookScreen.isInputCaptured	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::recipe_search_focused
 AbstractRecipeBookScreen.mouseDragged	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::recipe_book_drag	a drag out of the focused search box moves its selection end (EditBox.onDrag)
 AbstractRecipeBookScreen.isHovering	port	crates/horizon-client/src/game/items/recipe_book.rs::Game::book_covers_menu	an open book in a window narrower than the menu covers it, so slot_at finds no slot and clicks miss

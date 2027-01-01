@@ -15,10 +15,7 @@ use horizon_client::{
 };
 use horizon_core::position::BlockPos;
 use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
-use winit::{
-    event::{ElementState, KeyEvent},
-    keyboard::{KeyCode, PhysicalKey},
-};
+use winit::keyboard::KeyCode;
 use {
     horizon_core::nbt::Tag,
     horizon_world::{
@@ -953,18 +950,6 @@ impl Game<'_> {
             None => {}
         }
         self.command_block_screen = Some(s);
-    }
-    /// `AbstractCommandBlockEditScreen.keyPressed`: the suggestions first,
-    /// then Enter is Done, Escape cancels, the rest edits the command.
-    pub(super) fn command_block_key(&mut self, event: &KeyEvent) {
-        if event.state != ElementState::Pressed {
-            return;
-        }
-        let PhysicalKey::Code(key) = event.physical_key else {
-            return;
-        };
-        let shortcut = self.edit_shortcut(event);
-        self.command_block_key_code(key, shortcut, event.text.as_deref());
     }
     /// A key pressed on the command block screen, with the edit shortcut it
     /// makes and the text it types.

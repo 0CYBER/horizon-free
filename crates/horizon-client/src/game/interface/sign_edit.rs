@@ -14,10 +14,7 @@ use horizon_client::{
     ui::EditBox,
 };
 use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
-use winit::{
-    event::{ElementState, KeyEvent},
-    keyboard::{KeyCode, PhysicalKey},
-};
+use winit::keyboard::KeyCode;
 
 /// The most a sign line holds, in UTF-16 units: the sign update packet's limit.
 const LINE_LIMIT: usize = 384;
@@ -841,27 +838,9 @@ impl Game<'_> {
             );
         }
     }
-    pub(super) fn sign_edit_key(&mut self, event: &KeyEvent) {
-        if event.state != ElementState::Pressed {
-            return;
-        }
-        if let Some(shortcut) = self.edit_shortcut(event) {
-            self.sign_shortcut(shortcut);
-            return;
-        }
-        let key = match event.physical_key {
-            PhysicalKey::Code(k) => Some(k),
-            _ => None,
-        };
-        let text = event
-            .text
-            .as_deref()
-            .and_then(|text| self.editor_text_pre(text));
-        self.sign_input(key, text.as_deref());
-    }
     /// A key and the text it typed on the sign being edited (the keyboard,
     /// or a controller's on-screen keyboard).
-    pub(super) fn sign_input(&mut self, key: Option<KeyCode>, typed: Option<&str>) {
+    pub(in crate::game) fn sign_input(&mut self, key: Option<KeyCode>, typed: Option<&str>) {
         if self.sign_edit.is_none() {
             return;
         }
@@ -1029,7 +1008,10 @@ impl Game<'_> {
     /// `TextFieldHelper.keyPressed`'s shortcuts on the edited line. Paste
     /// reads `getClipboardContents` before `insertText`. A paste that would
     /// pass the sign's width is refused whole.
-    fn sign_shortcut(&mut self, shortcut: horizon_client::clipboard::EditShortcut) {
+    pub(in crate::game) fn sign_shortcut(
+        &mut self,
+        shortcut: horizon_client::clipboard::EditShortcut,
+    ) {
         if shortcut == horizon_client::clipboard::EditShortcut::Paste {
             let raw = horizon_client::clipboard::Clipboard::get(&mut self.clipboard);
             let text = horizon_client::clipboard::helper_clipboard_contents(&raw);

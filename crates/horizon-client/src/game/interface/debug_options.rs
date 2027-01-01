@@ -16,7 +16,6 @@ use horizon_client::{
     widgets::{self, Narratable, ScreenInfo, What},
 };
 use mod_api::{DebugChart, DebugEntryStatus};
-use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// `HeaderAndFooterLayout(this, 61, 33)`.
@@ -595,19 +594,19 @@ impl Game<'_> {
             s.scroll.release();
         }
     }
-    /// A key the debug keys left: Escape closes, the rest edits the search.
-    pub(super) fn debug_options_key(&mut self, event: &KeyEvent) {
-        if event.state != ElementState::Pressed {
-            return;
-        }
-        let PhysicalKey::Code(key) = event.physical_key else {
-            return;
-        };
+    /// `debug_options_key` on a key's fields, for a press no window event
+    /// carries (the touch aux grid's synthetic keys).
+    pub(in crate::game) fn debug_options_key_code(
+        &mut self,
+        key: KeyCode,
+        logical_key: &winit::keyboard::Key,
+        text: Option<&str>,
+    ) {
         if key == KeyCode::Escape {
             self.close_debug_options();
             return;
         }
-        let shortcut = self.edit_shortcut(event);
+        let shortcut = self.edit_shortcut_key(logical_key, PhysicalKey::Code(key), true);
         let ctrl = self.has_control_down_with_quirk();
         let shift = self.has_shift_down();
         let types_text = self.types_text();
@@ -621,7 +620,7 @@ impl Game<'_> {
             s.search.shortcut(shortcut, &mut self.clipboard);
         } else if !s.search.key(key, ctrl, shift)
             && types_text
-            && let Some(text) = event.text.as_deref()
+            && let Some(text) = text
         {
             self.debug_options_type(text);
         }

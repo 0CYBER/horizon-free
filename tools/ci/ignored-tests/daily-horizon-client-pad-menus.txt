@@ -5,3 +5,4 @@ horizon-client game::pad_menu::tests::inventory_handoff_survives_the_creative_ke
 horizon-client game::pad::parity_tests::mouse_clicks_leave_both_gameplay_sticks_live lib daily resources
 horizon-client game::pad::parity_tests::inventory_pointer_handoff_keeps_the_sticks_independent lib daily resources
 horizon-client game::pad::parity_tests::overlapping_trigger_and_mouse_attack_once_until_both_release lib daily resources
+horizon-client game::pad_menu::tests::a_keyboard_opened_in_a_fresh_dialog_survives_the_next_poll lib daily resources

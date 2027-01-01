@@ -74,7 +74,7 @@ fn horizon_profiler_args<'a>(
         .then_some(args)
 }
 use winit::{
-    event::{KeyEvent, MouseButton},
+    event::MouseButton,
     keyboard::{KeyCode, PhysicalKey},
 };
 
@@ -797,6 +797,22 @@ impl Game<'_> {
             focused,
         );
     }
+    /// `chat_key` on a key's fields, for a press no window event carries
+    /// (the touch aux grid's synthetic keys).
+    pub(in crate::game) fn chat_key_fields(
+        &mut self,
+        key: KeyCode,
+        logical_key: &winit::keyboard::Key,
+        text: Option<&str>,
+        pressed: bool,
+    ) {
+        if let Some(shortcut) = self.edit_shortcut_key(logical_key, PhysicalKey::Code(key), pressed)
+        {
+            self.chat_shortcut(shortcut);
+            return;
+        }
+        self.chat_key_code(key, text);
+    }
     /// Ctrl+A/C/V/X in the chat's input.
     pub(super) fn chat_shortcut(&mut self, shortcut: horizon_client::clipboard::EditShortcut) {
         self.hud_throttle.invalidate();
@@ -806,20 +822,9 @@ impl Game<'_> {
             screen.shortcut(&m, &c, shortcut, &mut self.clipboard);
         }
     }
-    /// Keys while the chat screen is open.
-    pub(super) fn chat_key(&mut self, event: &KeyEvent) {
-        if let Some(shortcut) = self.edit_shortcut(event) {
-            self.chat_shortcut(shortcut);
-            return;
-        }
-        let PhysicalKey::Code(key) = event.physical_key else {
-            return;
-        };
-        self.chat_key_code(key, Some(event));
-    }
     /// A key that is no edit shortcut: from the window, or only a code (the
     /// control socket, a controller's on-screen keyboard).
-    pub(super) fn chat_key_code(&mut self, key: KeyCode, event: Option<&KeyEvent>) {
+    pub(super) fn chat_key_code(&mut self, key: KeyCode, text: Option<&str>) {
         self.hud_throttle.invalidate();
         // Tab shows the list with what mods add to the text so far.
         self.ask_chat_suggestions();
@@ -874,7 +879,7 @@ impl Game<'_> {
             }
             ChatAction::None => {
                 // charTyped: the text the key typed.
-                if let Some(text) = event.and_then(|e| e.text.as_deref())
+                if let Some(text) = text
                     && self.types_text()
                 {
                     screen.type_text(&m, &c, text);

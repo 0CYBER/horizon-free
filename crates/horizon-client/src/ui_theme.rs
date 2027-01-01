@@ -422,16 +422,23 @@ fn pack_layout(
     }
     pen
 }
+/// The design-system dp geometry of a `width x height` GUI frame at `scale`:
+/// physical pixels per dp, then the screen's width and height in dp.
+pub fn dp_geometry(width: f32, height: f32, scale: f32) -> (f32, f32, f32) {
+    let (pw, ph) = (width * scale, height * scale);
+    let density = (pw / 1040.0).min(ph / 700.0).clamp(1.0, 4.0);
+    (density, pw / density, ph / density)
+}
+
 impl<'a> Ui<'a> {
     /// `cursor` is in GUI pixels, like every screen's input.
     pub fn new(atlas: &'a HudAtlas, batch: &'a mut HudBatch, cursor: (f32, f32)) -> Self {
         let scale = batch.scale;
-        let (pw, ph) = (batch.width * scale, batch.height * scale);
-        let density = (pw / 1040.0).min(ph / 700.0).clamp(1.0, 4.0);
+        let (density, w, h) = dp_geometry(batch.width, batch.height, scale);
         Self {
             atlas,
-            w: pw / density,
-            h: ph / density,
+            w,
+            h,
             cursor: (cursor.0 * scale / density, cursor.1 * scale / density),
             density,
             scale,

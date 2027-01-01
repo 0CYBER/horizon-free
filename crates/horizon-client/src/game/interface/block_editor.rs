@@ -13,10 +13,7 @@ use horizon_client::{
     widgets,
 };
 use horizon_protocol::packets::play::Serverbound as S;
-use winit::{
-    event::{ElementState, KeyEvent},
-    keyboard::{KeyCode, PhysicalKey},
-};
+use winit::keyboard::KeyCode;
 
 pub(super) type Pos = (i32, i32, i32);
 
@@ -608,17 +605,6 @@ impl Game<'_> {
         if let Some(screen) = self.block_editor.as_mut() {
             screen.dragging = None;
         }
-    }
-
-    pub(super) fn block_editor_key(&mut self, event: &KeyEvent) {
-        if event.state != ElementState::Pressed {
-            return;
-        }
-        let PhysicalKey::Code(key) = event.physical_key else {
-            return;
-        };
-        let shortcut = self.edit_shortcut(event);
-        self.block_editor_key_code(key, shortcut, event.text.as_deref());
     }
 
     /// A key pressed on an edit screen: Enter is Done, Escape cancels, Tab

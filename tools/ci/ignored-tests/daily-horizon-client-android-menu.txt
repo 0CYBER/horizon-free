@@ -1,0 +1,4 @@
+# The aux key grid, on a Game with prepared resources.
+horizon-client game::android_menu::tests::aux_f11_respects_a_rebound_fullscreen_key lib daily resources
+horizon-client game::android_menu::tests::aux_tab_cycles_a_dialog_field_before_typing lib daily resources
+horizon-client game::android_menu::tests::aux_keys_and_back_wait_for_a_pending_world_entry lib daily resources

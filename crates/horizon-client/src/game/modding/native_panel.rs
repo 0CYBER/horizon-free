@@ -960,10 +960,25 @@ impl Game<'_> {
             && self.panel.of.is_some()
             && self.panel.search.as_ref().is_some_and(|s| s.focused)
     }
-    /// A key press while the search box has focus.
-    pub(super) fn mod_browser_key(&mut self, event: &winit::event::KeyEvent) {
-        use winit::keyboard::PhysicalKey;
-        let shortcut = self.edit_shortcut(event);
+    /// `mod_browser_key` on a key's fields, for a press no window event
+    /// carries (the touch aux grid's synthetic keys).
+    pub(in crate::game) fn mod_browser_key_code(
+        &mut self,
+        key: Option<winit::keyboard::KeyCode>,
+        logical_key: &winit::keyboard::Key,
+        text: Option<&str>,
+        pressed: bool,
+    ) {
+        let shortcut = self.edit_shortcut_key(
+            logical_key,
+            key.map_or(
+                winit::keyboard::PhysicalKey::Unidentified(
+                    winit::keyboard::NativeKeyCode::Unidentified,
+                ),
+                winit::keyboard::PhysicalKey::Code,
+            ),
+            pressed,
+        );
         let ctrl = self.has_control_down();
         let shift = self.has_shift_down();
         let types_text = self.types_text();
@@ -973,13 +988,13 @@ impl Game<'_> {
         if let Some(shortcut) = shortcut {
             search.shortcut(shortcut, &mut self.clipboard);
         } else {
-            let handled = match event.physical_key {
-                PhysicalKey::Code(code) => search.key(code, ctrl, shift),
-                _ => false,
+            let handled = match key {
+                Some(code) => search.key(code, ctrl, shift),
+                None => false,
             };
             if !handled
                 && types_text
-                && let Some(text) = &event.text
+                && let Some(text) = text
             {
                 let text: String = text.chars().filter(|c| !c.is_control()).collect();
                 search.insert_text(&text);

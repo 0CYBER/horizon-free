@@ -14,10 +14,7 @@ use horizon_client::{
     ui::EditBox,
 };
 use std::collections::{HashMap, HashSet};
-use winit::{
-    event::{ElementState, KeyEvent},
-    keyboard::{KeyCode, PhysicalKey},
-};
+use winit::keyboard::KeyCode;
 
 /// The names a server can make the social screen remember.
 const MOST_SOCIAL_NAMES: usize = 16_384;
@@ -341,20 +338,9 @@ impl Game<'_> {
         // `social_view` clamps it to the list.
         let _ = self.social_view();
     }
-    /// The search box has the focus from the start (`setInitialFocus`): typing fills it.
-    pub(super) fn social_key(&mut self, event: &KeyEvent) {
-        if event.state != ElementState::Pressed {
-            return;
-        }
-        let PhysicalKey::Code(key) = event.physical_key else {
-            return;
-        };
-        let shortcut = self.edit_shortcut(event);
-        self.social_key_code(key, shortcut, event.text.as_deref());
-    }
-    /// `social_key`'s press on `key` (`shortcut`: the edit shortcut it makes;
+    /// A press on `key` (`shortcut`: the edit shortcut it makes;
     /// `text`: what it types).
-    fn social_key_code(
+    pub(in crate::game) fn social_key_code(
         &mut self,
         key: KeyCode,
         shortcut: Option<EditShortcut>,

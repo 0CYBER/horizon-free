@@ -12,7 +12,7 @@ use horizon_client::{
     toasts::SystemToast,
 };
 use horizon_narrator::{Status, screen::Trigger};
-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// `Minecraft`'s constructor: `new GameNarrator`, then
@@ -228,16 +228,20 @@ impl Game<'_> {
         });
         self.narrator_toast = toast;
     }
-    /// The narrator hotkey on a key press or repeat, before the screen or
-    /// the game takes the key (it doesn't consume it): the next status,
-    /// announced with its toast, saved, then the screen hears of it.
-    pub(super) fn narrator_hotkey(&mut self, event: &KeyEvent) {
-        let letter = clipboard::shortcut_letter(&event.logical_key, event.physical_key);
+    /// `narrator_hotkey` on a key's fields, for a press no window event
+    /// carries (the touch aux grid's synthetic keys).
+    pub(in crate::game) fn narrator_hotkey_key(
+        &mut self,
+        logical_key: &winit::keyboard::Key,
+        physical_key: winit::keyboard::PhysicalKey,
+        pressed: bool,
+    ) {
+        let letter = clipboard::shortcut_letter(logical_key, physical_key);
         if letter != Some('b') {
             return;
         }
         let hotkey = is_hotkey(
-            event.state == ElementState::Pressed,
+            pressed,
             self.has_control_down_with_quirk(),
             letter,
             self.edit_box_focused(),
