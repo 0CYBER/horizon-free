@@ -134,7 +134,10 @@ impl Placement {
 
     /// Brings a value read from disk back on screen and into range.
     pub fn sanitize(&mut self) {
-        self.size = finite_or(self.size, 0.15).clamp(0.045, 0.45);
+        // The floor stays below the smallest factory-materialized size
+        // (aspect * 0.12 on a narrow portrait surface), or sanitizing on
+        // save would grow a button the editor just shrank to fit.
+        self.size = finite_or(self.size, 0.15).clamp(0.01, 0.45);
         self.opacity = finite_or(self.opacity, 0.65).clamp(0.0, 1.0);
         for c in &mut self.center {
             *c = finite_or(*c, 0.5).clamp(0.025, 0.975);
@@ -250,12 +253,23 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Reads `path`; a missing or unreadable file gives the defaults.
+    /// Reads `path`; a missing file gives the defaults. An unreadable one
+    /// also gives the defaults, but is first kept as a `.bak` beside it, so
+    /// a later save cannot destroy the only copy of a damaged layout.
     pub fn load(path: &Path) -> Self {
-        let mut settings: Self = std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let mut settings: Self = match std::fs::read(path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(settings) => settings,
+                Err(_) => {
+                    let backup = path.with_extension("json.bak");
+                    if !backup.exists() {
+                        let _ = std::fs::copy(path, &backup);
+                    }
+                    Self::default()
+                }
+            },
+            Err(_) => Self::default(),
+        };
         settings.sanitize();
         settings
     }
@@ -388,6 +402,18 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_layout_file_is_kept_as_a_backup() {
+        let file = temp_file("damaged");
+        let backup = file.with_extension("json.bak");
+        let _ = std::fs::remove_file(&backup);
+        std::fs::write(&file, b"{not json").unwrap();
+        assert_eq!(Settings::load(&file), Settings::default());
+        assert_eq!(std::fs::read(&backup).unwrap(), b"{not json");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::remove_file(&backup).unwrap();
+    }
+
+    #[test]
     fn mode_indices_match_layout_rows_and_schemes() {
         for (i, mode) in Mode::ALL.into_iter().enumerate() {
             assert_eq!(mode.index(), i);
@@ -469,7 +495,7 @@ mod tests {
         assert_eq!(s.button_visibility[0], FOLLOW_SCHEME);
         let p = s.layouts[0][0];
         assert_eq!(p.center, [0.5, 0.975]);
-        assert_eq!(p.size, 0.045);
+        assert_eq!(p.size, 0.01);
         assert_eq!(p.opacity, 0.65);
     }
 

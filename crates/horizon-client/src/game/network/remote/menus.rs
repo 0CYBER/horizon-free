@@ -583,6 +583,12 @@ impl Game<'_> {
                 self.pvp.editor = None;
                 self.settings.save(&Self::options_path());
             }
+            Screen::TouchEditor => {
+                if self.touch_editor_state.as_ref().is_some_and(|e| e.edited) {
+                    self.save_touch_settings();
+                }
+                self.touch_editor_state = None;
+            }
             Screen::Playing
             | Screen::Chat
             | Screen::Dead
@@ -892,7 +898,16 @@ impl Game<'_> {
                 return;
             }
         }
+        let was_touch_editor = self.screen == Screen::TouchEditor;
         self.set_screen(Screen::Inventory);
+        if was_touch_editor && self.screen != Screen::TouchEditor {
+            // The container replaced the editor: save an unfinished drag
+            // and drop the editor state (a veto keeps both).
+            if self.touch_editor_state.as_ref().is_some_and(|e| e.edited) {
+                self.save_touch_settings();
+            }
+            self.touch_editor_state = None;
+        }
         self.capture(false);
         self.note_server_menu();
     }

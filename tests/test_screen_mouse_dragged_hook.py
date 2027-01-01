@@ -65,6 +65,7 @@ struct Game { title: Option<Title>, drag_button: Option<MouseButton>, physical_b
     calls: RefCell<Vec<(i32, [f32; 2], (f32, f32))>> }
 impl Game {
     fn pad_synthetic_input(&self) -> bool { self.synthetic }
+    fn touch_editor_release(&mut self) {}
     fn active_editor_overlay(&self) -> Option<()> { None }
     fn screen_mouse_hooks_input(&self) -> bool { !self.pad_synthetic_input() }
     fn container_mouse_input_pre(&mut self, _: &ScreenMousePost) -> bool { false }

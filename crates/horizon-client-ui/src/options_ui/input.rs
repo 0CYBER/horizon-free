@@ -477,6 +477,7 @@ impl OptionsUi {
             }
             Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
             Act::Credits => events.push(Event::Credits),
+            Act::TouchEditor => events.push(Event::TouchEditor),
             Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
             Act::ToggleRecording => events.push(Event::ToggleRecording),
             Act::ExportRepro => events.push(Event::ExportRepro),

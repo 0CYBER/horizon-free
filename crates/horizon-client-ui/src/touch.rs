@@ -13,6 +13,7 @@
 pub mod aim;
 mod custom;
 mod draw;
+pub mod editor;
 pub mod holds;
 pub mod layout;
 pub use aim::{
@@ -128,6 +129,14 @@ pub struct TouchControls {
 }
 
 impl TouchControls {
+    /// Controls drawing and hit-testing by `settings`, nothing held.
+    pub fn with_settings(settings: Settings) -> Self {
+        Self {
+            settings,
+            ..Self::default()
+        }
+    }
+
     /// Whether attack and use act on the crosshair rather than on a tap.
     pub fn crosshair(&self) -> bool {
         self.force_crosshair || self.settings.crosshair()

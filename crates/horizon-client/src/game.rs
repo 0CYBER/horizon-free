@@ -311,6 +311,8 @@ enum Screen {
     Mod,
     /// PvP & HUD's widget editor (game/interface/hud_editor.rs).
     HudEditor,
+    /// The touch layout editor (game/interface/touch_editor.rs).
+    TouchEditor,
 }
 impl Screen {
     /// The id native mods see for this screen (`ScreenView.id`, the
@@ -342,6 +344,7 @@ impl Screen {
             Screen::DebugOptions => "debug_options",
             Screen::Mod => "mod",
             Screen::HudEditor => "hud_editor",
+            Screen::TouchEditor => "touch_editor",
         }
     }
 }
@@ -1642,6 +1645,8 @@ struct Game<'a> {
     touch_play: android_touch::PlayTouch,
     /// Menu touch gesture state (Android touch input, parts 9a/11b).
     touch_menu: android_menu::MenuTouch,
+    /// The touch layout editor canvas (parts 6a+11c), while it is open.
+    touch_editor_state: Option<touch_editor::TouchEditor>,
     /// The registered input source, this player's own (`None`: the pad modules answer).
     input_source: Option<Box<dyn horizon_client::input_source::InputSource>>,
     frames: u64,

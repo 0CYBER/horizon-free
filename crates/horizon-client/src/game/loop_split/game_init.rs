@@ -304,6 +304,7 @@ impl<'a> Game<'a> {
             pad: Default::default(),
             touch_play: Default::default(),
             touch_menu: Default::default(),
+            touch_editor_state: None,
             input_source: if isolated_desktop {
                 None
             } else {

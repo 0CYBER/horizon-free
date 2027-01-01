@@ -299,9 +299,13 @@ impl Game<'_> {
         let minecart_improvements = self.minecart_improvements();
         // Restore fullbright when leaving another server.
         self.hold_fullbright();
+        let touch_editor_available = self.title.is_none()
+            && self.player.is_some()
+            && (cfg!(target_os = "android") || self.touch_used());
         let ui = &mut self.ui.options;
         ui.open_at(!from_title && self.title.is_none(), page);
         ui.minecart_improvements = minecart_improvements;
+        ui.touch_editor_available = touch_editor_available;
         ui.languages = lang::available(&[&self.pack.source]);
         self.refresh_pack_lists();
         if direct {
@@ -756,6 +760,7 @@ impl Game<'_> {
                 Event::NativeSetting(i, j) => self.native_setting_event(i, j),
                 Event::Credits => self.open_win_screen(false, super::win::Finish::Options),
                 Event::HudEditor => self.open_hud_editor(true),
+                Event::TouchEditor => self.open_touch_editor(true),
                 // AccessibilityOptionsScreen's link button: ConfirmLinkScreen
                 // back to the options screen.
                 Event::AccessibilityHelp => {

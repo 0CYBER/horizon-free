@@ -79,6 +79,11 @@ impl Game<'_> {
         self.touch_play.seen && self.touch_play.active
     }
 
+    /// Touch has been used at least once (the seen latch).
+    pub(super) fn touch_used(&self) -> bool {
+        self.touch_play.seen
+    }
+
     /// A touch landed somewhere (menu or play): touch is in charge.
     #[cfg(target_os = "android")]
     pub(super) fn touch_seen(&mut self) {
@@ -450,7 +455,7 @@ impl Game<'_> {
             let _ = self.key_pressed(KeyCode::KeyT, KeyCode::KeyT);
         }
         if settings {
-            self.open_options(false);
+            self.open_touch_editor(false);
         }
         if debug {
             // F3 alone has no key_pressed arm; the debug-overlay action

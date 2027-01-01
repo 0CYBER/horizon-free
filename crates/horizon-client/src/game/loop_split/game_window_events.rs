@@ -221,6 +221,8 @@ impl Game<'_> {
             self.physical_buttons.clear();
             self.raw_physical_buttons.clear();
             self.drag_button = None;
+            // No release is guaranteed after focus loss: end the drag here.
+            self.touch_editor_release();
             if let Some(title) = &mut self.title {
                 title.release();
             }
