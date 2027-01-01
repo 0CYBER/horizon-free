@@ -673,6 +673,22 @@ fn a_lingering_cloud_survives_a_save() {
     );
 }
 
+/// `PotionContents.CODEC` reads a bare string as the potion's id.
+#[test]
+fn a_cloud_reads_its_potion_from_a_bare_id() {
+    for contents in ["swiftness", ":swiftness", "minecraft:swiftness"] {
+        let (tag, _) = horizon_core::nbt::parse_snbt(&format!(
+            "{{Pos:[0.5d,64d,0.5d],potion_contents:\"{contents}\"}}"
+        ))
+        .unwrap();
+        let (_, cloud) = potion_cloud_from_nbt(&tag).expect("the cloud reads");
+        assert_eq!(
+            cloud.potion.expect("a potion cloud").effects,
+            vec![("speed", 3600, 0)]
+        );
+    }
+}
+
 /// `PotionContents.equals(EMPTY)` is record equality: contents carrying
 /// only a custom colour at the base water colour, or only a custom name,
 /// are not EMPTY, so the save writes `potion_contents` for them (and a

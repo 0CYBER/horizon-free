@@ -89,7 +89,8 @@ pub(super) fn read_stored_effect(
     hidden: &mut Vec<&'static str>,
     chains: &mut Vec<crate::effects::EffectInstance>,
 ) -> Option<crate::mobs::StoredEffect> {
-    let def = text(tag.get("id")).and_then(|id| crate::brewing::effect(&id))?;
+    let def = text(tag.get("id"))
+        .and_then(|id| crate::brewing::effect(&horizon_world::datafix::dynamic::namespaced(&id)))?;
     let effect = crate::brewing::namespaced(def.id);
     let active = effect_from_nbt(effect, tag);
     let stored = crate::mobs::StoredEffect::from_instance(effect, &active);

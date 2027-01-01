@@ -475,11 +475,7 @@ fn decode_component_depth(id: &str, t: &Tag, reg: &Registries, depth: usize) -> 
                 None => Err(format!("Expected 'id' field in {}", snbt(t))),
                 Some(Tag::String(id)) => {
                     let id = id.to_string_lossy();
-                    let id = if id.contains(':') {
-                        id
-                    } else {
-                        format!("minecraft:{id}")
-                    };
+                    let id = horizon_core::identifier::full(&id);
                     if horizon_client_core::block_entity_nbt::is_known_type(&id) {
                         Ok(())
                     } else {

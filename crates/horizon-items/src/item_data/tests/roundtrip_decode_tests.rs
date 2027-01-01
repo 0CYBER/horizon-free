@@ -37,6 +37,88 @@ fn enchantment_ids_without_a_namespace_are_minecraft_ones() {
 }
 
 #[test]
+fn potion_ids_without_a_namespace_are_minecraft_ones() {
+    let named = |id: &str| Tag::compound([("potion", Tag::String(id.into()))]);
+    for (contents, id) in [
+        (Tag::String("water".into()), "minecraft:water"),
+        (named("water"), "minecraft:water"),
+        (named(":water"), "minecraft:water"),
+        (named("minecraft:water"), "minecraft:water"),
+        (named("somemod:water"), "somemod:water"),
+    ] {
+        let components = Tag::compound([("minecraft:potion_contents", contents)]);
+        let (_, extra) = decode_components(Some(&components));
+        let stack = ItemStack {
+            extra,
+            ..ItemStack::new("minecraft:potion", 1)
+        };
+        assert_eq!(stack.potion(), Some(id));
+    }
+}
+
+#[test]
+fn component_ids_without_a_namespace_are_minecraft_ones() {
+    for component in [
+        r#"[can_break=[{blocks:["~stone","~dirt"]}]]"#,
+        r#"[consumable={sound:"~a",on_consume_effects:[{type:"~remove_effects",effects:"~speed"}]}]"#,
+        r#"[death_protection={death_effects:[{type:"~play_sound",sound:"~a"}]}]"#,
+        r#"[debug_stick_state={"~oak_log":"axis"}]"#,
+        r#"[equippable={slot:"head",equip_sound:{sound_id:"~a"}}]"#,
+        r#"[kinetic_weapon={sound:"~a"}]"#,
+        r#"[lock={components:{"~damage_type":"~arrow"},predicates:{"~potion_contents":{potions:"~luck"}}}]"#,
+        r#"[lodestone_tracker={target:{dimension:"~overworld",pos:[I;1,2,3]}}]"#,
+        r#"[potion_contents={custom_effects:[{id:"~speed"}]}]"#,
+        r#"[potion_contents={custom_effects:[{id:"~speed",hidden_effect:{id:"~luck"}}]}]"#,
+        r##"[provides_banner_patterns="#~pattern_item/creeper"]"##,
+        r#"[suspicious_stew_effects=[{id:"~speed",duration:100}]]"#,
+        r#"[use_remainder={id:"~stick",components:{"~item_model":"~a","!~lore":{}}}]"#,
+        r#"[trim={material:"~iron",pattern:"~sentry"}]"#,
+    ] {
+        let decode = |namespace: &str| {
+            let tag = command_components(&component.replace('~', namespace)).unwrap();
+            decode_components(Some(&tag))
+                .1
+                .expect("the component is kept")
+        };
+        assert_eq!(decode(""), decode("minecraft:"), "{component}");
+        assert_eq!(decode(":"), decode("minecraft:"), "{component}");
+        assert_ne!(decode("somemod:"), decode("minecraft:"), "{component}");
+    }
+    let fox = |variant: &str| {
+        command_components(&format!("[fox/variant={variant}]")).map(|tag| {
+            let data = decode_components(Some(&tag)).1.unwrap();
+            data.other("minecraft:fox/variant").cloned()
+        })
+    };
+    assert_eq!(fox("\"red\""), Ok(Some(Tag::String("red".into()))));
+}
+
+#[test]
+fn a_mods_consume_effect_keeps_its_data_as_typed() {
+    let effect = r#"{type:"mymod:charge",sound:"ding",effects:["fast"]}"#;
+    let tag = command_components(&format!("[death_protection={{death_effects:[{effect}]}}]"));
+    let data = decode_components(Some(&tag.unwrap())).1.unwrap();
+    let kept = data.other("minecraft:death_protection").unwrap();
+    let Some(Tag::List(effects)) = kept.get("death_effects") else {
+        panic!("{kept:?}");
+    };
+    assert_eq!(effects[0].get("sound"), Some(&Tag::String("ding".into())));
+    assert_eq!(
+        effects[0].get("effects"),
+        Some(&Tag::List(vec![Tag::String("fast".into())]))
+    );
+}
+
+#[test]
+fn a_component_from_loot_equals_the_same_one_from_a_command() {
+    let tag = command_components(r#"[item_model="stick"]"#).unwrap();
+    let given = decode_components(Some(&tag)).1.unwrap();
+    let mut looted = StackData::default();
+    looted.set_loot_component("minecraft:item_model", &Some(Tag::String("stick".into())));
+    assert_eq!(looted, *given);
+}
+
+#[test]
 fn invalid_enchantment_levels_leave_the_other_entries_intact() {
     for component in ["minecraft:enchantments", "minecraft:stored_enchantments"] {
         for level in [-1, 0, 256, i32::MAX] {

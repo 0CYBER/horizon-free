@@ -135,19 +135,25 @@ fn decode_component_patch(
     let template = |tag: &Tag| decode_template(tag, disk);
     // NbtOps.getNumberValue supplies a boxed number; Codec.INT truncates its value.
     let damage = horizon_world::datafix::dynamic::as_int(seen.damage, 0).max(0) as u32;
-    let potion = match seen.potion_contents {
-        Some(Tag::String(s)) => Some(Arc::from(s.to_string_lossy().as_str())),
+    let potion_contents = seen
+        .potion_contents
+        .map(|t| with_full_ids("minecraft:potion_contents", t));
+    let potion = match &potion_contents {
+        // `PotionContents.CODEC`: a bare string is the potion's id.
+        Some(Tag::String(s)) => Some(Arc::from(horizon_world::datafix::dynamic::namespaced(
+            &s.to_string_lossy(),
+        ))),
         Some(t) => t
             .get("potion")
             .and_then(string)
             .map(|s| Arc::from(s.as_str())),
         None => None,
     };
-    let potion_extra = match seen.potion_contents {
+    let potion_extra = match potion_contents {
         Some(Tag::Compound(map)) => map
-            .iter()
+            .into_iter()
             .filter(|(k, _)| k.to_string_lossy() != "potion")
-            .map(|(k, v)| (k.to_string_lossy(), v.clone()))
+            .map(|(k, v)| (k.to_string_lossy(), v))
             .collect(),
         _ => Vec::new(),
     };
@@ -175,15 +181,16 @@ fn decode_component_patch(
         potion_extra,
         death_protection: c
             .get("minecraft:death_protection")
-            .and_then(|raw| crate::items::parse_death_effects(&consume_effects_json(raw)).ok())
+            .map(|raw| with_full_ids("minecraft:death_protection", raw))
+            .and_then(|raw| crate::items::parse_death_effects(&consume_effects_json(&raw)).ok())
             .map(Arc::new),
         consumable: c
             .get("minecraft:consumable")
-            .cloned()
+            .map(|raw| with_full_ids("minecraft:consumable", raw))
             .and_then(ConsumableComponent::new),
         kinetic_weapon: c
             .get("minecraft:kinetic_weapon")
-            .cloned()
+            .map(|raw| with_full_ids("minecraft:kinetic_weapon", raw))
             .map(crate::kinetic_weapon::KineticComponent::new),
         map_id: seen.map_id.and_then(crate::properties::component_int),
         banner_patterns: crate::banner_layer::layers_from_nbt(c.get("minecraft:banner_patterns")),
@@ -234,7 +241,9 @@ fn decode_component_patch(
                 .iter()
                 .filter_map(|e| {
                     Some((
-                        Arc::from(e.get("id").and_then(string)?.as_str()),
+                        Arc::from(horizon_world::datafix::dynamic::namespaced(
+                            &e.get("id").and_then(string)?,
+                        )),
                         e.get("duration").and_then(int).unwrap_or(160) as i32,
                     ))
                 })
@@ -329,7 +338,8 @@ fn decode_component_patch(
             }
             let ominous_part = data.ominous_banner
                 && (matches!(key.as_str(), "minecraft:item_name" | "minecraft:rarity")
-                    || (key == "minecraft:tooltip_display" && v == &ominous_tooltip_display()));
+                    || (key == "minecraft:tooltip_display"
+                        && with_full_ids(&key, v) == ominous_tooltip_display()));
             // An explicitly empty stored_enchantments still counts as present
             // (`ItemStack.has`); the list is modelled, so keep a marker.
             if key == "minecraft:stored_enchantments"

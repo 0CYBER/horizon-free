@@ -68,6 +68,16 @@ def cases(cmd, setup):
     for biome in ('#is_overworld', '#is_nether'):
         ops += rolled(item('stone', condition='{type:"minecraft:location_check",predicate:{biomes:"%s"}}' % biome),
                       'stone' if biome == '#is_overworld' else None, at='6.5 205.5 6.5')
+    # The command's own table and predicate.
+    for name in ('blocks/dirt', ':blocks/dirt', 'minecraft:blocks/dirt'):
+        ops += rolled(name, 'dirt')
+    ops += setup('/setblock 6 205 6 chest')
+    for target, count in (('give @s', 1), ('insert 6 205 6', 1), ('replace block 6 205 6 container.3', 1),
+                          ('spawn 6 206 6', 1)):
+        ops += [cmd('/clear @s'), cmd(f'/loot {target} loot blocks/dirt', expect_result=count)]
+    ops += [cmd('/data get block 6 205 6 Items', expect_result=2), *setup('/kill @e[type=item]'),
+            cmd('/loot give @s fish gameplay/fishing 3 220 3'), cmd('/loot give @s loot blocks/no_such_table'),
+            cmd('/execute if predicate tool/can_shear'), cmd('/clear @s')]
     # `/random reset` finds the table's sequence.
     draws = item('stone', 'type:"minecraft:set_count",count:{type:"minecraft:uniform",min:1,max:64}').replace(
         '{pools', '{random_sequence:"loot_ids",pools', 1)

@@ -2256,6 +2256,25 @@ fn a_free_identifier_keeps_vanillas_empty_paths_and_rejects_invalid_namespaces()
     }
 }
 
+#[test]
+fn a_loot_table_argument_without_a_namespace_is_a_minecraft_one() {
+    let reg = reg();
+    for ty in [
+        ArgType::ResourceOrId("minecraft:loot_table"),
+        ArgType::ServerLootTable,
+    ] {
+        for (line, value) in [
+            ("chests/x", "minecraft:chests/x"),
+            (":chests/x", "minecraft:chests/x"),
+            ("minecraft:chests/x", "minecraft:chests/x"),
+            ("{pools:[]}", "{pools:[]}"),
+        ] {
+            let parsed = ty.parse(&mut Reader::new(line), &reg);
+            assert_eq!(parsed.unwrap(), Arg::Resource(value.into()), "{line}");
+        }
+    }
+}
+
 /// A loot table entry's `#tag` value is read with `Identifier.read` on the
 /// substring (`TagKey.hashedCodec`): an invalid name fails the holder-set
 /// either (a list or one inline table second), and a readable name the

@@ -36,7 +36,7 @@ use books_and_templates::{
 pub use canonical::canonical_component_value;
 use canonical::{
     canon_mob_effect, canonical_float_tag, canonical_nested_number_tags, canonical_other_component,
-    canonical_saved_components, consume_effect_kind,
+    canonical_saved_components, consume_effect_kind, with_full_ids,
 };
 pub(crate) use decode::decode_stack_components;
 pub use decode::{decode_components, decode_components_for_item};
@@ -682,7 +682,7 @@ impl StackData {
                 *self = read.map_or_else(Default::default, Arc::unwrap_or_clone);
                 self.set_other("minecraft:damage", damage);
             }
-            _ => self.set_other(id, tag),
+            _ => self.set_other(id, tag.map(|tag| canonical_other_component(id, &tag))),
         }
     }
     /// Set (or with None remove) a preserved component.

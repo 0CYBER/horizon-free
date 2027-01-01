@@ -11,14 +11,20 @@ pub(super) fn potion_cloud_from_nbt(tag: &Tag) -> Option<(Vec3, Breath)> {
     let int = |key, default| number(tag.get(key)).map_or(default, |v| v as i32);
     let real = |key, default| float(tag.get(key)).map_or(default, |v| v as f32);
     let contents = tag.get("potion_contents");
-    let mut effects = contents
-        .and_then(|c| text(c.get("potion")))
-        .and_then(|id| brewing::potion(&id))
+    // `PotionContents.CODEC`: a bare string is the potion's id.
+    let potion = match contents {
+        Some(Tag::String(id)) => Some(id.to_string_lossy()),
+        _ => contents.and_then(|c| text(c.get("potion"))),
+    };
+    let mut effects = potion
+        .and_then(|id| brewing::potion(&horizon_world::datafix::dynamic::namespaced(&id)))
         .map_or_else(Vec::new, |p| p.effects.to_vec());
     let (mut hidden, mut ambient) = (Vec::new(), Vec::new());
     if let Some(Tag::List(custom)) = contents.and_then(|c| c.get("custom_effects")) {
         for effect in custom {
-            let Some(def) = text(effect.get("id")).and_then(|id| brewing::effect(&id)) else {
+            let Some(def) = text(effect.get("id"))
+                .and_then(|id| brewing::effect(&horizon_world::datafix::dynamic::namespaced(&id)))
+            else {
                 continue;
             };
             let duration = number(effect.get("duration")).unwrap_or(0) as i32;

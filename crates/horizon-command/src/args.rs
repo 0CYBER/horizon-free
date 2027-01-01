@@ -2196,12 +2196,12 @@ impl ArgType {
                 }
             }
             ArgType::ResourceOrId(registry) => {
-                super::codec::resource_or_id(reader, reg, registry)?;
-                Arg::Resource(reader.string[start..reader.cursor].to_owned())
+                let id = super::codec::resource_or_id(reader, reg, registry)?;
+                Arg::Resource(id.unwrap_or_else(|| reader.string[start..reader.cursor].to_owned()))
             }
             ArgType::ServerLootTable => {
-                super::codec::resource_or_id_syntax(reader)?;
-                Arg::Resource(reader.string[start..reader.cursor].to_owned())
+                let id = super::codec::resource_or_id_syntax(reader)?;
+                Arg::Resource(id.unwrap_or_else(|| reader.string[start..reader.cursor].to_owned()))
             }
             ArgType::NbtPath => {
                 parse_nbt_path(reader)?;

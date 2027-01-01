@@ -51,7 +51,8 @@ fn description(tag: &Tag) -> Option<Tag> {
 /// A trim holder from its codec: a registry name or the inline definition.
 fn holder<T>(tag: &Tag, direct: impl FnOnce(&Tag) -> Option<T>) -> Option<Holder<T>> {
     if let Some(name) = name(tag) {
-        Some(Holder::Named(name))
+        let id = horizon_world::datafix::dynamic::namespaced(&name);
+        Some(Holder::Named(id.into()))
     } else {
         direct(tag).map(Holder::Direct)
     }
