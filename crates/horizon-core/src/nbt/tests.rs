@@ -715,3 +715,34 @@ fn a_bounded_entry_over_its_budget_or_with_a_repeated_key_is_left_out() {
         "only the root's `p` is bounded"
     );
 }
+
+/// An entry that is encoded already counts towards the depth limit like the same entry as a tag.
+#[test]
+fn a_raw_entry_is_refused_at_the_depth_its_tag_is() {
+    let root = |tag| NamedTag {
+        name: "".into(),
+        tag,
+    };
+    let empty = root(Tag::Compound(Default::default()));
+    let whole = root(Tag::compound([("x", Tag::Compound(Default::default()))]));
+    for (max_depth, fits) in [(1, false), (2, true)] {
+        let limits = Limits {
+            max_depth,
+            ..Limits::saved()
+        };
+        let entry = RawEntry {
+            name: "x",
+            bytes: &[10, 0, 1, b'x', 0],
+            nodes: 1,
+            depth: 1,
+        };
+        let mut out = Vec::new();
+        assert_eq!(
+            write_named_around(&empty, entry, limits, &mut out).is_ok(),
+            fits
+        );
+        let tag = write_named(&whole, limits);
+        assert_eq!(tag.is_ok(), fits);
+        assert_eq!(out, tag.unwrap_or_default());
+    }
+}

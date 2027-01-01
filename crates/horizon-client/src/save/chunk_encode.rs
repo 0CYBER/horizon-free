@@ -218,6 +218,38 @@ impl HeightmapChunk for HeightmapView<'_> {
             .map_or(0, |s| s.get(crate::chunk::index(x, y, z)));
         self.tables.heightmaps.heightmap_state(BlockStateId(state))
     }
+    fn uniform_section(&self, section_y: i32) -> Option<Self::State> {
+        let section = self.section(section_y);
+        let state = section.map_or(Some(0), |s| s.blocks.uniform())?;
+        Some(self.tables.heightmaps.heightmap_state(BlockStateId(state)))
+    }
+    fn section_palette_ids<'a>(
+        &'a self,
+        section_y: i32,
+        palette: &mut Vec<Self::State>,
+    ) -> Option<SectionIds<'a>> {
+        let blocks = &self.section(section_y)?.blocks;
+        let list = blocks.palette()?;
+        // Warm (compressed) words are read block by block.
+        let Cow::Borrowed(words) = blocks.words_cow() else {
+            return None;
+        };
+        palette.clear();
+        palette.extend(
+            list.iter()
+                .map(|&id| self.tables.heightmaps.heightmap_state(BlockStateId(id))),
+        );
+        Some(SectionIds::Packed {
+            bits: blocks.bits(),
+            words,
+        })
+    }
+}
+impl<'a> HeightmapView<'a> {
+    fn section(&self, section_y: i32) -> Option<&'a Section> {
+        let index = usize::try_from((section_y - self.column_min_y) >> 4).ok()?;
+        self.sections.get(index).map(|s| &**s)
+    }
 }
 /// Heightmaps kept after world generation (`ChunkStatus.FULL.heightmapsAfter`).
 pub(super) fn heightmaps(chunk: &Chunk, tables: &SaveTables, shape: LevelShape) -> Tag {
@@ -367,7 +399,7 @@ pub fn encode_with(
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Lists {
     None,
-    /// The heightmaps; the caller writes the ticks ([`Record::with_bytes`]).
+    /// The heightmaps; the caller writes the ticks and sections ([`Record::with_bytes`]).
     Heightmaps,
     #[default]
     All,
@@ -567,7 +599,8 @@ pub(super) fn encode_with_palette_cache(
     shape: LevelShape,
     caches: SaveCaches<'_>,
 ) -> NamedTag {
-    let sections = encode_sections(chunk, registry, biomes, tables, shape, caches.palettes);
+    let sections = (caches.lists != Lists::Heightmaps)
+        .then(|| encode_sections(chunk, registry, biomes, tables, shape, caches.palettes));
     encode_root(
         chunk,
         sections,
@@ -590,7 +623,7 @@ pub fn encode_rest(
 ) -> NamedTag {
     encode_root(
         chunk,
-        Vec::new(),
+        Some(Vec::new()),
         registry,
         tables,
         shape,
@@ -640,7 +673,7 @@ pub(super) fn encode_rest_with_cache(
 ) -> NamedTag {
     let mut root = encode_root(
         chunk,
-        Vec::new(),
+        Some(Vec::new()),
         registry,
         tables,
         shape,
@@ -653,6 +686,28 @@ pub(super) fn encode_rest_with_cache(
     root
 }
 
+/// The sections a chunk's record has, with their `Y` and whether each light layer is written.
+pub(super) fn saved_sections(
+    chunk: &Chunk,
+    shape: LevelShape,
+) -> impl Iterator<Item = (i8, &Arc<Section>, bool, bool)> {
+    // Sky layers below the highest section with light other than 15 are
+    // written (even all-zero ones): vanilla derives missing layers from the
+    // layer above them.
+    let top_sky = chunk
+        .sections
+        .iter()
+        .rposition(|s| s.light.any_not(0xF0, 0xF0));
+    (chunk.sections.iter().enumerate()).filter_map(move |(si, section)| {
+        let y = (chunk.min_y() >> 4) + si as i32;
+        shape.has_section(y).then(|| {
+            let block = chunk.lit && section.light.any(15);
+            let sky = chunk.lit && shape.sky_light && top_sky.is_some_and(|top| si <= top + 1);
+            (y as i8, section, block, sky)
+        })
+    })
+}
+
 pub(super) fn encode_sections(
     chunk: &Chunk,
     registry: &BlockRegistry,
@@ -661,44 +716,29 @@ pub(super) fn encode_sections(
     shape: LevelShape,
     palette_cache: Option<&Arc<SavedPaletteBudget>>,
 ) -> Vec<Tag> {
-    let sky_light = shape.sky_light;
-    let mut sections = Vec::new();
-    // Sky layers below the highest section with light other than 15 are
-    // written (even all-zero ones): vanilla derives missing layers from the
-    // layer above them.
-    let top_sky = chunk
-        .sections
-        .iter()
-        .rposition(|s| s.light.any_not(0xF0, 0xF0));
-    for (si, section) in chunk.sections.iter().enumerate() {
-        let y = (chunk.min_y() >> 4) + si as i32;
-        if !shape.has_section(y) {
-            continue;
-        }
-        let (block_states, biomes_tag) =
-            section_nbt::palettes(section, registry, biomes, tables, palette_cache);
-        let mut entries = vec![
-            ("Y", Tag::Byte(y as i8)),
-            ("block_states", block_states),
-            ("biomes", biomes_tag),
-        ];
-        if chunk.lit {
-            let block_lit = section.light.any(15);
-            if block_lit {
+    saved_sections(chunk, shape)
+        .map(|(y, section, block_light, sky_light)| {
+            let (block_states, biomes_tag) =
+                section_nbt::palettes(section, registry, biomes, tables, palette_cache);
+            let mut entries = vec![
+                ("Y", Tag::Byte(y)),
+                ("block_states", block_states),
+                ("biomes", biomes_tag),
+            ];
+            if block_light {
                 entries.push(("BlockLight", Tag::ByteArray(nibbles(&section.light, false))));
             }
-            if sky_light && top_sky.is_some_and(|top| si <= top + 1) {
+            if sky_light {
                 entries.push(("SkyLight", Tag::ByteArray(nibbles(&section.light, true))));
             }
-        }
-        sections.push(Tag::compound(entries));
-    }
-    sections
+            Tag::compound(entries)
+        })
+        .collect()
 }
 
 pub(super) fn encode_root(
     chunk: &Chunk,
-    sections: Vec<Tag>,
+    sections: Option<Vec<Tag>>,
     registry: &BlockRegistry,
     tables: Option<&SaveTables>,
     shape: LevelShape,
@@ -816,10 +856,12 @@ pub(super) fn encode_root(
         ("status", string("minecraft:full")),
         ("LastUpdate", Tag::Long(extras.map_or(0, |e| e.last_update))),
         ("isLightOn", Tag::Byte(i8::from(chunk.lit))),
-        ("sections", Tag::List(sections)),
         ("block_entities", Tag::List(block_entities)),
     ] {
         put(&mut root, key, value);
+    }
+    if let Some(sections) = sections {
+        put(&mut root, "sections", Tag::List(sections));
     }
     if let Some(Tag::Compound(map)) = Some(&mut root) {
         if let Some(extras) = extras

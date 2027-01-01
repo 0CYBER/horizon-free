@@ -33,6 +33,38 @@ impl PalettedContainer {
         Self::from_values(strategy, &values)
     }
 
+    /// [`Self::from_values`] of the values that indices of `bits` (up to 8) pick from `palette`,
+    /// stored the same way to the last bit. `words` hold `64 / bits` indices each, the first in the
+    /// lowest bits, none across two words. Slots may go unused, and several may hold one value.
+    pub fn from_indices(strategy: Strategy, bits: u8, words: &[u64], palette: &[u32]) -> Self {
+        assert!((1..=8).contains(&bits));
+        let each = 64 / usize::from(bits);
+        assert_eq!(words.len(), strategy.entries().div_ceil(each));
+        let mask = (1u64 << bits) - 1;
+        // A slot's id plus 1, or 0 before its first use.
+        let mut ids_of = [0u16; 256];
+        let mut values = Vec::with_capacity(palette.len());
+        let mut ids = vec![0u32; strategy.entries()];
+        for (row, &word) in ids.chunks_mut(each).zip(words) {
+            let mut word = word;
+            for id in row {
+                let slot = (word & mask) as usize;
+                word >>= bits;
+                if ids_of[slot] == 0 {
+                    let value = palette[slot];
+                    let known = values.iter().position(|&v| v == value);
+                    let at = known.unwrap_or_else(|| {
+                        values.push(value);
+                        values.len() - 1
+                    });
+                    ids_of[slot] = at as u16 + 1;
+                }
+                *id = u32::from(ids_of[slot]) - 1;
+            }
+        }
+        Self::build(strategy, values, &ids)
+    }
+
     /// None when the container needs another width than the indices have.
     fn renumbered(
         strategy: Strategy,
@@ -164,6 +196,34 @@ mod tests {
                     check(Strategy::block_biomes(16), &slots, 1, &palette[..2], &what);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn from_indices_stores_what_from_values_stores() {
+        let strategy = Strategy::blocks(15);
+        let mut state = 7;
+        for (bits, len) in [(5, 3), (5, 30), (6, 40), (8, 200)] {
+            let each = 64 / bits;
+            // Runs, and slots that are rare or hold the same value.
+            let palette: Vec<u32> = (0..len).map(|slot| slot % (len - 1) + 9).collect();
+            let slots: Vec<usize> = (0..4096)
+                .map(|i| match i % 300 {
+                    299 => (rng(&mut state) % u64::from(len)) as usize,
+                    _ => i / 700,
+                } % len as usize)
+                .collect();
+            let words: Vec<u64> = (slots.chunks(each))
+                .map(|row| {
+                    (row.iter().enumerate())
+                        .fold(0, |word, (i, &slot)| word | (slot as u64) << (i * bits))
+                })
+                .collect();
+            let values: Vec<u32> = slots.iter().map(|&slot| palette[slot]).collect();
+            assert_eq!(
+                PalettedContainer::from_indices(strategy, bits as u8, &words, &palette),
+                PalettedContainer::from_values(strategy, &values)
+            );
         }
     }
 }

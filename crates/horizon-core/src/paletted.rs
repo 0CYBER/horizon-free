@@ -1280,14 +1280,28 @@ impl PalettedContainer {
         let mut values = [0u32; 16];
         let mut distinct = 0;
         let mut previous = None;
+        const ONES: u64 = 0x1111_1111_1111_1111;
         for &word in words {
             if previous.replace(word) == Some(word) {
                 continue;
             }
-            for entry in 0..16u32 {
-                let slot = (word >> (entry * 4) & 15) as usize;
-                if seen >> slot & 1 != 0 {
-                    continue;
+            // The unseen slots this word holds, in the order it holds them: only they are looked
+            // for, as a slot may be rare or unused.
+            loop {
+                let (mut at, mut slot) = (64, 0);
+                let mut unseen = all_slots & !seen;
+                while unseen != 0 {
+                    let next = unseen.trailing_zeros();
+                    unseen &= unseen - 1;
+                    // The lowest bit set here is in the first nibble that holds `next`.
+                    let other = word ^ (u64::from(next) * ONES);
+                    let held = other.wrapping_sub(ONES) & !other & (ONES << 3);
+                    if held.trailing_zeros() < at {
+                        (at, slot) = (held.trailing_zeros(), next as usize);
+                    }
+                }
+                if at == 64 {
+                    break;
                 }
                 seen |= 1 << slot;
                 let value = palette[slot];
@@ -1694,6 +1708,17 @@ impl PalettedContainer {
         budget: Option<&Arc<SavedPaletteBudget>>,
         name: impl FnMut(u32) -> Tag,
     ) -> Tag {
+        self.pack_saved(budget, |palette, data| {
+            Self::pack_nbt_fields(palette, data, name)
+        })
+    }
+
+    /// [`Self::pack_nbt`]'s palette ids and `data` words, for `then` to write as it likes.
+    pub fn pack_saved<T>(
+        &self,
+        budget: Option<&Arc<SavedPaletteBudget>>,
+        then: impl FnOnce(&[u32], Option<Vec<i64>>) -> T,
+    ) -> T {
         let count = |pick: fn(&SavedPaletteCounters) -> &AtomicUsize| {
             if let Some(budget) = budget {
                 pick(&budget.stats).fetch_add(1, Ordering::Relaxed);
@@ -1703,21 +1728,21 @@ impl PalettedContainer {
             Some(Saved::Resident) => {
                 if let Palette::List(list) = &self.palette {
                     count(|c| &c.resident);
-                    return Self::pack_nbt_fields(list, Some(self.words_as_i64()), name);
+                    return then(list, Some(self.words_as_i64()));
                 }
             }
             Some(Saved::Owned(saved))
                 if budget.is_some_and(|budget| Arc::ptr_eq(budget, &saved.budget)) =>
             {
                 count(|c| &c.hits);
-                return Self::pack_nbt_fields(&saved.ids, Some(saved.words.to_vec()), name);
+                return then(&saved.ids, Some(saved.words.to_vec()));
             }
             Some(Saved::Owned(_)) => {}
             None if budget.is_some() && self.resident_is_saved_form() => {
                 let _ = self.saved_nbt.set(Saved::Resident);
                 if let Palette::List(list) = &self.palette {
                     count(|c| &c.resident);
-                    return Self::pack_nbt_fields(list, Some(self.words_as_i64()), name);
+                    return then(list, Some(self.words_as_i64()));
                 }
             }
             None => {}
@@ -1750,7 +1775,7 @@ impl PalettedContainer {
                 }
             }
         }
-        Self::pack_nbt_fields(&palette, data, name)
+        then(&palette, data)
     }
 
     fn words_as_i64(&self) -> Vec<i64> {
@@ -1770,7 +1795,11 @@ impl PalettedContainer {
         };
         // `pack` writes distinct values only; a repeated value would come
         // back as a shorter palette (or a single value, with no data).
-        if list.len() <= 256 {
+        if list.len() <= 16 {
+            if (1..list.len()).any(|i| list[..i].contains(&list[i])) {
+                return false;
+            }
+        } else if list.len() <= 256 {
             let mut sorted = [0u32; 256];
             sorted[..list.len()].copy_from_slice(list);
             sorted[..list.len()].sort_unstable();
@@ -1797,13 +1826,14 @@ impl PalettedContainer {
         let per = 64 / usize::from(self.bits);
         let slot_mask = (1u64 << self.bits) - 1;
         let len = list.len() as u64;
-        // Every other slot of a word, and what carries a slot of `len` or more into the gap above.
-        let (mut even, mut carry) = (0u64, 0u64);
-        for slot in (0..per).step_by(2) {
-            even |= slot_mask << (slot * usize::from(self.bits));
-            carry |= (slot_mask + 1).saturating_sub(len) << (slot * usize::from(self.bits));
-        }
+        // Every other slot of a word, and what carries a slot of `limit` or more into the gap above.
+        let ones = (0..per).step_by(2).fold(0u64, |ones, slot| {
+            ones | 1 << (slot * usize::from(self.bits))
+        });
+        let even = ones * slot_mask;
+        let carry_for = |limit: u64| ones * (slot_mask + 1).saturating_sub(limit);
         let mut next = 0u64;
+        let mut carry = carry_for(next);
         for (n, &word) in self.words.iter().enumerate() {
             let count = per.min(entries - n * per);
             if count < 64
@@ -1812,13 +1842,14 @@ impl PalettedContainer {
             {
                 return false;
             }
-            // Once every entry was used, the order holds: the IDs only have to be in the palette.
-            if next == len {
-                let over = |slots: u64| ((slots & even) + carry) & !even != 0;
-                if over(word) || over(word >> self.bits) {
-                    return false;
-                }
+            // A word of IDs already seen changes nothing: only one with a later ID is read slot
+            // by slot, and once every entry was used, there is none.
+            let over = |slots: u64| ((slots & even) + carry) & !even != 0;
+            if !over(word) && !over(word >> self.bits) {
                 continue;
+            }
+            if next == len {
+                return false;
             }
             let mut rest = word;
             for _ in 0..count {
@@ -1829,6 +1860,7 @@ impl PalettedContainer {
                 }
                 next += u64::from(id == next);
             }
+            carry = carry_for(next);
         }
         next == list.len() as u64
     }

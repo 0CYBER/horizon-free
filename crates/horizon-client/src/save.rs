@@ -66,6 +66,7 @@ use horizon_mod_runtime::attachments::{ATTACHMENTS_KEY, attachment_compound};
 use horizon_world::retrogen::BelowZeroRetrogen;
 use horizon_world::worldgen::blending::BlendingData;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
@@ -85,7 +86,7 @@ use {
         chunk::{BlockState, block_entity_pos},
         chunk_status::ChunkStatus,
         compression::Compression,
-        heightmap::{Heightmap, HeightmapChunk, HeightmapState, HeightmapType},
+        heightmap::{Heightmap, HeightmapChunk, HeightmapState, HeightmapType, SectionIds},
         region::{ChunkRecord, HeldChunks, RegionFile},
         registry::{BlockRegistry, BlockStateId},
         worldgen::terrain::TerrainBlockStates,
@@ -182,12 +183,16 @@ use chunk_decode::{
 pub use chunk_decode::{
     decode, decode_lit, decode_proto, decode_rest, decode_saved_full, decode_with, load_light,
 };
-use chunk_encode::{Lists, SaveCaches, encode_saved, fluid_name, keep_claims, poi_root};
+use chunk_encode::{
+    Lists, SaveCaches, encode_saved, fluid_name, keep_claims, poi_root, saved_sections,
+};
 pub use chunk_encode::{
     client_heightmaps_in, encode, encode_proto, encode_rest, encode_rest_saved, encode_with,
 };
 #[cfg(test)]
-use chunk_encode::{fresh_encode_is_canonical, nibbles, saved_block_entity, tick_list};
+use chunk_encode::{
+    encode_sections, fresh_encode_is_canonical, nibbles, saved_block_entity, tick_list,
+};
 #[cfg(all(test, unix))]
 use dat_io::unused_corrupt_name;
 pub use dat_io::{

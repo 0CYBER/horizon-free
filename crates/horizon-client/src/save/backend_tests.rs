@@ -32,7 +32,7 @@ pub(super) fn biomes() -> &'static Arc<Biomes> {
     })
 }
 
-fn tables() -> SaveTables {
+pub(super) fn tables() -> SaveTables {
     SaveTables {
         block_names: vec!["minecraft:air".into(), "minecraft:bell".into()],
         block_ids: HashMap::from([("minecraft:air".into(), 0), ("minecraft:bell".into(), 1)]),
