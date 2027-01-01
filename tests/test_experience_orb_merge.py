@@ -99,6 +99,7 @@ impl Game {
         }
     }
     fn add_orb(&mut self, _: [f64; 3], value: u32) { self.added.push(value); }
+    fn merged_orb_contacts(&mut self, _: &ExperienceOrb) {}
     RESTORE_ORB
     ORB_MERGES
     AWARD_ORB

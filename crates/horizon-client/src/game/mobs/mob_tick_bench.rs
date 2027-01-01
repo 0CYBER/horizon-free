@@ -342,6 +342,8 @@ fn bench_tick(game: &mut Game<'_>) -> Result<(), String> {
     });
     horizon_client::spans::time("tick_mobs", || game.tick_mobs())
         .map_err(|e| format!("tick_mobs: {e:?}"))?;
+    horizon_client::spans::time("entity_contacts", || game.tick_entity_contacts())
+        .map_err(|e| format!("entity_contacts: {e:?}"))?;
     Ok(())
 }
 

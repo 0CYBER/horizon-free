@@ -476,6 +476,10 @@ impl Game<'_> {
             let (from, to) = (original.position, f.position);
             self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
         }
+        // `Entity.move`'s block effects come before the landing below.
+        if !matches!(step, Ok(FallStep::Falling) | Err(_)) && !self.res.facts().is_air(f.state) {
+            self.leaving_body_contacts(block_ticks::BodyContact::of(&f));
+        }
         match step {
             Ok(FallStep::Falling) => {
                 let state = f.state;

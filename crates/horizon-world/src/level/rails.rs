@@ -607,7 +607,6 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub(crate) fn tripwire_check_pressed(&mut self, pos: BlockPos) {
         let b = self.b;
         let state = self.state(pos);
-        let was = b.table.bool(state, b.props.powered);
         // The shape's bounds: attached `column(16, 1, 2.5)`, not-attached
         // `column(16, 0, 8)` (`TripWireBlock`; `checkPressed` queries them).
         let (bottom, top) = if b.table.bool(state, b.props.attached) {
@@ -631,6 +630,14 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             .level
             .count_entities(area, super::EntityQuery::Everything)
             > 0;
+        self.tripwire_set_pressed(pos, pressed);
+    }
+    /// The end of [`Self::tripwire_check_pressed`]: writes the wire's new state
+    /// and asks for the next check while it is pressed.
+    pub(crate) fn tripwire_set_pressed(&mut self, pos: BlockPos, pressed: bool) {
+        let b = self.b;
+        let state = self.state(pos);
+        let was = b.table.bool(state, b.props.powered);
         let block = b.block(state);
         if pressed != was {
             let next = b.table.set_bool(state, b.props.powered, pressed);

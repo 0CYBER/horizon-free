@@ -670,6 +670,22 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
     }
 
+    /// `entityInside` for an entity that met the block's shape on its way: it
+    /// presses a tripwire by itself (`checkPressed(level, pos, List.of(entity))`).
+    pub(crate) fn entity_crossed(&mut self, pos: BlockPos) {
+        let b = self.b;
+        let state = self.state(pos);
+        if !b.data(state).is(Class::TripWire) {
+            self.entity_inside(pos);
+        } else if !self.level.is_client_side()
+            && !self.level.template_suppressed(state)
+            && !b.table.bool(state, b.props.powered)
+            && !self.ticks.has_block_tick(pos, b.block(state))
+        {
+            self.tripwire_set_pressed(pos, true);
+        }
+    }
+
     /// `LilyPadBlock.entityInside` for a boat: the lily pad at `pos` is
     /// destroyed with its drops (`Level.destroyBlock(pos, true, entity)`).
     pub(crate) fn boat_inside(&mut self, pos: BlockPos) {

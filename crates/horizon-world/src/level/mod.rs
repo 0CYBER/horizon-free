@@ -2321,6 +2321,17 @@ impl Behaviours {
     ) {
         self.sim(level, ticks).entity_inside(pos);
     }
+    /// [`Self::entity_inside`] for an entity whose move met the block's shape,
+    /// wherever it ended: `TripWireBlock.entityInside` presses the wire for
+    /// that entity alone, without looking for what is inside it.
+    pub fn entity_crossed<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+    ) {
+        self.sim(level, ticks).entity_crossed(pos);
+    }
     /// Whether [`Self::entity_inside`] may do anything at a block of `state`:
     /// the entity-sensing blocks' classes it looks for. At any other block it
     /// only reads the state.

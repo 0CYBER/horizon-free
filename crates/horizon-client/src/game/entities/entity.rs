@@ -176,11 +176,16 @@ pub(super) trait Entity: EntityRules {
     fn triggers_blocks(&self) -> bool {
         !self.is_removed() && !self.is_ignoring_block_triggers()
     }
-    /// Whether `tick_blocks` sends the blocks in its box to `entityInside`
+    /// Whether `tick_contacts` sends the blocks in its box to `entityInside`
     /// (`applyEffectsFromBlocks`). A kind that function sweeps another way, or
     /// whose tick skips that step, says no.
     fn sweeps_blocks_inside(&self) -> bool {
         true
+    }
+    /// Whether its tick goes straight to its new place with `setPos`, not
+    /// along each axis in turn with `Entity.move`.
+    fn moves_by_set_pos(&self) -> bool {
+        false
     }
     /// `Entity.thunderHit` for this kind.
     fn thunder_hit(&self) -> ThunderHit {

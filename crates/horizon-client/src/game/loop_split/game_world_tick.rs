@@ -822,6 +822,7 @@ impl Game<'_> {
                 self.find_entity_portals();
                 self.resolve_arrivals();
             });
+            span("entity_contacts", || self.tick_entity_contacts())?;
         }
         // The rest of the tick's spawns join, and what left is told of.
         span("mods_joins_flush", || self.native_joins_flush(false, 0));
@@ -861,6 +862,7 @@ impl Game<'_> {
             // Primed TNT and falling blocks that joined since the spawn packets.
             self.run_ordered_ticks(horizon_client::join_seq::JoinSeq::MAX, true)?;
             span("late_wind_pushes", || self.apply_late_wind_pushes());
+            span("late_contacts", || self.tick_late_contacts());
         }
         // Everything that has joined has had its spawn packet and, if it joined
         // before the entity passes (TNT a piston or repeater primed), its first

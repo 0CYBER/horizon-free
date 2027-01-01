@@ -138,6 +138,7 @@ impl Game<'_> {
         self.native_leaves_flush();
         self.find_entity_portals();
         self.resolve_arrivals();
+        self.tick_entity_contacts()?;
         self.native_joins_flush(false, 0);
         self.native_leaves_flush();
         // Broadcast block changes from scheduled/random ticks before entity and block-entity writes (#8430).
@@ -174,6 +175,7 @@ impl Game<'_> {
         // tick does (#10063).
         self.run_ordered_ticks(horizon_client::join_seq::JoinSeq::MAX, true)?;
         self.apply_late_wind_pushes();
+        self.tick_late_contacts();
         self.ordered.announced = horizon_client::join_seq::JoinSeq::upcoming();
         lap(Phase::Entities);
         steps.lap("region_entities");

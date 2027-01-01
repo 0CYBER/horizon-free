@@ -382,7 +382,6 @@ impl<'a> Game<'a> {
             next_entity: 0,
             regions: Default::default(),
             ticked_entities_through: u32::MAX,
-            contact_drops: 0..0,
             particles,
             pickups: Default::default(),
             sign_edit: None,

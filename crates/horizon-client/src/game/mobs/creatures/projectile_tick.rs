@@ -283,6 +283,7 @@ impl Game<'_> {
             }
             let current_id = projectiles[i].id;
             if round.canceled(current_id) {
+                projectiles.update(i, |p| p.previous = at);
                 i += 1;
                 continue;
             }
@@ -883,6 +884,22 @@ impl Game<'_> {
             let Some((mut p, hit)) = self.broken_vehicle_retick(p, hit, &mut vehicle_winds) else {
                 continue;
             };
+            // `ThrowableProjectile.tick`, `AbstractHurtingProjectile.tick` and
+            // `AbstractArrow.stepMoveAndHit` move to the hit and run
+            // `applyEffectsFromBlocks` before `onHit` breaks the projectile.
+            if crate::game::entity::Entity::sweeps_blocks_inside(&p)
+                && !self
+                    .creatures
+                    .projectiles
+                    .iter()
+                    .any(|kept| kept.id == p.id)
+            {
+                use crate::game::block_ticks::BodyContact;
+                self.leaving_body_contacts(BodyContact {
+                    arrow: p.arrow.is_some(),
+                    ..BodyContact::of(&p)
+                });
+            }
             // A player's arrow on another player lands as the victim's hurt.
             if let Some(victim) = self.projectile_pvp_victim(&p, hit) {
                 self.projectile_hits_player(&p, hit, victim)?;

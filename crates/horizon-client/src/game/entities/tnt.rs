@@ -259,6 +259,8 @@ impl Game<'_> {
         }
         if self.tnts[i].fuse <= 0 {
             self.flush_ordered_item_removals();
+            // `applyEffectsFromBlocks` after its last move.
+            self.body_contacts(super::block_ticks::BodyContact::of(&self.tnts[i]), false);
             self.explode_primed_tnt(i)?;
         }
         Ok(())

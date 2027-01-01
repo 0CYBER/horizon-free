@@ -277,6 +277,7 @@ fn hook_on_plate(game: &mut Game<'_>) {
     .unwrap();
     game.update_chunk_tickets();
     game.tick_blocks().unwrap();
+    game.tick_late_contacts();
     check_plate(game, true);
 }
 

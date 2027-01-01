@@ -51,6 +51,7 @@ fn a_boat_breaks_a_lily_pad_only_inside_the_simulation_distance() {
     );
     for _ in 0..3 {
         game.tick_blocks().unwrap();
+        game.tick_entity_contacts().unwrap();
     }
     assert_eq!(
         game.world.block(40, 64, 8),
@@ -125,6 +126,7 @@ fn a_cart_sees_a_plate_added_by_the_previous_contact_in_the_same_chunk() {
                 Vec3::new(4.5, 64.0, 8.5),
             ));
             game.tick_blocks().unwrap();
+            game.tick_entity_contacts().unwrap();
             let lower = registry.state(game.world.block(4, 64, 8)).unwrap();
             assert_eq!(lower.name, "minecraft:oak_pressure_plate");
             assert_eq!(
@@ -133,4 +135,166 @@ fn a_cart_sees_a_plate_added_by_the_previous_contact_in_the_same_chunk() {
             );
         });
     });
+}
+
+/// A server's game with a lit, ticking floor of stone at y 63 in chunk (0, 0).
+fn floor_game<'a>(resources: &'a mut Option<Arc<crate::game::Resources>>) -> crate::game::Game<'a> {
+    let mut game = server_game(resources);
+    game.settings.simulation_distance = 4;
+    game.settings.render_distance = 8;
+    game.player = Some(
+        horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(2.5, 80.0, 2.5)).unwrap(),
+    );
+    game.load_ticking_neighbourhood(0, 0);
+    let stone = game.pack.assets.registry.default_state("minecraft:stone");
+    for x in 0..16 {
+        for z in 0..16 {
+            game.world.set(x, 63, z, stone.unwrap()).unwrap();
+        }
+    }
+    game.update_chunk_tickets();
+    game
+}
+
+/// The value of `property` at `pos`.
+fn property(game: &crate::game::Game<'_>, pos: [i32; 3], property: &str) -> String {
+    let state = game.world.block(pos[0], pos[1], pos[2]);
+    game.pack.assets.registry.state(state).unwrap().properties[property].clone()
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_projectile_presses_a_plate_in_the_tick_it_breaks_on_it() {
+    use horizon_client::projectiles::{Projectile, ProjectileKind};
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    let plate = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:oak_pressure_plate")
+        .unwrap();
+    // `LlamaSpit.tick` has no `applyEffectsFromBlocks`, so its plate stays up.
+    for (x, kind, pressed) in [
+        (4, ProjectileKind::Snowball, "true"),
+        (8, ProjectileKind::EnderPearl, "true"),
+        (12, ProjectileKind::LlamaSpit, "false"),
+    ] {
+        game.world.set(x, 64, 8, plate).unwrap();
+        let mut shot = Projectile::new(kind, Vec3::new(f64::from(x) + 0.5, 64.6, 8.5), None);
+        shot.velocity = Vec3::new(0.0, -0.9, 0.0);
+        game.creatures.projectiles.push(shot);
+        game.tick_creature_entities().unwrap();
+        assert!(
+            game.creatures.projectiles.is_empty(),
+            "the one at {x} broke"
+        );
+        game.tick_entity_contacts().unwrap();
+        assert_eq!(property(&game, [x, 64, 8], "powered"), pressed, "at {x}");
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_snowball_presses_a_tripwire_it_passes_within_one_tick() {
+    use horizon_client::projectiles::{Projectile, ProjectileKind};
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    let wire = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:tripwire");
+    game.world.set(6, 64, 8, wire.unwrap()).unwrap();
+    game.world.set(6, 64, 4, wire.unwrap()).unwrap();
+    // The first goes through the string's shape (0 to 8 pixels), the second over it.
+    for (y, z) in [(64.2, 8.5), (64.7, 4.5)] {
+        let mut shot = Projectile::new(ProjectileKind::Snowball, Vec3::new(5.5, y, z), None);
+        shot.velocity = Vec3::new(2.5, 0.0, 0.0);
+        game.creatures.projectiles.push(shot);
+    }
+    game.tick_creature_entities().unwrap();
+    assert!(
+        game.creatures
+            .projectiles
+            .iter()
+            .all(|p| p.position.x > 7.5),
+        "both ended past the string"
+    );
+    game.tick_entity_contacts().unwrap();
+    assert_eq!(property(&game, [6, 64, 8], "powered"), "true");
+    assert_eq!(property(&game, [6, 64, 4], "powered"), "false");
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_falling_block_tilts_the_leaf_it_drops_on() {
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    let registry = &game.pack.assets.registry;
+    let leaf = registry.default_state("minecraft:big_dripleaf").unwrap();
+    game.world.set(8, 64, 8, leaf).unwrap();
+    assert!(game.run_command(
+        "summon falling_block 8.5 65.1 8.5 {BlockState:{Name:\"minecraft:stone\"},Time:1}"
+    ));
+    for _ in 0..10 {
+        if game.falling.is_empty() {
+            break;
+        }
+        game.tick_one_falling(0, &[]).unwrap();
+    }
+    assert!(game.falling.is_empty(), "it dropped as an item");
+    assert_eq!(property(&game, [8, 64, 8], "tilt"), "unstable");
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_world_tick_presses_for_what_moved_in_it() {
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    let registry = &game.pack.assets.registry;
+    let wire = registry.default_state("minecraft:tripwire").unwrap();
+    for z in [4, 8] {
+        game.world.set(6, 64, z, wire).unwrap();
+    }
+    // Primed TNT first ticks after the other entities.
+    for (kind, z) in [("item", 4), ("tnt", 8)] {
+        let item = "Item:{id:\"minecraft:stone\",count:1}";
+        assert!(game.run_command(&format!(
+            "summon {kind} 5.1 64.1 {z}.5 {{{item},Motion:[2.5d,0d,0d]}}"
+        )));
+    }
+    game.tick_world(true).unwrap();
+    assert_eq!(property(&game, [6, 64, 4], "powered"), "true", "the item");
+    assert_eq!(property(&game, [6, 64, 8], "powered"), "true", "the TNT");
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_body_that_ends_on_a_plate_still_presses_it() {
+    let mut resources = None;
+    let mut game = floor_game(&mut resources);
+    game.build_registries();
+    game.set_allow_commands(true);
+    assert!(game.run_command("gamerule tnt_explodes false"));
+    let registry = &game.pack.assets.registry;
+    let plate = registry
+        .default_state("minecraft:oak_pressure_plate")
+        .unwrap();
+    for x in [4, 8] {
+        game.world.set(x, 64, 8, plate).unwrap();
+    }
+    // `PrimedTnt.tick` and `ItemEntity.tick` both apply the blocks' effects
+    // before they check the fuse and the age.
+    assert!(game.run_command("summon tnt 4.5 64.1 8.5 {fuse:1}"));
+    let item = "Item:{id:\"minecraft:stone\",count:1},Age:5999";
+    assert!(game.run_command(&format!("summon item 8.5 64.1 8.5 {{{item}}}")));
+    game.tick_world(true).unwrap();
+    assert!(game.tnts.is_empty() && game.dropped.is_empty());
+    assert_eq!(property(&game, [4, 64, 8], "powered"), "true", "the TNT");
+    assert_eq!(property(&game, [8, 64, 8], "powered"), "true", "the item");
 }

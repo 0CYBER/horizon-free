@@ -491,6 +491,11 @@ impl Game<'_> {
                 r.velocity,
                 false,
             );
+            // One that can go off below may be gone before the entities'
+            // contacts run.
+            if !r.attached && (!matches!(hit, ProjectileHit::None) || r.life >= r.lifetime) {
+                self.leaving_body_contacts(super::block_ticks::BodyContact::of(&r));
+            }
             // hitTargetOrDeflectSelf on an entity: a breeze turns it back
             // (ProjectileDeflection.REVERSE), anything else sets it off.
             // onHitBlock: only a rocket with explosions (hasExplosion) goes
