@@ -514,8 +514,9 @@ impl Game<'_> {
     }
     /// `HealOrHarmMobEffect.applyInstantaneousEffect` with a source (a
     /// potion or a cloud): indirectMagic, not plain magic, credited to the
-    /// mob or the guest that threw it when there is one.
-    fn apply_indirect_effect_action(&mut self, a: EffectAction, owner: &PotionOwner) {
+    /// mob or the guest that threw it when there is one. Its harm knocks the player
+    /// back from `at`, where the potion landed or the cloud is.
+    fn apply_indirect_effect_action(&mut self, a: EffectAction, owner: &PotionOwner, at: Vec3) {
         let a = match a {
             EffectAction::Hurt("minecraft:magic", amount) => {
                 let thrower = owner
@@ -550,7 +551,23 @@ impl Game<'_> {
                 .get(&self.mobs, id)
                 .is_some_and(|m| !m.removed)
         });
-        self.apply_effect_action_by(a, owner.entity, living_cause);
+        if self.apply_effect_action_by(a, owner.entity, living_cause)
+            && let Some(p) = self.player.as_mut()
+        {
+            // `LivingEntity.dealDefaultKnockback`. A thrown potion pushes from where it is, not
+            // along its flight (`AbstractThrownPotion.calculateHorizontalHurtKnockbackDirection`).
+            let (xd, zd) = (at.x - p.position.x, at.z - p.position.z);
+            p.health.indicate_damage(xd, zd, p.yaw);
+            let attack = self.current_attack();
+            let damage_type = "minecraft:indirect_magic";
+            let source = HurtSource {
+                damage_type,
+                causing: owner.entity,
+                direct: attack.projectile_direct(damage_type),
+                position: Some(at.components()),
+            };
+            self.knock_back_player(f64::from(0.4_f32), xd, zd, source, &attack, 0.0);
+        }
     }
     /// A splash potion's effects on the player in place, by their distance,
     /// for the stack's `potion_duration_scale`. `ThrownSplashPotion.onHitAsPotion`
@@ -588,7 +605,7 @@ impl Game<'_> {
                         if let Some(a) =
                             horizon_client::effects::instant(e.id, e.amplifier, intensity)
                         {
-                            self.apply_indirect_effect_action(a, owner);
+                            self.apply_indirect_effect_action(a, owner, at);
                         }
                     } else {
                         let d = (intensity * f64::from(e.duration) * duration_scale + 0.5) as i32;

@@ -609,7 +609,11 @@ impl Game<'_> {
                     if e.instant {
                         if let Some(a) = horizon_client::effects::instant(id, *amp, 0.5) {
                             g.with_attack(attack.clone(), |g| {
-                                g.apply_indirect_effect_action(a, &cloud_owner);
+                                g.apply_indirect_effect_action(
+                                    a,
+                                    &cloud_owner,
+                                    Vec3::new(at[0], at[1], at[2]),
+                                );
                             });
                         }
                     } else {

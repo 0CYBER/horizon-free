@@ -16,7 +16,7 @@ use super::{
 };
 pub(in crate::game) use cloud_water::write_cloud_data_fields;
 use horizon_assets::item_model::DisplayContext;
-use horizon_client::health::DamageLevel;
+use horizon_client::health::{DamageLevel, HurtSource};
 use horizon_client::join_seq::{JoinSeq, RestoreOrder};
 use horizon_client::lan::playerdata::ints_uuid;
 use horizon_client::{
@@ -423,6 +423,9 @@ mod potion_contents_tests;
 #[cfg(test)]
 #[path = "potions/potion_difficulty_tests.rs"]
 mod potion_difficulty_tests;
+#[cfg(test)]
+#[path = "potions/potion_knockback_tests.rs"]
+mod potion_knockback_tests;
 #[cfg(test)]
 #[path = "potions/spectator_potion_tests.rs"]
 mod spectator_potion_tests;

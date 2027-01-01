@@ -1,0 +1,2 @@
+# A harming potion and its cloud push the host, guests and mobs 0.4 away, using prepared vanilla resources.
+horizon-client game::potions::potion_knockback_tests::a_harming_potion_and_its_cloud_knock_players_back lib daily resources
