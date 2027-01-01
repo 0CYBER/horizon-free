@@ -402,6 +402,28 @@ fn the_integrated_owners_login_is_the_singleplayer_profile() {
     assert_eq!(guest.uuid, offline_uuid("Alex"));
 }
 
+/// `ServerConnectionListener.getSessionId`: every login is sent the server's session, which
+/// is no player's UUID.
+#[test]
+fn every_login_is_sent_the_same_server_session() {
+    let config = crate::lan::NetConfig {
+        announce: false,
+        listen: false,
+        ..crate::lan::NetConfig::loopback(0, "Session".into(), 8)
+    };
+    let lan =
+        crate::lan::Lan::start_with(Arc::new(crate::lan::data::SyncData::empty()), config).unwrap();
+    let [alex, steve] = ["Alex", "Steve"].map(|name| {
+        login_forwarded(
+            &mut Connection::local(lan.connect_local().unwrap()),
+            name,
+            &[],
+        )
+    });
+    assert_eq!(alex.session, steve.session);
+    assert!(![alex.profile.uuid, steve.profile.uuid].contains(&alex.session));
+}
+
 /// Logs "Alex" in over memory up to `LoginFinished`; returns the server (kept alive by the
 /// caller), the connection and the lines the server's log writes (en_us's text for the one key
 /// the refusals use).

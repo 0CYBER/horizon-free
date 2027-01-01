@@ -741,7 +741,7 @@ fn an_older_client_is_compressed_from_setup_on_and_sent_its_own_login_finished()
     expected.uuid(offline_uuid("Old"));
     expected.string("Old");
     expected.varint(0);
-    expected.uuid(offline_uuid("Old"));
+    expected.uuid(lan.shared.session_id());
     assert_eq!(read_frame(), expected.data);
     drop(client);
     worker.join().unwrap();
@@ -797,11 +797,11 @@ fn nbt_item_clients_are_refused_even_when_older_clients_are_enabled() {
 
 /// Logs in through `c` and answers the `LoginFinished` profile.
 fn login_profile(c: &mut Connection, name: &str) -> login::GameProfile {
-    login_forwarded(c, name, &[])
+    login_forwarded(c, name, &[]).profile
 }
 
 /// [`login_profile`], answering a server that asks for a proxy's forwarding with `forwarded`.
-fn login_forwarded(c: &mut Connection, name: &str, forwarded: &[u8]) -> login::GameProfile {
+fn login_forwarded(c: &mut Connection, name: &str, forwarded: &[u8]) -> login::LoginFinished {
     c.send(
         &handshake::Serverbound::Intention(handshake::Intention {
             protocol: horizon_protocol::PROTOCOL_VERSION,
@@ -833,7 +833,7 @@ fn login_forwarded(c: &mut Connection, name: &str, forwarded: &[u8]) -> login::G
                 )
                 .unwrap(),
             login::Clientbound::SetupCompression(_) => {}
-            login::Clientbound::LoginFinished(p) => return p.profile,
+            login::Clientbound::LoginFinished(p) => return p,
             other => panic!("unexpected login packet {other:?}"),
         }
     }
@@ -888,7 +888,7 @@ fn the_code_of_conduct_is_not_asked_of_an_older_client_behind_a_proxy() {
         c.reader
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        let profile = login_forwarded(&mut c, name, &forwarded);
+        let profile = login_forwarded(&mut c, name, &forwarded).profile;
         assert!(profile.properties.is_empty(), "{:?}", profile.properties);
         c.send(&login::Serverbound::LoginAcknowledged(horizon_protocol::packets::Empty).encode())
             .unwrap();

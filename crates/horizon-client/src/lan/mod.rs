@@ -609,6 +609,9 @@ pub struct Shared {
     random: Mutex<u64>,
     /// Connections accepted from the network whose thread still runs.
     connections: AtomicUsize,
+    /// `ServerConnectionListener.sessionId`: one random UUID for every login, until the
+    /// last network connection ends.
+    session: Mutex<Option<u128>>,
     /// Those connections by counting key ([`address_key`]: an IPv6 /64 is one address).
     by_address: Mutex<HashMap<IpAddr, usize>>,
     /// Those not admitted yet (handshake, status, login up to `try_admit`), oldest first.
@@ -700,6 +703,14 @@ impl Shared {
     /// `/reload`: the data new connections are sent from now on.
     pub fn set_sync(&self, sync: Arc<data::SyncData>) {
         *self.sync.lock().unwrap_or_else(|e| e.into_inner()) = sync;
+    }
+    /// `ServerConnectionListener.getSessionId`.
+    fn session_id(&self) -> u128 {
+        *self
+            .session
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| playerdata::ints_uuid(crate::save::random_uuid()))
     }
     /// Allocate from the shared network and connectionless actor namespace.
     /// Exhaustion is permanent for this server; never wrap and reuse a token.
@@ -1688,6 +1699,7 @@ impl Lan {
             next: AtomicU32::new(1),
             stop: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
+            session: Mutex::default(),
             by_address: Mutex::new(HashMap::new()),
             waiting: Mutex::new(Vec::new()),
             next_connection: AtomicU64::new(0),
@@ -1934,7 +1946,12 @@ impl Drop for Counted {
                 by.remove(&self.1);
             }
         }
-        self.0.connections.fetch_sub(1, Ordering::AcqRel);
+        // The integrated server's own player is a connection too, not counted here.
+        if self.0.connections.fetch_sub(1, Ordering::AcqRel) == 1
+            && self.0.config.singleplayer_profile.is_none()
+        {
+            *self.0.session.lock().unwrap() = None;
+        }
     }
 }
 

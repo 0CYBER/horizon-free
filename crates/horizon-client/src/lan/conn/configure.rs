@@ -38,7 +38,7 @@ pub(super) fn configure(
                 name: name.to_owned(),
                 properties: properties.clone(),
             },
-            session: uuid,
+            session: shared.session_id(),
             options: if compress { OPTION_COMPRESSION } else { 0 },
         })
         .encode(),
