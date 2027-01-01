@@ -508,7 +508,7 @@ impl Drop for Slot {
 
 impl ResidentSet {
     /// The regions the slots' threads split off since, as slots of their own.
-    pub(super) fn take_in_born(&mut self) {
+    pub(in crate::game) fn take_in_born(&mut self) {
         let mut born = Vec::new();
         for slot in &mut self.games {
             born.append(&mut slot.born);

@@ -765,7 +765,7 @@ fn save_all_flush_handles_parked_panic_and_save_failure_without_spinning() {
                     .pass_owner
                     .scope();
                 let _lease = horizon_client::join_seq::visibility::PassLease::enter();
-                a.wait_for_region_saves(round);
+                assert!(a.wait_for_region_saves(round, None).is_err());
             }
             super::region_cell::HANG_LIMIT.with(|limit| limit.set(None));
             assert!(

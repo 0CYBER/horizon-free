@@ -637,8 +637,8 @@ fn an_autosave_brings_no_region_home_and_each_region_writes_its_own_chunks_and_e
 
 /// B4: `save-all flush` (`save_game_with(true)`) waits boundedly until every resident region has
 /// finished writing and flushing that save round, so backups taken immediately upon return see
-/// every region's chunks and entities on disk; a hung region does not stall past the watchdog
-/// bound.
+/// every region's chunks and entities on disk. With a region that hangs, it fails before the
+/// watchdog's limit, and the next save has what it missed.
 #[test]
 #[ignore = "daily"]
 fn save_all_flush_waits_for_resident_regions_to_finish_round() {
@@ -721,28 +721,124 @@ fn save_all_flush_waits_for_resident_regions_to_finish_round() {
             "Bravo's gold block must already be on disk when save-all flush returns"
         );
 
-        // Bounded wait: a hung region does not block `save-all flush` past `hang_limit()`.
-        let release = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let bravo_cell = cell_of(&mut game, "Bravo");
-        bravo_cell.lock().fault = Some(super::region_cell::Fault::Block(std::sync::Arc::clone(
-            &release,
-        )));
-        let began = std::time::Instant::now();
-        super::region_cell::HANG_LIMIT.with(|limit| {
-            limit.set(Some(std::time::Duration::from_millis(150)));
+        // Bravo's region changes once more and then hangs in its tick.
+        let made = in_region(&mut game, "Bravo", |w| {
+            w.native_run_command_with_output(&format!(
+                "setblock {bx} {yi} {bz} minecraft:diamond_block"
+            ))
         });
-        let res = game.save_game();
-        super::region_cell::HANG_LIMIT.with(|limit| limit.set(None));
+        assert!(made.expect("Bravo's region").success);
+        let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let _guard = HangGuard(Arc::clone(&release));
+        let bravo_cell = cell_of(&mut game, "Bravo");
+        hang_in_its_tick(&mut game, &bravo_cell, &release);
+
+        // The save says which region it is without, before the limit at which the server itself is stopped. So do
+        // more that waited for it and run in the same tick.
+        let limit = Duration::from_secs(20);
+        super::region_cell::HANG_LIMIT.with(|l| l.set(Some(limit)));
+        game.message = None;
+        let began = Instant::now();
+        game.server_tick_deadline = Some(began);
+        for _ in 0..5 {
+            let error = game.save_game().expect_err("Bravo's region did not save");
+            assert!(
+                error.is::<super::region_saves::RegionsNotSaved>(),
+                "{error}"
+            );
+        }
+        let took = began.elapsed();
+        assert!(took >= limit / 2 && took < limit, "they took {took:?}");
+        assert!(game.message.is_none(), "{:?}", game.message);
+        // The save of a server that goes on is no reason to stop it.
+        super::region_cell::HANG_LIMIT.with(|l| l.set(Some(Duration::from_secs(1))));
+        assert!(!game.save_game_if_storage_healthy(true).unwrap());
+        super::region_cell::HANG_LIMIT.with(|l| l.set(None));
+
+        // The region goes on, and the next save has what this one missed.
         release.store(true, std::sync::atomic::Ordering::Relaxed);
-        assert!(
-            res.is_ok(),
-            "save-all flush succeeds even if a region times out"
+        game.save_game().expect("the next save-all flush");
+        let reopened = horizon_client::save::SaveDir::new(
+            game.save.root.clone(),
+            horizon_client::save::LevelShape::OVERWORLD,
         );
+        let chunk = reopened.raw_chunk(cx, cz).expect("Bravo's chunk");
+        assert!(readable(&format!("{chunk:?}")).contains("minecraft:diamond_block"));
+    });
+}
+
+/// The region of `cell` begins a tick and stays in it until `release`. The server gives back the regions it looked
+/// into: one that it holds does not tick.
+fn hang_in_its_tick(
+    game: &mut Game<'_>,
+    cell: &super::region_cell::RegionCell,
+    release: &Arc<std::sync::atomic::AtomicBool>,
+) {
+    cell.lock().fault = Some(super::region_cell::Fault::Block(Arc::clone(release)));
+    for slot in (game.regions.resident.values_mut()).flat_map(|set| &mut set.games) {
+        if let Some(region) = slot.game.take() {
+            assert!(slot.cell.put(region).is_ok());
+        }
+    }
+    cell.lock().wanted = false;
+    let began = Instant::now();
+    while cell.lock().fault.is_some() {
+        assert!(began.elapsed() < Duration::from_secs(10), "no tick");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A region that has just split off is in no part of the region it came from: `save-all flush` writes its ground
+/// too, also if the other region does not finish its own part.
+#[test]
+#[ignore = "daily"]
+fn save_all_flush_has_a_region_that_split_off_as_it_began() {
+    on_server_stack(|| {
+        let mut resources = None;
+        let (mut game, _bots, y) =
+            regions_apart(&mut resources, "region-flush-born", &["Alpha", "Bravo"]);
+        let (x, z) = (4803, 5);
+        let chunk = (x >> 4, z >> 4);
+        until(&mut game, "the chunk in Bravo's region", 120, |g| {
+            in_region(g, "Bravo", |w| w.world.chunks.contains_key(&chunk)) == Some(true)
+        });
+        let line = format!("setblock {x} {} {z} minecraft:gold_block", y.floor());
+        assert!(in_region(&mut game, "Bravo", |w| w.native_run_command(&line)).unwrap());
+        // As after the tick in which Bravo's ground split off: reported by the other region, without a slot yet.
+        let uid = region_of_player(&mut game, "Bravo").unwrap();
+        let set = game.regions.resident.get_mut(&Dim::Overworld).unwrap();
+        let at = set.games.iter().position(|s| s.uid == uid).unwrap();
+        let mut slot = set.games.remove(at);
         assert!(
-            began.elapsed() < std::time::Duration::from_secs(5),
-            "save-all flush wait must be bounded: took {:?}",
-            began.elapsed()
+            slot.home(Some(Instant::now() + Duration::from_secs(5)))
+                .unwrap()
         );
+        let born = super::regions::Born {
+            game: slot.game.take().unwrap(),
+            id: uid,
+            conns: std::mem::take(&mut slot.conns),
+        };
+        drop(slot);
+        let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let _guard = HangGuard(Arc::clone(&release));
+        let (alpha, alpha_cell) = (set.games[0].uid, Arc::clone(&set.games[0].cell));
+        hang_in_its_tick(&mut game, &alpha_cell, &release);
+        alpha_cell.lock().report.born.push(born);
+        super::region_cell::HANG_LIMIT.with(|l| l.set(Some(Duration::from_secs(4))));
+        let error = game.save_game().expect_err("Alpha's region did not save");
+        super::region_cell::HANG_LIMIT.with(|l| l.set(None));
+        let error = error.to_string();
+        assert!(
+            error.starts_with(&format!("not saved: region {alpha} of"))
+                && !error.contains(&format!("region {uid} of")),
+            "{error}"
+        );
+        let disk = horizon_client::save::SaveDir::new(
+            game.save.root.clone(),
+            horizon_client::save::LevelShape::OVERWORLD,
+        );
+        let chunk = disk.raw_chunk(chunk.0, chunk.1).expect("Bravo's chunk");
+        assert!(readable(&format!("{chunk:?}")).contains("minecraft:gold_block"));
     });
 }
 

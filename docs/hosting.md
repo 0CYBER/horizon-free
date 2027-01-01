@@ -1428,9 +1428,10 @@ reaches a region's ground, that region goes on with it at the same moment. No re
 and the level's own files (`level.dat`, the border, forced chunks, maps, scores), and each region writes its own
 chunks, entities, players' files and raids on its thread at the end of its next tick, through each region file's
 lock. Periodic autosaves return immediately while the regions finish in the background; `save-all` and `save-all flush`
-wait (bounded by `HORIZON_REGION_WATCHDOG_MS`, logging a warning naming any region that timed out) until every active
-resident region has finished writing and flushing that save round, so backups taken once the command succeeds see every
-region's state on disk. A save that fails is logged (`the autosave failed`) and tried again; it never stops the server.
+wait until every active resident region has finished writing and flushing that save round, so backups taken once the
+command succeeds see every region's state on disk. They wait for about three quarters of
+`HORIZON_REGION_WATCHDOG_MS`, counted from when the tick was due. If a region did not finish by then, or failed, the
+command fails, the log names the region, and it is saved with the next save. A save that fails is logged (`the autosave failed`) and tried again; it never stops the server.
 `stop` brings no region home either: each region stops between two ticks, its players leave, are saved and sent away
 there, and it writes its own part with its chunks on disk, while the server thread does the same for what it holds. The
 tasks the last ticks queued for a region or for the server run first, and what those queue, for up to five rounds; one

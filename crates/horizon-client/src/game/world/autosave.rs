@@ -332,6 +332,7 @@ impl Game<'_> {
         if self.remote.is_some() {
             return Ok(());
         }
+        let tick_due = (!terminal_shutdown).then(|| self.tick_was_due());
         // Supersede the old announcement even if this save fails before reaching metadata.
         self.pending_autosave_notification = false;
         self.admit_level_save()?;
@@ -391,8 +392,11 @@ impl Game<'_> {
         self.publish_saved_chunks(players_finished);
         if wait {
             let mut region_flush = Ok(());
+            let mut regions_saved = Ok(());
             if let Some(round) = region_round {
-                startup::quiet_time("save.region_wait", || self.wait_for_region_saves(round));
+                regions_saved = startup::quiet_time("save.region_wait", || {
+                    self.wait_for_region_saves(round, tick_due)
+                });
                 for save in self.level_saves() {
                     // Drain every level even after an error, keeping the first failure. Until nothing is queued at all:
                     // only then `finish_arrivals_save` takes off its list what has landed.
@@ -414,6 +418,8 @@ impl Game<'_> {
                 return Err(error);
             }
             self.check_portal_arrivals_saved()?;
+            // After all the rest is on the disk: a region that missed the save keeps nothing else back.
+            regions_saved?;
             self.notify_game_saved(true);
         } else {
             if let Some(error) = limbo_error {
@@ -469,6 +475,13 @@ impl Game<'_> {
         }
         match self.save_game_inner(wait, terminal_shutdown) {
             Err(error) if error.is::<horizon_client::save::StorageFailed>() => Ok(false),
+            // A region that missed this save writes its part with the next one, or the watchdog lets it go.
+            Err(error)
+                if !terminal_shutdown && error.is::<super::region_saves::RegionsNotSaved>() =>
+            {
+                log::error!("{error}; the next save tries again");
+                Ok(false)
+            }
             // A running server keeps unsaved tickets and attachments in memory for the
             // next save. A shutdown must report the incomplete save.
             Err(error) if !terminal_shutdown && super::persist::is_partial_save(error.as_ref()) => {
