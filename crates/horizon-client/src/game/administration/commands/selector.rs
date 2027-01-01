@@ -70,6 +70,16 @@ impl Game<'_> {
         // A selector with a spatial constraint reaches the level the command
         // runs in only; an unbounded one reaches every loaded level
         // (EntitySelector.findEntities).
+        // A region has no other level: who stands in its own is not where the command looks.
+        if s.kind != 's'
+            && s.world_limited()
+            && self.regions.link.is_some()
+            && self
+                .command_source
+                .is_some_and(|at| at.dimension != self.dim)
+        {
+            return Vec::new();
+        }
         let dims = if s.kind == 's' || s.world_limited() {
             vec![source_dim]
         } else {

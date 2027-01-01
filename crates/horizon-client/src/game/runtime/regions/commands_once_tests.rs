@@ -15,6 +15,14 @@ fn levels<const N: usize>(games: [&Game<'_>; N]) -> [i32; 2] {
     })
 }
 
+/// The player 13 goes from one game to the other.
+fn give_bob(from: &mut Game<'_>, to: &mut Game<'_>) {
+    let guests = &mut from.lan.as_mut().unwrap().hub.guests;
+    let at = guests.iter().position(|g| g.conn == 13).unwrap();
+    let bob = guests.remove(at);
+    to.lan.as_mut().unwrap().hub.guests.push(bob);
+}
+
 /// The server's game over the region and the `live` ones, without players.
 fn server_of(region: &mut Game<'_>, live: Vec<RegionId>) -> Box<Game<'static>> {
     let host = region.lan.as_ref().unwrap();
@@ -127,7 +135,7 @@ fn a_command_for_a_place_does_not_run_in_another_level() {
 #[ignore = "daily"]
 fn a_command_for_a_place_runs_in_the_level_it_names() {
     crate::game::region_teleport_tests::on_server_stack(|| {
-        region_of_two_far_players(|region, _, _, _| {
+        region_of_two_far_players(|region, _, shared, _| {
             region.dim = Dim::Nether;
             for conn in [12, 13] {
                 let hub = &mut region.lan.as_mut().unwrap().hub;
@@ -135,14 +143,109 @@ fn a_command_for_a_place_runs_in_the_level_it_names() {
                     .unwrap();
             }
             let mut server = server_of(region, vec![7]);
+            server.regions.tasks.set_level_map(region.dim, Some(shared));
             server.dim = Dim::Overworld;
-            for (level, levels_then) in [("overworld", [0, 0]), ("the_nether", [5, 5])] {
+            for (level, at, levels_then) in [
+                ("overworld", "as @a[distance=0..]", [0, 0]),
+                ("the_nether", "as @a[distance=0..]", [5, 5]),
+                (
+                    "the_nether",
+                    "positioned 3 64 5 as @a[distance=..20]",
+                    [10, 5],
+                ),
+                // The place 24 64 40, where the command is sent from, is 3 64 5 there.
+                ("the_nether", "as @a[distance=..20]", [15, 5]),
+            ] {
                 server.console_run_line(&format!(
-                    "execute in minecraft:{level} as @a[distance=0..] run experience add @s 5 levels"
+                    "execute positioned 24 64 40 in minecraft:{level} {at} run experience add @s 5 levels"
                 ));
                 region.run_queued_tasks();
-                assert_eq!(levels([region]), levels_then, "{level}");
+                assert_eq!(levels([region]), levels_then, "{level} {at}");
             }
+        });
+    });
+}
+
+/// A region holds the players near the same place in the level the command is typed in.
+#[test]
+#[ignore = "daily"]
+fn a_command_for_another_level_finds_nobody_in_the_region_it_is_typed_in() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|region, _, _, _| {
+            let _server = server_of(region, vec![7]);
+            for (level, near) in [("the_nether", 0), ("overworld", 5)] {
+                region.console_run_line(&format!(
+                    "execute in minecraft:{level} positioned 3 64 5 as @a[distance=..20] run experience add @s 5 levels"
+                ));
+                assert_eq!(levels([region]), [near, 0], "{level}");
+            }
+        });
+    });
+}
+
+/// The region holds all that is near the place, so the command after `run` goes out from there.
+#[test]
+#[ignore = "daily"]
+fn a_command_for_everybody_reaches_them_from_an_execute_at_a_place() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|region, _, shared, _| {
+            let mut server = server_of(region, vec![7]);
+            server.regions.tasks.set_level_map(region.dim, Some(shared));
+            give_bob(region, &mut server);
+            region.console_run_line(&format!(
+                "execute positioned 3 64 5 as @a[distance=..20] run {EVERYBODY}"
+            ));
+            server.run_queued_tasks();
+            assert_eq!(levels([region, &server]), [5, 5]);
+        });
+    });
+}
+
+/// The command goes after the player 13, whom it only reads from, and they come to the region it was typed in.
+#[test]
+#[ignore = "daily"]
+fn a_command_that_reads_from_a_player_runs_where_it_was_typed_too() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|region, _, _, _| {
+            let mut server = server_of(region, vec![7]);
+            give_bob(region, &mut server);
+            region.console_run_line(
+                "data modify storage test:read health set from entity guest13 Health",
+            );
+            let read = |game: &Game<'_>| game.score.storage.get("test:read").get("health").cloned();
+            assert_eq!(read(region), None);
+            give_bob(&mut server, region);
+            region.run_queued_tasks();
+            assert_eq!(
+                read(region),
+                Some(horizon_core::nbt::Tag::Float(7.5f32.to_bits()))
+            );
+        });
+    });
+}
+
+/// The player 13 has the command in the server's game, and comes to the region before that runs it.
+#[test]
+#[ignore = "daily"]
+fn a_command_reads_from_a_player_who_has_had_it() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|region, _, _, _| {
+            let held = |game: &Game<'_>, conn| {
+                let guests = &game.lan.as_ref().unwrap().hub.guests;
+                let guest = guests.iter().find(|g| g.conn == conn).unwrap();
+                guest.inventory[0].as_ref().map(|s| s.item.to_string())
+            };
+            region.build_registries();
+            region
+                .console_run_line("item replace entity guest13 container.0 with minecraft:emerald");
+            let mut server = server_of(region, vec![7]);
+            give_bob(region, &mut server);
+            server.console_run_line(
+                "item replace entity @a container.0 from entity guest13 container.0",
+            );
+            give_bob(&mut server, region);
+            region.run_queued_tasks();
+            assert_eq!(held(region, 12).as_deref(), Some("minecraft:emerald"));
         });
     });
 }

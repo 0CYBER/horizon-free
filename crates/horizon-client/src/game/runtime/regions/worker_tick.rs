@@ -272,14 +272,26 @@ impl Game<'_> {
                     self.give_player_kit(transfer.kit, transfer.arrival.dim);
                     restored_conns.push(conn);
                 }
-                for mut handoff in handoffs {
-                    let conn = handoff.kit.guest.conn;
+                let mut sent_on = Vec::new();
+                for handoff in handoffs {
+                    let (conn, at) = (handoff.kit.guest.conn, handoff.arrival);
                     // A portal's trip, like a respawn, has not been made yet: they are where it begins.
-                    if handoff.trip.is_none() && !handoff.respawn {
-                        put_down(&mut handoff.kit.guest, handoff.arrival);
-                    }
+                    let sent = handoff.trip.is_none() && !handoff.respawn;
+                    let other_level = at.dim != handoff.from;
                     self.give_player_kit(handoff.kit, handoff.from);
                     restored_conns.push(conn);
+                    if sent {
+                        sent_on.push((conn, at, other_level));
+                    }
+                }
+                for (conn, at, other_level) in sent_on {
+                    // A mod may refuse a trip into another level, as it may in a tick.
+                    let teleport = crate::game::server_travel::TravelCause::Teleport;
+                    if (!other_level || self.server_player_travel_allowed(conn, at.dim, teleport))
+                        && let Some(host) = self.lan.as_mut()
+                    {
+                        let _ = host.hub.update_guest(conn, |guest| put_down(guest, at));
+                    }
                 }
                 if let Some(host) = self.lan.as_mut() {
                     host.hub.release_away_conns(&restored_conns);

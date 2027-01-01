@@ -96,8 +96,9 @@ pub(super) struct Spread {
     players: Mutex<Option<Players>>,
     /// Makes the task again, for a player or for a region.
     again: std::sync::OnceLock<Again>,
-    /// The answers of the tasks made again: the next game that runs it waits for them too.
-    more: Mutex<Vec<(std::sync::mpsc::Receiver<Outcome>, usize)>>,
+    /// The tasks made again, by number, each with its answer: the next game that runs it waits for them too.
+    more: Mutex<Vec<(u64, std::sync::mpsc::Receiver<Outcome>)>>,
+    made: AtomicU64,
 }
 
 /// The players a command on its way may be for.
@@ -109,8 +110,9 @@ struct Players {
     everybody: Option<Vec<u128>>,
 }
 
-type Again =
-    Box<dyn Fn(Option<u128>) -> Option<(Work, std::sync::mpsc::Receiver<Outcome>)> + Send + Sync>;
+type Again = Box<
+    dyn Fn(Option<u128>, u64) -> Option<(Work, std::sync::mpsc::Receiver<Outcome>)> + Send + Sync,
+>;
 
 impl Spread {
     pub(super) fn new(origin: RegionId) -> Self {
@@ -121,6 +123,7 @@ impl Spread {
             players: Mutex::default(),
             again: std::sync::OnceLock::new(),
             more: Mutex::default(),
+            made: AtomicU64::new(0),
         }
     }
     pub(super) fn set_again(&self, again: Again) {
@@ -145,26 +148,34 @@ impl Spread {
         reached.extend(&new);
         Some(new)
     }
-    /// Whether it has to go after the player, who has not had it. Only once.
-    fn goes_after(&self, uuid: u128) -> bool {
+    /// Goes after the player with `send`, if they have not had it: only once, and not if that fails.
+    fn goes_after(&self, uuid: u128, send: impl FnOnce() -> bool) {
         let mut players = lock(&self.players);
         let Some(players) = players.as_mut() else {
-            return false;
+            return;
         };
         let after = (players.everybody.iter().flatten()).any(|&all| all == uuid)
             && !players.reached.contains(&uuid);
-        if after {
+        if after && send() {
             players.reached.push(uuid);
         }
-        after
     }
-    /// What the games it went on to are to answer.
-    pub(super) fn take_more(&self) -> Vec<(std::sync::mpsc::Receiver<Outcome>, usize)> {
-        std::mem::take(&mut lock(&self.more))
+    /// What the games it went on to are to answer. A task made again (`made`) asks only for those made after it: its
+    /// own and the ones before are for who runs the command it was made from.
+    pub(super) fn take_more(
+        &self,
+        made: Option<u64>,
+    ) -> Vec<(std::sync::mpsc::Receiver<Outcome>, usize)> {
+        let mut more = lock(&self.more);
+        let all = std::mem::take(&mut *more).into_iter();
+        let (later, others): (Vec<_>, Vec<_>) = all.partition(|(id, _)| Some(*id) > made);
+        *more = others;
+        later.into_iter().map(|(_, answer)| (answer, 1)).collect()
     }
     fn make_again(&self, player: Option<u128>) -> Option<Work> {
-        let (work, answer) = self.again.get()?(player)?;
-        lock(&self.more).push((answer, 1));
+        let made = self.made.fetch_add(1, Ordering::Relaxed);
+        let (work, answer) = self.again.get()?(player, made)?;
+        lock(&self.more).push((made, answer));
         Some(work)
     }
     /// The game `id` has run the command.
@@ -204,7 +215,7 @@ pub(super) type Finish =
 
 /// A command that ran in several regions, waiting for their answers.
 pub(super) struct Gather {
-    /// The channels the regions answer on, and how many answers each is owed.
+    /// The channels the regions answer on, and how many answers each still owes.
     pub parts: Vec<(std::sync::mpsc::Receiver<Outcome>, usize)>,
     got: Vec<Outcome>,
     since: u64,
@@ -390,16 +401,29 @@ impl Tasks {
         retired: Option<Work>,
         abandoned: Option<&AtomicBool>,
     ) {
+        self.queue_entity(uuid, Box::new(run), retired, abandoned);
+    }
+
+    /// Whether it was queued: not by a region that the watchdog let go.
+    fn queue_entity(
+        &self,
+        uuid: u128,
+        run: Work,
+        retired: Option<Work>,
+        abandoned: Option<&AtomicBool>,
+    ) -> bool {
         let task = Task {
-            run: Box::new(run),
+            run,
             retired,
             since: self.waited.load(Ordering::Relaxed),
         };
         let mut entities = lock(&self.entities);
-        if !let_go(abandoned) {
-            entities.entry(uuid).or_default().push_back(task);
-            self.queued.fetch_add(1, Ordering::Relaxed);
+        if let_go(abandoned) {
+            return false;
         }
+        entities.entry(uuid).or_default().push_back(task);
+        self.queued.fetch_add(1, Ordering::Relaxed);
+        true
     }
 
     /// The region's queued tasks, oldest first.
@@ -693,11 +717,10 @@ impl Tasks {
         }
         for spread in self.open_spreads() {
             for &uuid in players {
-                if spread.goes_after(uuid)
-                    && let Some(work) = spread.make_again(Some(uuid))
-                {
-                    self.entity(uuid, work, None, abandoned);
-                }
+                spread.goes_after(uuid, || {
+                    (spread.make_again(Some(uuid)))
+                        .is_some_and(|work| self.queue_entity(uuid, work, None, abandoned))
+                });
             }
         }
     }
@@ -818,14 +841,25 @@ impl Tasks {
             // An answer may bring channels of its own: the games its region sent the command on to.
             let mut k = 0;
             while k < g.parts.len() {
-                owed += g.parts[k].1;
-                while let Ok(mut o) = g.parts[k].0.try_recv() {
-                    g.parts.append(&mut o.more);
-                    g.got.push(o);
+                loop {
+                    match g.parts[k].0.try_recv() {
+                        Ok(mut o) => {
+                            g.parts[k].1 = g.parts[k].1.saturating_sub(1);
+                            g.parts.append(&mut o.more);
+                            g.got.push(o);
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                        // Whoever was to answer is gone.
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            g.parts[k].1 = 0;
+                            break;
+                        }
+                    }
                 }
+                owed += g.parts[k].1;
                 k += 1;
             }
-            if g.got.len() >= owed || now.saturating_sub(g.since) >= GATHER_TICKS {
+            if owed == 0 || now.saturating_sub(g.since) >= GATHER_TICKS {
                 done.push((g.finish, g.local, g.got));
             } else {
                 waiting.push(g);
@@ -1521,6 +1555,47 @@ mod tests {
         assert!(!tasks.has_entity_tasks(), "nothing is left queued");
     }
 
+    /// A command for everybody, sent to region 4, that notes the numbers of its tasks made again.
+    fn for_everybody(
+        tasks: &Tasks,
+        all: &[u128],
+    ) -> (std::sync::Arc<Spread>, Arc<Mutex<Vec<u64>>>) {
+        let spread = std::sync::Arc::new(Spread::new(3));
+        spread.for_players(Vec::new(), Some(all.to_vec()));
+        let numbers = Arc::new(Mutex::new(Vec::new()));
+        let noted = Arc::clone(&numbers);
+        spread.set_again(Box::new(move |_, made| {
+            let (answer, answers) = std::sync::mpsc::channel();
+            lock(&noted).push(made);
+            let run: Work = Box::new(move |_| answer.send(said(true, "again")).unwrap());
+            Some((run, answers))
+        }));
+        tasks.spread(&spread, Some(vec![4]));
+        (spread, numbers)
+    }
+
+    #[test]
+    fn a_command_made_again_leaves_its_own_answer_to_the_next_game_that_runs_it() {
+        let tasks = Tasks::default();
+        let (spread, numbers) = for_everybody(&tasks, &[]);
+        tasks.region_born(9, 4, None);
+        tasks.region_born(10, 4, None);
+        let made = lock(&numbers).clone();
+        let (first, second) = (made[0], made[1]);
+        assert_eq!(spread.take_more(Some(first)).len(), 1, "the second's");
+        assert_eq!(spread.take_more(Some(second)).len(), 0);
+        assert_eq!(spread.take_more(None).len(), 1, "the first's");
+    }
+
+    #[test]
+    fn a_region_that_was_let_go_sends_no_command_after_a_player_and_they_can_still_have_it() {
+        let tasks = Tasks::default();
+        let (spread, _) = for_everybody(&tasks, &[12]);
+        tasks.send_after(&[12], Some(&AtomicBool::new(true)));
+        assert_eq!(tasks.entity_len(12), 0);
+        assert_eq!(spread.reach([12].into_iter(), false), Some(vec![12]));
+    }
+
     #[test]
     fn two_regions_merge_only_when_neither_has_run_a_command_the_other_still_has_queued() {
         let tasks = Tasks::default();
@@ -1620,6 +1695,14 @@ mod tests {
         assert_eq!(done.len(), 1);
         assert_eq!(done[0].2.len(), 3, "all three answers came with it");
         assert!(tasks.finished_gathers().is_empty(), "it is told once");
+
+        // Nor one that was dropped with its task.
+        let (gone, rx) = std::sync::mpsc::channel::<Outcome>();
+        let local = said(false, "x");
+        tasks.gather(vec![(rx, 1)], local, Box::new(|_, _, _| {}), None);
+        assert!(tasks.finished_gathers().is_empty());
+        drop(gone);
+        assert_eq!(tasks.finished_gathers().len(), 1);
 
         // A region that never answers is not waited for beyond GATHER_TICKS.
         let (_keep, rx) = std::sync::mpsc::channel::<Outcome>();

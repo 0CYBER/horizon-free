@@ -89,7 +89,7 @@ fn send_to_player(
     let (part, answer, gone) = (Arc::clone(part), tx.clone(), tx.clone());
     tasks.entity(
         uuid,
-        move |owner| owner.run_scatter_part(&part, answer),
+        move |owner| owner.run_scatter_part(&part, None, answer),
         Some(Box::new(move |_| {
             let _ = gone.send(Outcome::default());
         })),
@@ -97,17 +97,20 @@ fn send_to_player(
     );
 }
 
-/// The selectors of the command that say where it is sent, if one of them may find a player.
-fn player_selectors(root: &Context, ctx: &Context) -> Vec<Selector> {
+/// The selectors of the command that find what it works on, or those it reads from if it has no other. None if no
+/// player can be among them.
+fn player_selectors(root: &Context, ctx: &Context) -> Option<Vec<Selector>> {
     let player = |s: &Selector| {
         let listed = |(kind, not): &(String, bool)| *not || kind == "minecraft:player";
         !s.include_entities || s.types.is_empty() || s.types.iter().any(listed)
     };
     let all = horizon_gameplay::commands::region_scatter::plan_selectors(root, ctx);
     if !all.iter().any(|s| player(s)) {
-        return Vec::new();
+        return None;
     }
-    all.into_iter().cloned().collect()
+    let targets = horizon_gameplay::commands::region_scatter::target_selectors(root, ctx);
+    let some = if targets.is_empty() { all } else { targets };
+    Some(some.into_iter().cloned().collect())
 }
 
 impl Game<'_> {
@@ -132,8 +135,15 @@ impl Game<'_> {
     }
 
     /// Where the command `root`/`ctx` is also sent, `None` for a command that stays in this game.
-    pub(in crate::game) fn scatter_plan(&self, root: &Context, ctx: &Context) -> Option<Plan> {
-        horizon_gameplay::commands::region_scatter::scatter_plan(self, root, ctx)
+    pub(in crate::game) fn scatter_plan(&mut self, root: &Context, ctx: &Context) -> Option<Plan> {
+        let from = match self.other_games() && !self.exec.in_scatter {
+            true => self.fork_source(root),
+            false => return None,
+        };
+        let outer = std::mem::replace(&mut self.command_source, from);
+        let plan = horizon_gameplay::commands::region_scatter::scatter_plan(self, root, ctx);
+        self.command_source = outer;
+        plan
     }
 
     /// The selectors of the command `root`/`ctx` that pick a few players (`@p`, `@r`, `limit=`, `sort=`), picked
@@ -300,10 +310,11 @@ impl Game<'_> {
         let in_level = !routed && matches!(plan, Plan::Games(_));
         let spread = Arc::new(Spread::new(origin));
         let selectors = match routed {
-            true => Vec::new(),
+            true => None,
             false => player_selectors(root, ctx),
         };
-        if !selectors.is_empty() {
+        let for_players = selectors.is_some();
+        if for_players {
             let everybody = match (&to, self.lan.as_ref()) {
                 (Some(ids), _) if ids.is_empty() => None,
                 (_, host) => {
@@ -317,10 +328,11 @@ impl Game<'_> {
             // Merged with a game it goes to, this one has it already.
             self.note_ran_scatter(id);
         }
-        let level = horizon_gameplay::commands::region_scatter::selector_level(root, src.dim);
+        let level =
+            horizon_gameplay::commands::region_scatter::selector_level(root).unwrap_or(src.dim);
         let part = Arc::new(Part {
             id,
-            selectors,
+            selectors: selectors.unwrap_or_default(),
             root: root.clone(),
             ctx: ctx.clone(),
             src,
@@ -339,12 +351,12 @@ impl Game<'_> {
         // A routed one is for the game it is given to, and no other.
         if !routed {
             let again = Arc::downgrade(&part);
-            part.spread.set_again(Box::new(move |player| {
+            part.spread.set_again(Box::new(move |player, made| {
                 let part = again.upgrade()?;
                 let (tx, rx) = std::sync::mpsc::channel();
                 let work: Work = Box::new(move |game| match player {
-                    Some(uuid) => game.run_scatter_after(&part, uuid, tx),
-                    None => game.run_scatter_part(&part, tx),
+                    Some(uuid) => game.run_scatter_after(&part, uuid, made, tx),
+                    None => game.run_scatter_part(&part, Some(made), tx),
                 });
                 Some((work, rx))
             }));
@@ -353,7 +365,7 @@ impl Game<'_> {
         let abandoned = self.regions.abandoned.as_deref();
         let ids = tasks.spread(&part.spread, to);
         // No game has these, and one that runs it may take them in after.
-        if !part.selectors.is_empty() {
+        if for_players {
             tasks.send_after(&tasks.on_the_way(), abandoned);
         }
         let owed = match plan {
@@ -372,7 +384,7 @@ impl Game<'_> {
                     let (part, answer) = (Arc::clone(&part), tx.clone());
                     tasks.region(
                         id,
-                        move |region| region.run_scatter_part(&part, answer),
+                        move |region| region.run_scatter_part(&part, None, answer),
                         abandoned,
                     );
                 }
@@ -393,7 +405,13 @@ impl Game<'_> {
 
     /// Runs a command another region sent, as its sender, at the start of this game's tick, and answers what it
     /// did. The command finds targets among what this game holds, in its own level.
-    pub(in crate::game) fn run_scatter_part(&mut self, part: &Part, answer: Sender<Outcome>) {
+    /// `made`: which of the tasks made again it is, if it is one.
+    pub(in crate::game) fn run_scatter_part(
+        &mut self,
+        part: &Part,
+        made: Option<u64>,
+        answer: Sender<Outcome>,
+    ) {
         // The server's game, where it waited, has made a region of another level since.
         if part.in_level && self.regions.link.is_some() && self.dim != part.level {
             part.spread.ran_in(self.queue_id());
@@ -416,11 +434,11 @@ impl Game<'_> {
             players: new.unwrap_or_default(),
             entities: !ran,
         });
-        self.run_part(part, reach, answer);
+        self.run_part(part, reach, made, answer);
     }
 
     /// Runs a command that went after the player `uuid`, for them alone.
-    fn run_scatter_after(&mut self, part: &Part, uuid: u128, answer: Sender<Outcome>) {
+    fn run_scatter_after(&mut self, part: &Part, uuid: u128, made: u64, answer: Sender<Outcome>) {
         // A region runs it in its own level: a place in another one means nothing there.
         if self.regions.link.is_some()
             && self.dim != part.level
@@ -434,17 +452,26 @@ impl Game<'_> {
             players: vec![uuid],
             entities: false,
         };
-        self.run_part(part, Some(reach), answer);
+        self.run_part(part, Some(reach), Some(made), answer);
     }
 
-    fn run_part(&mut self, part: &Part, reach: Option<Reach>, answer: Sender<Outcome>) {
+    fn run_part(
+        &mut self,
+        part: &Part,
+        reach: Option<Reach>,
+        made: Option<u64>,
+        answer: Sender<Outcome>,
+    ) {
         let src = &part.src;
         // The server's game holds every level (a region's, its own): it puts the command's in place.
-        let dimension = if self.regions.link.is_none() {
+        let own = if self.regions.link.is_none() {
             src.dim
         } else {
             self.dim
         };
+        // An `execute in` scales the place from the sender's level, here as there.
+        let named = horizon_gameplay::commands::region_scatter::selector_level(&part.root);
+        let dimension = named.map_or(own, |_| src.dim);
         let source = super::execute::Source {
             entity: None,
             pos: src.pos,
@@ -453,7 +480,7 @@ impl Game<'_> {
             silent: src.silent,
             store: None,
             dimension,
-            origin_dimension: dimension,
+            origin_dimension: own,
             origin_player: false,
             level: src.level,
             block: None,
@@ -488,7 +515,7 @@ impl Game<'_> {
         self.regions.remote_source = outer_source;
         // What it sent on (a routed command reaching players in regions): the sender waits for those too.
         let mut more = std::mem::replace(&mut self.regions.scatter_rx, outer_scattered);
-        more.append(&mut part.spread.take_more());
+        more.append(&mut part.spread.take_more(made));
         let lines = std::mem::replace(&mut self.chat_capture, outer_capture).unwrap_or_default();
         if let Some(host) = self.lan.as_mut() {
             host.hub.sync_all_effects();
@@ -721,6 +748,6 @@ impl Game<'_> {
             level,
             in_level: false,
         };
-        self.run_scatter_part(&part, p.answer);
+        self.run_scatter_part(&part, None, p.answer);
     }
 }

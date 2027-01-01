@@ -78,6 +78,7 @@ horizon-client game::region_teleport_tests::between_regions::a_stop_saves_player
 horizon-client game::region_teleport_tests::between_regions::a_stop_a_tick_later_saves_players_where_they_were_sent lib daily resources
 horizon-client game::region_teleport_tests::between_regions::a_stop_a_few_ticks_later_saves_players_where_they_were_sent lib daily resources
 horizon-client game::region_teleport_tests::between_regions::a_stop_wakes_a_sleeper_who_was_sent_on lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_makes_no_trip_that_a_mod_refuses lib daily resources
 horizon-client game::region_teleport_tests::between_regions::a_stop_runs_the_commands_sent_to_players lib daily resources
 horizon-client game::region_teleport_tests::between_regions::a_stop_a_tick_later_runs_the_commands_sent_to_players lib daily resources
 horizon-client game::region_teleport_tests::between_regions::a_stop_runs_every_teleport_sent_to_a_player lib daily resources

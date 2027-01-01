@@ -268,6 +268,53 @@ fn a_stop_a_few_ticks_later_saves_players_where_they_were_sent() {
     on_server_stack(|| a_stop_after("between-stop-3", 3, 0, teleport));
 }
 
+struct NoTrips;
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for NoTrips {
+    fn entity_travel_to_dimension(
+        &self,
+        _: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::EntityTravelToDimensionEvent,
+    ) -> mod_api::Flow {
+        match event.dimension.to_string().as_str() {
+            "minecraft:the_nether" => mod_api::Flow::Cancel,
+            _ => mod_api::Flow::Continue,
+        }
+    }
+}
+
+/// A mod lets nobody into the Nether. It is asked about the End as well.
+#[test]
+#[ignore = "daily"]
+fn a_stop_makes_no_trip_that_a_mod_refuses() {
+    on_server_stack(|| {
+        let entry = mod_api::ModEntry::new("notrips", Box::new(NoTrips));
+        let mods: mod_api::Mods = vec![entry].into();
+        crate::game::api_values::install_parts(&mods).unwrap();
+        mod_platform::testing::with_mods(mods, || {
+            let mut resources = None;
+            let (mut game, _bots, _) =
+                apart_and_saved(&mut resources, "between-refused", &["Alpha", "Bravo"]);
+            game.lan.as_mut().unwrap().hub.mods_loaded = true;
+            game.native_lifecycle_open_started();
+            game.native_lifecycle_world_ready();
+            let before = place(&file(&game.world_root, "Alpha"));
+            teleport(&mut game, "Alpha", Dim::Nether, [-300.5, 70.0, 5.5]);
+            teleport(&mut game, "Bravo", Dim::End, [100.5, 70.0, 5.5]);
+            let root = game.world_root.clone();
+            game.stop_dedicated(false).expect("the stop's save");
+            for (name, level, at) in [
+                ("Alpha", "minecraft:overworld", before),
+                ("Bravo", "minecraft:the_end", [100.5, 70.0, 5.5]),
+            ] {
+                let file = file(&root, name);
+                let level = Tag::String(level.into());
+                assert_eq!((place(&file), file.get("Dimension")), (at, Some(&level)));
+            }
+        });
+    });
+}
+
 /// A teleport wakes a sleeper: their file has no bed.
 #[test]
 #[ignore = "daily"]
@@ -433,6 +480,12 @@ fn passed_on(folder: &str, send: impl Fn(&mut Game<'_>, &str)) {
     let mut resources = None;
     let (mut game, _bots, _) = apart_and_saved(&mut resources, folder, &names);
     let (alpha, bravo) = (stands(&mut game, "Alpha"), stands(&mut game, "Bravo"));
+    for (name, at) in [("Alpha", &alpha), ("Bravo", &bravo)] {
+        let loaded = format!("execute if loaded {at}");
+        until(&mut game, "the ground they stand on", 120, |g| {
+            in_region(g, name, |w| w.native_run_command(&loaded)) == Some(true)
+        });
+    }
     for name in ["Alpha", "Bravo"] {
         send(&mut game, name);
     }
@@ -504,6 +557,11 @@ fn in_a_tick(folder: &str, tick: impl Fn(&mut Game<'_>, &dyn Fn(&mut Game<'_>)))
         game.tick_server(false).expect("a tick");
         std::thread::sleep(Duration::from_millis(10));
     }
+    assert_eq!(
+        game.regions.tasks.tasks_left(),
+        0,
+        "the stop has none to run"
+    );
     let root = game.world_root.clone();
     game.stop_dedicated(false).expect("the stop's save");
     for name in ["Alpha", "Bravo"] {

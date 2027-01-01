@@ -322,10 +322,24 @@ pub fn plan_selectors<'c>(root: &'c Context, ctx: &'c Context) -> Vec<&'c Select
     }
 }
 
-/// The level the selectors of [`plan_selectors`] look in, for the command `root` sent from the level `from`: an
-/// `execute` may go to another one first (`execute in <level> as @a[distance=..]`).
-pub fn selector_level(root: &Context, from: Dim) -> Dim {
-    let mut level = from;
+/// Those of [`plan_selectors`] whose entities the command works on, and not those it only reads from
+/// (`item replace entity @a weapon from entity <source>`, `teleport @a <pos> facing entity <facingEntity>`).
+pub fn target_selectors<'c>(root: &'c Context, ctx: &'c Context) -> Vec<&'c Selector> {
+    let read = |s: &&Selector| {
+        (ctx.args.iter()).any(|a| {
+            matches!(a.name.as_str(), "source" | "facingEntity")
+                && matches!(&a.value, Arg::Entity(from) if std::ptr::eq(from, *s))
+        })
+    };
+    let mut all = plan_selectors(root, ctx);
+    all.retain(|s| !read(s));
+    all
+}
+
+/// The level an `execute` names before its first fork, where the selectors of [`plan_selectors`] then look
+/// (`execute in <level> as @a[distance=..]`). None if that is the sender's own.
+pub fn selector_level(root: &Context) -> Option<Dim> {
+    let mut level = None;
     if root.literals.first().map(String::as_str) != Some("execute") {
         return level;
     }
@@ -338,7 +352,7 @@ pub fn selector_level(root: &Context, from: Dim) -> Dim {
             .find(|w| *w != "execute")
         {
             Some("as" | "at") => break,
-            Some("in") => level = level_arg(c, "dimension").unwrap_or(level),
+            Some("in") => level = level_arg(c, "dimension").or(level),
             _ => {}
         }
         next = c.child.as_deref();
@@ -556,7 +570,7 @@ fn far_selector(host: &dyn RegionScatterHost, s: &Selector) -> Option<Plan> {
 /// Where the command `root`/`ctx` is also sent, `None` for a command that stays in this game. For an `execute`
 /// it is its first fork on entities (`as`, `at`) that decides: every region runs the chain for the executors
 /// it holds. A chain that tests (`if`, `unless`) before it forks, or that forks on `@s`, stays here, and so
-/// does each line of a function until it reaches its own command.
+/// does each line of a function until it reaches its own command. The host's source is the one that fork starts from.
 pub fn scatter_plan(host: &dyn RegionScatterHost, root: &Context, ctx: &Context) -> Option<Plan> {
     if !host.other_games() || !host.may_send_on() || host.in_scatter() {
         return None;
