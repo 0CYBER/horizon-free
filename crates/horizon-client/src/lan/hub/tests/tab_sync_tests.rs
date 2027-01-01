@@ -198,7 +198,7 @@ fn two_joins_at_once_in_different_regions_list_each_other() {
 }
 
 /// A proxy's arrival has a list while it is held, is in no other, and once placed is in every
-/// region's, unless it is hidden.
+/// region's, unless it is hidden. Their file is held for the login until then.
 #[test]
 fn a_placed_arrival_is_listed_in_every_region() {
     for hidden in [false, true] {
@@ -209,6 +209,7 @@ fn a_placed_arrival_is_listed_in_every_region() {
         arrival.expected = true;
         with_input_context(|ctx| {
             near.admit(arrival, ctx);
+            near.hold_login(3);
             near.place_new_player(3, ctx);
         });
         [&mut near, &mut far].into_iter().for_each(settle);
@@ -216,7 +217,10 @@ fn a_placed_arrival_is_listed_in_every_region() {
         let mut lists = [list(&here), list(&there)];
         assert_eq!(lists, [set([1, 2]), set([1, 2])], "held");
         vanish(&mut near, 3, hidden);
+        let uuid = near.guest(3).unwrap().uuid;
+        assert!(near.player_logout_pending(uuid), "their file is held");
         near.place_arrival(near.guests.connection_index(3).unwrap(), true);
+        assert!(!near.player_logout_pending(uuid));
         settle(&mut far);
         let mut lines = 0;
         for (rx, list) in [&here, &there].into_iter().zip(&mut lists) {

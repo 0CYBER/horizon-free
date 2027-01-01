@@ -179,8 +179,9 @@ pub trait PlayersServerHost {
     /// Side: server.
     /// Writes `data` as the saved player file of the player with this UUID, replacing it whole, as
     /// `write_dat` writes a save. Refuses with nothing written: `NoServer` on a client or a remote
-    /// world, `Online` while the player is connected (write them with the player writes instead),
-    /// `Write` when the file cannot be written. Call it outside a transaction.
+    /// world, `Online` while the player is connected, from the start of their login until the save
+    /// of their leave is written (write them with the player writes instead), `Write` when the file
+    /// cannot be written. Call it outside a transaction.
     #[access(WorldOnly)]
     fn set_offline_player_data(
         &mut self,

@@ -3,24 +3,25 @@
 //! older file is upgraded to the current format as it is read (`read_player_dat`), so the
 //! compound returned here carries the current `DataVersion`, and writing it back through
 //! `set_offline_player_data` rewrites the file in the current format.
-use super::Game;
+use super::{Game, native_inventories::with_offline_inventory_locks};
 use horizon_client::{
     lan::{Shared, playerdata},
-    save::{read_player_dat, write_dat, write_dat_fenced},
+    save::{read_player_dat, write_dat_fenced},
 };
 use horizon_core::nbt::{Compound, Tag};
 use mod_api::OfflinePlayerDataRefusal;
 
 impl Game<'_> {
-    /// Whether the player `uuid` is connected here: the host's own player or a guest.
+    /// Whether the player `uuid` is on the server: the host's own player, a guest here, or anyone in any region
+    /// whose file is theirs (`Shared::has_player`): one still logging in, or who left and is not saved yet.
     fn offline_player_online(&self, uuid: u128) -> bool {
         // The owner is not in the hub's guests, and `player` skips them while a guest is acting.
         self.level.player_uuid.map(playerdata::ints_uuid) == Some(uuid)
             || self.player(uuid).is_some()
-            || self
-                .lan
-                .as_ref()
-                .is_some_and(|host| host.hub.guests.iter().any(|g| g.uuid == uuid))
+            || self.lan.as_ref().is_some_and(|host| {
+                host.hub.guests.iter().any(|g| g.uuid == uuid)
+                    || host.hub.lan.shared.has_player(uuid)
+            })
     }
 
     /// The player file of `uuid` as a compound, None for no file, a file that is not a compound,
@@ -49,16 +50,18 @@ impl Game<'_> {
         }
         playerdata::directory(&self.world_root);
         let path = playerdata::path(&self.world_root, uuid);
-        let written = write_dat(&path, Tag::Compound(data));
-        if written.is_err() {
-            // `write_dat` moves the old file to its backup before the new one goes in: a write
-            // that failed in between must not leave the player with no file.
-            let backup = path.with_extension("dat_old");
-            if !path.exists() && backup.exists() {
-                let _ = std::fs::rename(backup, &path);
-            }
+        // In turn with whoever else changes the file, and never one that a login has read meanwhile, nor from a
+        // region that the watchdog has let go.
+        let written = with_offline_inventory_locks(&self.world_root, &[uuid], || {
+            write_dat_fenced(&path, Tag::Compound(data), false, || {
+                !self.offline_player_online(uuid) && !self.region_abandoned()
+            })
+        });
+        match written {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(OfflinePlayerDataRefusal::Online),
+            Err(_) => Err(OfflinePlayerDataRefusal::Write),
         }
-        written.map_err(|_| OfflinePlayerDataRefusal::Write)
     }
 
     /// The compound a player new to the world gets: empty inventory, the Overworld spawn, the
@@ -102,7 +105,7 @@ impl Game<'_> {
             uuid,
             self.fresh_player_tag(uuid, name),
             &host.hub.lan.shared,
-            || self.offline_player_online(uuid),
+            || self.offline_player_online(uuid) || self.region_abandoned(),
         )
     }
 }
@@ -120,7 +123,7 @@ fn create_player_file(
     // Check again under the rename lock. A login holds a place before its guest is visible.
     let allow = || {
         let reason = match (path.try_exists(), backup.try_exists()) {
-            _ if online() || shared.has_login(uuid) => OfflinePlayerDataRefusal::Online,
+            _ if online() || shared.has_player(uuid) => OfflinePlayerDataRefusal::Online,
             (Ok(false), Ok(false)) => return true,
             (Ok(true), _) | (_, Ok(true)) => OfflinePlayerDataRefusal::Exists,
             _ => OfflinePlayerDataRefusal::Write,
@@ -140,6 +143,7 @@ mod tests {
     use super::super::native_entity_refs::tests::with_game;
     use super::*;
     use horizon_client::lan::{Lan, NetConfig, conn::MEMORY_ADDRESS, data::SyncData};
+    use horizon_client::save::write_dat;
     use std::sync::Arc;
 
     fn server() -> Lan {

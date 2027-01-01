@@ -102,7 +102,7 @@ pub enum PlayerInventoryError {
     NoWorld,
     /// No readable inventory file exists for the UUID.
     NoSavedPlayer,
-    /// The player has joined the player list but has not been placed.
+    /// The player is logging in and not placed yet, or has left and is not saved yet.
     LoggingIn,
     /// The player is awaiting respawn.
     Dead,

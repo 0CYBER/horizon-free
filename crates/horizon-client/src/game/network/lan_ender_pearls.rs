@@ -5,6 +5,7 @@
 //! (`ServerPlayer.loadAndSpawnEnderPearls`). So a stasis chamber's pearl stays out of
 //! reach while its owner is away, and it is still there when they come back.
 use super::{Dim, Game};
+use crate::game::native_inventories::with_offline_inventory_locks;
 use crate::game::region_tasks::SERVER;
 use horizon_client::{
     entity_nbt,
@@ -172,7 +173,7 @@ impl Game<'_> {
             return;
         }
         let file = playerdata::path(&self.world_root, uuid);
-        let Some(mut tag) = horizon_client::save::read_dat(&file) else {
+        let Some(readable) = horizon_client::save::read_dat(&file) else {
             log::warn!(
                 "{} does not read: its pearls stay in the world",
                 file.display()
@@ -183,15 +184,22 @@ impl Game<'_> {
         if saved.is_empty() {
             return;
         }
-        if let Tag::Compound(map) = &mut tag {
-            match map.get_mut(&PEARLS.into()) {
-                Some(Tag::List(list)) => list.append(&mut saved),
-                _ => {
-                    map.insert(PEARLS.into(), Tag::List(std::mem::take(&mut saved)));
+        let abandoned = self.regions.abandoned.as_deref();
+        // In turn with a mod that changes the file (`native_inventories`), and read again then: what the mod wrote
+        // stays in it.
+        let written = with_offline_inventory_locks(&self.world_root, &[uuid], || {
+            let mut tag = horizon_client::save::read_dat(&file).unwrap_or(readable);
+            if let Tag::Compound(map) = &mut tag {
+                match map.get_mut(&PEARLS.into()) {
+                    Some(Tag::List(list)) => list.append(&mut saved),
+                    _ => {
+                        map.insert(PEARLS.into(), Tag::List(std::mem::take(&mut saved)));
+                    }
                 }
             }
-        }
-        match playerdata::write_fenced(&file, tag, false, self.regions.abandoned.as_deref()) {
+            playerdata::write_fenced(&file, tag, false, abandoned)
+        });
+        match written {
             Ok(()) => {
                 files.filed.insert(key);
             }

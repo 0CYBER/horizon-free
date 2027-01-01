@@ -1,0 +1,10 @@
+# A mod changes the saved file of a player whose login waits for its chunks, or who just left: nothing
+# is lost or overwritten; needs prepared client resources.
+horizon-client game::lan_ender_pearls_tests::a_pearl_filed_while_a_mod_changes_the_file_loses_neither lib daily resources
+horizon-client game::native_waiting_player_tests::a_login_during_a_whole_file_write_keeps_the_old_file lib daily resources
+horizon-client game::native_waiting_player_tests::a_region_that_was_let_go_changes_no_players_file lib daily resources
+horizon-client game::native_waiting_player_tests::a_stack_given_to_a_player_who_waits_to_join_is_not_lost lib daily resources
+horizon-client game::native_waiting_player_tests::a_stack_taken_from_a_player_who_waits_to_join_stays_theirs lib daily resources
+horizon-client game::native_waiting_player_tests::half_a_move_with_a_player_who_waits_to_join_is_refused lib daily resources
+horizon-client game::native_waiting_player_tests::the_file_of_a_player_who_waits_to_join_is_not_replaced lib daily resources
+horizon-client game::native_waiting_player_tests::the_file_of_a_player_whose_connection_ends_as_they_wait_is_not_changed lib daily resources

@@ -1703,6 +1703,19 @@ impl Hub {
     pub fn hold_player_logout(&mut self, uuid: u128) -> Arc<super::Logout> {
         self.lan.shared.hold_logout(uuid, self.abandoned.clone())
     }
+    /// The player on `conn` is about to read their file: it stays theirs until they are placed
+    /// ([`Hub::release_login`]) or gone, also when their connection ends before.
+    pub fn hold_login(&mut self, conn: u32) {
+        let waiting = (self.guest(conn)).filter(|g| !g.placed && g.participates_online());
+        if let Some(uuid) = waiting.map(|g| g.uuid) {
+            let guard = self.hold_player_logout(uuid);
+            self.update_guest(conn, |g| g.logout_guard = Some(guard));
+        }
+    }
+    /// The guest at `i` is placed and in the roster, which says from here that their file is theirs.
+    pub(super) fn release_login(&mut self, i: usize) {
+        self.guests.update(i, |g| drop(g.logout_guard.take()));
+    }
     /// The event owns the guard even if the game drops the event without handling it.
     pub fn leave_event(&mut self, mut guest: Guest) -> HostEvent {
         if guest.participates_online() && guest.logout_guard.is_none() {

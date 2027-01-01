@@ -294,9 +294,18 @@ pub fn write_dat_fenced(
     if !allow_commit() {
         return Ok(false);
     }
-    let bytes = encode_dat(tag)?;
+    write_dat_bytes_fenced(path, &encode_dat(tag)?, durable, allow_commit)
+}
+
+/// [`write_dat_fenced`] for a tag that is encoded already ([`encode_dat_checked`]).
+pub fn write_dat_bytes_fenced(
+    path: &Path,
+    bytes: &[u8],
+    durable: bool,
+    allow_commit: impl Fn() -> bool,
+) -> Result<bool> {
     let temporary = own_staging(path)?;
-    let placed = stage_dat_bytes_at(&temporary, &bytes, durable)
+    let placed = stage_dat_bytes_at(&temporary, bytes, durable)
         .and_then(|()| put_in_place(path, &temporary, allow_commit));
     if !matches!(placed, Ok(true)) {
         let _ = fs::remove_file(&temporary);
@@ -371,27 +380,15 @@ pub(super) fn own_staging(path: &Path) -> std::io::Result<PathBuf> {
     Ok(path.with_file_name(format!("{file}_new-{}-{n}", *START)))
 }
 
-/// Validate the NBT that a reload will see before replacing either file.
-pub fn write_dat_checked(
-    path: &Path,
-    tag: Tag,
-    validate: impl FnOnce(&Tag, &Tag) -> bool,
-) -> Result<bool> {
+/// `tag` encoded for a file, when `validate` accepts the NBT that a reload will see.
+pub fn encode_dat_checked(tag: Tag, validate: impl FnOnce(&Tag, &Tag) -> bool) -> Option<Vec<u8>> {
     let root = NamedTag {
         name: "".into(),
         tag,
     };
-    let Ok(bytes) = nbt::write_named(&root, Limits::saved()) else {
-        return Ok(false);
-    };
-    let Ok((saved, _)) = crate::recipe_book::read_saved(&bytes) else {
-        return Ok(false);
-    };
-    if !validate(&root.tag, &saved.tag) {
-        return Ok(false);
-    }
-    write_dat_bytes(path, &bytes, false)?;
-    Ok(true)
+    let bytes = nbt::write_named(&root, Limits::saved()).ok()?;
+    let (saved, _) = crate::recipe_book::read_saved(&bytes).ok()?;
+    validate(&root.tag, &saved.tag).then_some(bytes)
 }
 
 /// [`write_dat`], synced to the disk: the new file before it is renamed into place, and the

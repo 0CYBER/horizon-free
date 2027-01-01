@@ -1574,6 +1574,7 @@ impl Game<'_> {
         let Some(host) = self.lan.as_mut() else {
             return;
         };
+        host.hub.hold_login(conn);
         let default_mode = host.hub.config.default_game_mode;
         // `ServerPlayer.calculateGameModeForNewPlayer`: a player new to the
         // world takes the default mode; a known one keeps its own unless the

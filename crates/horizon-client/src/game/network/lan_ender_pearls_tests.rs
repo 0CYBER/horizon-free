@@ -722,3 +722,39 @@ fn a_pearl_filed_after_their_login_read_the_file_comes_back_at_their_join() {
 
     assert_eq!(pearls_of(&game, OWNER), vec![[4.5, 101.0, 4.5]]);
 }
+
+/// A mod changes the file of a player who just left while this game files their pearl: both are in it.
+#[test]
+#[ignore = "daily"]
+fn a_pearl_filed_while_a_mod_changes_the_file_loses_neither() {
+    use crate::game::native_inventories::with_offline_inventory_locks;
+    use horizon_client::save::{read_dat, write_dat};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut resources = None;
+    let mut game = server_with_file(&dir, &mut resources);
+    game.load_throwable(pearl(1, OWNER, [4.5, 101.0, 4.5]), Some([7, 7, 7, 1]), None);
+    game.ask_other_games_for_pearls(1);
+
+    let file = playerdata::path(dir.path(), 1);
+    let (reading, read) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let (root, changed) = (dir.path(), &file);
+        scope.spawn(move || {
+            with_offline_inventory_locks(root, &[1], || {
+                let Some(Tag::Compound(mut data)) = read_dat(changed) else {
+                    panic!("the file does not read");
+                };
+                reading.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                data.insert("XpLevel".into(), Tag::Int(5));
+                write_dat(changed, Tag::Compound(data)).unwrap();
+            });
+        });
+        read.recv().unwrap();
+        game.file_pearls_of(1);
+    });
+
+    assert_eq!(pearls_in_file(&game), 1, "the pearl is in the file");
+    assert_eq!(read_dat(&file).unwrap().get("XpLevel"), Some(&Tag::Int(5)));
+}

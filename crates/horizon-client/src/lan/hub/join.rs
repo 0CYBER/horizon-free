@@ -220,6 +220,7 @@ impl Hub {
         // it, and a client adds a player only with its list entry) and is in no one else's.
         if !held {
             self.publish_guest(&self.guests[i]);
+            self.release_login(i);
         }
         self.sync_tab_lists();
         self.send_level_info(i, ctx, true);
@@ -326,6 +327,7 @@ impl Hub {
             g.last_reported = (g.position, [g.yaw, g.pitch]);
         });
         self.publish_guest(&self.guests[i]);
+        self.release_login(i);
         self.sync_tab_lists();
         // Its own entry is the login's: what the import changed of it.
         self.guests[i].send(&C::PlayerInfoUpdate(play::PlayerInfoUpdate {

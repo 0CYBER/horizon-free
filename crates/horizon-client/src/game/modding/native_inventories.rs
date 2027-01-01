@@ -10,7 +10,9 @@ use super::{Game, api_values::TryIntoApi, commands::Target};
 use horizon_client::{
     items::ItemStack,
     lan::{guest::Guest, playerdata},
-    save::{BODY_SLOT, Level, SADDLE_SLOT, read_player_dat, write_dat_checked},
+    save::{
+        BODY_SLOT, Level, SADDLE_SLOT, encode_dat_checked, read_player_dat, write_dat_bytes_fenced,
+    },
 };
 use horizon_core::{
     nbt::{JavaString, Tag},
@@ -50,7 +52,11 @@ fn offline_inventory_lock(world_root: &Path, uuid: u128) -> Arc<Mutex<()>> {
     lock
 }
 
-fn with_offline_inventory_locks<R>(world_root: &Path, uuids: &[u128], f: impl FnOnce() -> R) -> R {
+pub(in crate::game) fn with_offline_inventory_locks<R>(
+    world_root: &Path,
+    uuids: &[u128],
+    f: impl FnOnce() -> R,
+) -> R {
     let mut sorted = uuids.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
@@ -264,15 +270,18 @@ fn saved_inventory_tag(level: &Level, edit_player: bool, edit_ender: bool) -> Ta
     Tag::Compound(original)
 }
 
+/// `may_write`: whether the file may still be changed ([`Game::may_change_file`]). Once it may not, nothing is written
+/// (`LoggingIn`).
 fn write_inventories(
     file: &Path,
     level: &Level,
     edit_player: bool,
     edit_ender: bool,
+    may_write: impl Fn() -> bool,
 ) -> Result<(), Error> {
     with_disk_codec(|| {
         let tag = saved_inventory_tag(level, edit_player, edit_ender);
-        let written = write_dat_checked(file, tag, |planned, saved| {
+        let bytes = encode_dat_checked(tag, |planned, saved| {
             // The disk codec can change nested data without failing. Check the
             // serialized inventories, including whichever inventory we left alone.
             if ["Inventory", "equipment", "EnderItems"]
@@ -290,8 +299,12 @@ fn write_inventories(
                         level_slots(&kept, NativeInventoryKind::Ender),
                     ))
         })
-        .map_err(|e| Error::File(e.to_string()))?;
-        written.then_some(()).ok_or(Error::Unsaveable)
+        .ok_or(Error::Unsaveable)?;
+        match write_dat_bytes_fenced(file, &bytes, false, may_write) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Error::LoggingIn),
+            Err(e) => Err(Error::File(e.to_string())),
+        }
     })
 }
 
@@ -395,6 +408,13 @@ impl Game<'_> {
         Ok(())
     }
 
+    /// Whether the file of `uuid` may be changed: they are away, and the watchdog has not let this region go, whose
+    /// players then lose the other half of the change.
+    fn may_change_file(&self, uuid: u128) -> bool {
+        !self.region_abandoned()
+            && (self.lan.as_ref()).is_some_and(|host| !host.hub.lan.shared.has_player(uuid))
+    }
+
     fn inventory_side(&self, uuid: u128) -> Result<Side, Error> {
         let Some(host) = self.lan.as_ref() else {
             return Err(Error::NoServer);
@@ -421,6 +441,11 @@ impl Game<'_> {
         if host.hub.far_player(uuid).is_some() || self.away_server_players().any(|p| p.uuid == uuid)
         {
             return Err(Error::Elsewhere);
+        }
+        // A login in another region that is not in the world yet: no list of players has them, but that region has
+        // read their file, or is about to.
+        if host.hub.lan.shared.has_player(uuid) {
+            return Err(Error::LoggingIn);
         }
         if host.hub.player_logout_save_failed(uuid) {
             return Err(Error::File("the player's last logout save failed".into()));
@@ -510,6 +535,7 @@ impl Game<'_> {
                     &saved.level,
                     kind == NativeInventoryKind::Player,
                     kind == NativeInventoryKind::Ender,
+                    || self.may_change_file(uuid),
                 )
             }
         }
@@ -660,6 +686,7 @@ impl Game<'_> {
                             || other == Some(NativeInventoryKind::Player),
                         kind == NativeInventoryKind::Ender
                             || other == Some(NativeInventoryKind::Ender),
+                        || self.may_change_file(uuid),
                     )?;
                     return Ok(Side::File(saved));
                 }
@@ -955,7 +982,7 @@ mod tests {
         let mut slots = level_slots(&saved, NativeInventoryKind::Player);
         slots[2] = Some(ItemStack::new("minecraft:dirt", 2));
         set_level_slots(&mut saved, NativeInventoryKind::Player, slots);
-        write_inventories(&file, &saved, true, false).unwrap();
+        write_inventories(&file, &saved, true, false, || true).unwrap();
 
         let reread = read_level(dir.path(), uuid).unwrap().level;
         let slots = level_slots(&reread, NativeInventoryKind::Player);
@@ -1365,13 +1392,35 @@ mod tests {
         set_level_slots(&mut level, NativeInventoryKind::Ender, ender.clone());
         let dir = tempfile::tempdir().unwrap();
         let file = playerdata::path(dir.path(), 42);
-        write_inventories(&file, &level, false, true).unwrap();
+        write_inventories(&file, &level, false, true, || true).unwrap();
         ender[3] = Some(lost);
         set_level_slots(&mut level, NativeInventoryKind::Ender, ender);
         assert_eq!(
-            write_inventories(&file, &level, false, true),
+            write_inventories(&file, &level, false, true, || true),
             Err(Error::Unsaveable)
         );
+    }
+
+    /// Asked once more just before the changed file takes the old one's place: a login that came meanwhile keeps the
+    /// file it reads.
+    #[test]
+    fn a_login_while_the_changed_inventory_is_written_keeps_the_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = playerdata::path(dir.path(), 42);
+        let mut level = Level::default();
+        write_inventories(&file, &level, true, false, || true).unwrap();
+        let old = std::fs::read(&file).unwrap();
+
+        let mut slots = vec![None; 41];
+        slots[0] = Some(stack("minecraft:stone", 5));
+        set_level_slots(&mut level, NativeInventoryKind::Player, slots);
+        let asked = std::cell::Cell::new(0);
+        let away = || asked.replace(asked.get() + 1) == 0;
+        assert_eq!(
+            write_inventories(&file, &level, true, false, away),
+            Err(Error::LoggingIn)
+        );
+        assert!(std::fs::read(&file).unwrap() == old);
     }
 
     #[test]
@@ -1406,7 +1455,7 @@ mod tests {
         named.data_mut().custom_name = Some(Tag::compound([("text", Tag::String("kept".into()))]));
         inv[5] = Some(named);
         set_level_slots(&mut back, NativeInventoryKind::Player, inv);
-        write_inventories(&file, &back, true, false).unwrap();
+        write_inventories(&file, &back, true, false, || true).unwrap();
         let again = read_level(&dir, uuid).unwrap().level;
         let mut slots = level_slots(&again, NativeInventoryKind::Player);
         let named = slots[5].take().unwrap();
@@ -1469,6 +1518,7 @@ mod tests {
                                 &saved.level,
                                 true,
                                 false,
+                                || true,
                             )?;
                             Ok(found)
                         },
