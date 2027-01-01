@@ -995,7 +995,10 @@ impl Game<'_> {
             if !self.region_write_allowed() {
                 return Err(super::region_saves::RegionAbandoned.into());
             }
-            let result = if durable {
+            let result = if durable && (region || self.has_active_resident_regions()) {
+                // A neighbour may have replaced a record of these meanwhile: that is waited for too.
+                (self.save.flush_queued()).and_then(|()| self.save.flush_columns(&keys))
+            } else if durable {
                 self.save.flush()
             } else {
                 self.save.flush_columns(&keys)

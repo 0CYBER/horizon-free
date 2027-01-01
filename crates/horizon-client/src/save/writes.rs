@@ -34,6 +34,7 @@ impl Drop for Receipt {
         }
         out.chunks.fetch_sub(self.chunks, Ordering::Release);
         *count -= self.jobs;
+        out.finished.fetch_add(self.jobs as u64, Ordering::Relaxed);
         out.done.notify_all();
     }
 }
@@ -65,6 +66,8 @@ struct Rejection {
 /// Writes still queued or running, with a condition to wait for none.
 pub(super) struct Outstanding {
     count: Mutex<usize>,
+    /// Jobs finished so far. It changes with the count locked.
+    finished: AtomicU64,
     chunks: AtomicUsize,
     pub(super) error: Mutex<Option<String>>,
     /// Per-record errors belong to the snapshot still in `pending`, not
@@ -90,6 +93,7 @@ impl Default for Outstanding {
     fn default() -> Self {
         Self {
             count: Mutex::new(0),
+            finished: AtomicU64::new(0),
             chunks: AtomicUsize::new(0),
             error: Mutex::new(None),
             rejected: Mutex::default(),
@@ -866,12 +870,33 @@ impl SaveDir {
     /// reported individually and stay pending; a store or sync error fails
     /// every barrier, including a later shutdown.
     pub fn flush(&self) -> Result<()> {
+        self.wait_for_jobs(u64::MAX)?;
+        // The writes are on disk: their counters are final for this save.
+        self.report_final_stats();
+        self.write_result()?;
+        self.sync_behind()
+    }
+
+    /// [`Self::flush`] for what is queued by now: all of it has been written or refused then. The regions of a level share
+    /// its writer and go on queueing, so there may always be something.
+    pub fn flush_queued(&self) -> Result<()> {
+        let last = {
+            let count = (self.outstanding.count.lock()).map_err(|_| "writer poisoned")?;
+            self.outstanding.finished.load(Ordering::Relaxed) + *count as u64
+        };
+        self.wait_for_jobs(last)?;
+        self.write_result()?;
+        self.sync_behind()
+    }
+
+    /// Waits until `last` jobs are finished, or nothing is queued.
+    fn wait_for_jobs(&self, last: u64) -> Result<()> {
         let mut count = self
             .outstanding
             .count
             .lock()
             .map_err(|_| "writer poisoned")?;
-        while *count > 0 {
+        while *count > 0 && self.outstanding.finished.load(Ordering::Relaxed) < last {
             #[cfg(test)]
             if let Some(waiting) = self.outstanding.before_flush_wait.get() {
                 let _ = waiting.send(());
@@ -882,11 +907,7 @@ impl SaveDir {
                 .wait(count)
                 .map_err(|_| "writer poisoned")?;
         }
-        drop(count);
-        // The writes are on disk: their counters are final for this save.
-        self.report_final_stats();
-        self.write_result()?;
-        self.sync_behind()
+        Ok(())
     }
 
     /// Put on the disk the chunks saved with `syncChunkWrites` off.

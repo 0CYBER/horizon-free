@@ -109,3 +109,4 @@ horizon-client game::region_teleport_tests::queued_entities::a_move_that_works_d
 horizon-client game::region_teleport_tests::queued_entities::a_donkey_emptied_after_it_walked_on_is_in_one_record lib daily resources
 horizon-client game::region_teleport_tests::queued_entities::carts_are_stored_once_whatever_moves_unloads_waits_and_fails lib daily resources
 horizon-client game::region_saves::tests::a_refused_player_does_not_hold_the_region_save_open lib daily resources
+horizon-client game::region_saves::tests::a_region_waits_for_none_of_what_others_queue_meanwhile lib daily resources

@@ -598,7 +598,8 @@ impl Game<'_> {
                 return Err(RegionAbandoned.into());
             }
             if flush {
-                self.save.flush_durable()
+                self.save.flush_queued()?;
+                self.save.ensure_durable()
             } else {
                 Ok(())
             }
@@ -760,6 +761,72 @@ mod tests {
     use horizon_client::save::{LevelShape, SaveDir, WriteFenced};
     use horizon_core::nbt::Tag;
     use std::sync::atomic::AtomicBool;
+
+    /// The other regions save on: with the disk as slow as this there is always something queued.
+    #[test]
+    #[ignore = "daily"]
+    fn a_region_waits_for_none_of_what_others_queue_meanwhile() {
+        use horizon_client::{chunk::Chunk, save::together::faults};
+        use std::sync::{Arc, atomic::Ordering};
+        use std::time::{Duration, Instant};
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            crate::game::native_guest_turn_tests::with_guests(|game| {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                game.build_registries();
+                game.save = Arc::new(SaveDir::new(root.into(), LevelShape::OVERWORLD));
+                game.regions.worker = true;
+                let chunk = Arc::new(Chunk::empty(320, 0));
+                game.world.chunks.insert((320, 0), chunk);
+                game.world.modified.insert((320, 0));
+                let slow = |_: &std::path::Path, kind: &str, _| {
+                    if kind == "entities" {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    false
+                };
+                faults::set(root, Some(Arc::new(slow)));
+                let over = Arc::new(AtomicBool::new(false));
+                let pig = |n| {
+                    Tag::compound([
+                        ("id", Tag::String("minecraft:pig".into())),
+                        ("UUID", Tag::IntArray(vec![1, 2, 3, n])),
+                    ])
+                };
+                let began = Instant::now();
+                let others: Vec<_> = (0..4)
+                    .map(|i| {
+                        let (save, over) = (game.save.clone(), over.clone());
+                        std::thread::spawn(move || {
+                            for n in 0..4000 {
+                                if over.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let record = ((1000 + 32 * i, 0), vec![pig(n)]);
+                                save.save_entities_later(vec![record]).unwrap();
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                        })
+                    })
+                    .collect();
+                game.take_save_ask((1, 1));
+                game.save_region_if_due();
+                assert_eq!(game.regions.saves.saved, 1);
+                // The others still write.
+                let disk = SaveDir::new(root.into(), LevelShape::OVERWORLD);
+                assert!(disk.raw_chunk(320, 0).is_some());
+                // What a neighbour hands over after the flush is written again.
+                game.regions.saves.resave = true;
+                game.write_crossed_entities();
+                let took = began.elapsed();
+                assert_eq!(game.regions.saves.due, None);
+                over.store(true, Ordering::Relaxed);
+                others.into_iter().for_each(|other| other.join().unwrap());
+                faults::set(root, None);
+                assert!(took < Duration::from_secs(10), "{took:?}");
+            });
+        });
+    }
 
     #[test]
     #[ignore = "daily"]
