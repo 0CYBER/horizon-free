@@ -1386,6 +1386,7 @@ mod tests {
             assert_eq!(item.tick_count(game), Some(77));
 
             game.orbs.push(ExperienceOrb {
+                stuck: horizon_core::geometry::Vec3::ZERO,
                 attachment_lifetime: Default::default(),
                 fall_distance: 0.0,
                 rotation: [0.0, 0.0],
@@ -1471,6 +1472,7 @@ mod tests {
             game.spawn_item(ItemStack::new("minecraft:stone", 1), [0.0; 3], [0.0; 3], 0);
             let item = game.dropped[0].id;
             game.orbs.push(ExperienceOrb {
+                stuck: horizon_core::geometry::Vec3::ZERO,
                 attachment_lifetime: Default::default(),
                 fall_distance: 0.0,
                 rotation: [0.0, 0.0],

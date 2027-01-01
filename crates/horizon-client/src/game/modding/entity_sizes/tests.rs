@@ -1283,6 +1283,7 @@ fn every_simulated_entity_family_takes_a_listeners_size() {
             // 2. Experience orb
             let orb_id = alloc();
             game.orbs.push(ExperienceOrb {
+                stuck: horizon_core::geometry::Vec3::ZERO,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
                 join: Default::default(),

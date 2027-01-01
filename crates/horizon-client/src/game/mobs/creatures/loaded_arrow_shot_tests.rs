@@ -185,6 +185,8 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
         game.orb_moved(
             i,
             OrbMove {
+                was_on_fire: false,
+                cactuses: 0,
                 skipped: false,
                 from,
                 original: Some(down),
@@ -200,6 +202,8 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
         game.orb_moved(
             i,
             OrbMove {
+                was_on_fire: false,
+                cactuses: 0,
                 skipped: false,
                 from,
                 original: Some(down),
@@ -214,6 +218,8 @@ fn a_landing_orb_posts_hit_ground_after_a_fall() {
         game.orb_moved(
             i,
             OrbMove {
+                was_on_fire: false,
+                cactuses: 0,
                 skipped: false,
                 from,
                 original: Some(down),
@@ -251,6 +257,8 @@ fn a_canceled_orb_move_keeps_fluid_contact_without_landing() {
             game.orb_moved(
                 i,
                 OrbMove {
+                    was_on_fire: false,
+                    cactuses: 0,
                     skipped: true,
                     from,
                     original: None,
@@ -348,6 +356,8 @@ fn a_landing_orb_runs_the_blocks_fall_on() {
             game.orb_moved(
                 0,
                 OrbMove {
+                    was_on_fire: false,
+                    cactuses: 0,
                     skipped: false,
                     from: Vec3::new(6.5, 201.5, 10.5),
                     original: Some(Vec3::new(0.0, -0.5, 0.0)),

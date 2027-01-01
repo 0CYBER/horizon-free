@@ -36,6 +36,7 @@ impl ExperienceOrb {
             first_tick: true,
             fall_distance: 0.0,
             fire_ticks: 0,
+            stuck: Vec3::ZERO,
             size_answer: None,
         }
     }
@@ -313,6 +314,8 @@ impl ExperienceOrb {
                     in_lava: false,
                     reset_fall: false,
                     clear_freeze: false,
+                    was_on_fire: false,
+                    cactuses: 0,
                 },
             );
         }
@@ -338,9 +341,6 @@ impl ExperienceOrb {
                 }
                 self.fire_ticks -= 1;
             }
-            // `Entity.move` ends in `applyEffectsFromBlocks`, which puts an
-            // orb that is not on fire at `-getFireImmuneTicks()`, 0.
-            self.fire_ticks = self.fire_ticks.max(0);
         }
         let block = world.block(
             self.position.x.floor_i32(),
@@ -411,22 +411,46 @@ impl ExperienceOrb {
             horizon_world::entity_move::MoverType::SelfMovement,
             wanted,
         );
-        let wanted = gate.delta();
+        let requested = gate.delta();
+        let mut wanted = requested;
+        // Entity.move: a block the orb sits in (cobweb, powder snow) scales this move once
+        // and stops it.
+        if !gate.skipped() {
+            if self.stuck.length_squared() > 1.0e-7 {
+                wanted = wanted.multiply(self.stuck);
+                self.velocity = Vec3::ZERO;
+            }
+            self.stuck = Vec3::ZERO;
+        }
         // Entity.collide: the world border's walls and the entities that
         // `canBeCollidedWith` it (a boat, a shulker) stop the orb too.
         let border = border.map(|b| (b, [self.position.x, self.position.z]));
+        // `PowderSnowBlock.getCollisionShape`: a fall over 2.5 blocks lands on the falling shape.
+        let subject = Some(
+            crate::collisions::PowderSnowSubject {
+                fall_distance: self.fall_distance,
+                position_class: true,
+                ..Default::default()
+            }
+            .with_walkable(context, self.id, crate::motion::powder_snow_walkable),
+        );
         let mut collisions = crate::collisions::EntityCollisions {
-            blocks: scene,
+            blocks: SceneCollisions {
+                world,
+                binding: collision,
+                subject,
+            },
             entities,
             border,
         };
-        let moved = crate::move_gate::entities_resolve(
+        let moved = crate::move_gate::entities_resolve_with_context(
             &mut gate,
             &mut collisions,
             bounds,
             wanted,
             0.0,
             self.on_ground,
+            SceneCollisions::subject_context(subject, self.position.y),
         )
         .unwrap_or(Vec3::ZERO);
         let from = self.position;
@@ -466,16 +490,43 @@ impl ExperienceOrb {
         // column lifts or drags the orb. `applyEffectsFromBlocks` walks the move's
         // axis-ordered path, the lava contact's walk, so a column the orb leaves this tick
         // still counts and one beside its path does not; one it is inside resets its fall
-        // before the drop is added (the caller's `OrbMove::reset_fall`).
+        // before the drop is added (the caller's `OrbMove::reset_fall`). The same walk meets
+        // the cobwebs and powder snow that make the orb stuck, and the fires and cactuses that
+        // hurt it.
         let mut reset_fall = false;
         let mut velocity = self.velocity;
+        let mut stuck = None;
+        let mut fires = Vec::new();
+        let mut cactuses = 0;
+        let fall_distance = self.fall_distance;
         let dims = crate::pose::Dimensions::from_array(self.dims());
         orb_inside_blocks(
             dims,
             self.previous,
             self.position,
             wanted,
-            |p, _, _, precise| {
+            |p, start, end, precise| {
+                use horizon_items::blocks::contact::{CACTUS, FIRE, SOUL_FIRE};
+                let contact = facts.contact(world.block(p.x, p.y, p.z));
+                if let Some(by) = stuck_by(contact, dims, fall_distance, p, start, end) {
+                    stuck = Some(by);
+                    return true;
+                }
+                match contact {
+                    CACTUS => {
+                        cactuses += 1;
+                        return true;
+                    }
+                    FIRE => {
+                        fires.push(1.0);
+                        return true;
+                    }
+                    SOUL_FIRE => {
+                        fires.push(2.0);
+                        return true;
+                    }
+                    _ => {}
+                }
                 // A bubble column's inside shape is the whole block: reaching it is inside it
                 // (and counts it), but `BubbleColumnBlock.entityInside` pushes only on a precise
                 // visit.
@@ -491,18 +542,31 @@ impl ExperienceOrb {
             },
         );
         self.velocity = velocity;
-        let (discarded, clear_freeze) = if server && !burnt_out {
-            self.apply_lava_contact_damage_inner(
+        if let Some(stuck) = stuck {
+            self.stuck = stuck;
+            reset_fall = true;
+        }
+        let was_on_fire = self.fire_ticks > 0;
+        let (discarded, clear_freeze) = if !server || burnt_out {
+            (false, false)
+        } else if self.burn_in_fires(world, &fires, invulnerable) {
+            (true, true)
+        } else {
+            let (discarded, cauldron) = self.apply_lava_contact_damage_inner(
                 world,
                 fluids,
                 wanted,
                 next_float,
                 on_sound,
                 invulnerable,
-            )
-        } else {
-            (false, false)
+            );
+            (discarded, cauldron || !fires.is_empty())
         };
+        // `Entity.move` ends in `applyEffectsFromBlocks`, which puts an orb that is not on fire,
+        // nor in one, at `-getFireImmuneTicks()`, 0.
+        if server && fires.is_empty() {
+            self.fire_ticks = self.fire_ticks.max(0);
+        }
         // `float friction = getAirDrag()` (0.98F), the ground's block
         // friction multiplied in as a float, widened once for the scale.
         let mut friction = 0.98_f32;
@@ -529,8 +593,8 @@ impl ExperienceOrb {
         // `if (verticalCollisionBelow && fallSpeed < -getGravity())`: the
         // landing bounce is 0.4 of the pre-move speed, not a fixed
         // restitution.
-        if self.on_ground && wanted.y < -0.03 {
-            self.velocity.y = -wanted.y * 0.4;
+        if self.on_ground && requested.y < -0.03 {
+            self.velocity.y = -requested.y * 0.4;
         }
         self.age += 1;
         let step = OrbMove {
@@ -541,8 +605,58 @@ impl ExperienceOrb {
             in_lava,
             reset_fall,
             clear_freeze,
+            was_on_fire,
+            cactuses,
         };
         (!discarded && !burnt_out && self.age < 6000, step)
+    }
+    /// `Entity.move` by a piston: it uses a pending [`ExperienceOrb::stuck`] up without scaling
+    /// the push, and stops the orb.
+    pub fn unstick_for_piston(&mut self) {
+        if self.stuck.length_squared() > 1.0e-7 {
+            self.stuck = Vec3::ZERO;
+            self.velocity = Vec3::ZERO;
+        }
+    }
+    /// `WebBlock` and `PowderSnowBlock.entityInside` after a piston's push from `from`
+    /// (`PistonMovingBlockEntity.moveEntityByPiston` applies the block effects itself).
+    pub fn stick_in_blocks(&mut self, world: &World, facts: &BlockFacts, from: Vec3) {
+        let dims = crate::pose::Dimensions::from_array(self.dims());
+        let (to, fall) = (self.position, self.fall_distance);
+        let mut stuck = None;
+        orb_inside_blocks(dims, from, to, to.subtract(from), |p, start, end, _| {
+            let contact = facts.contact(world.block(p.x, p.y, p.z));
+            let by = stuck_by(contact, dims, fall, p, start, end);
+            stuck = by.or(stuck);
+            by.is_some()
+        });
+        if let Some(stuck) = stuck {
+            self.stuck = stuck;
+            self.fall_distance = 0.0;
+        }
+    }
+    /// `BaseFireBlock.entityInside` for the fire blocks the move met: FIRE_IGNITE lights the
+    /// orb for 8 seconds, or counts a negative `Fire` up by one, even one that refuses the
+    /// hurt, then each block hurts it with `inFire` by its own damage (`damages`). True when
+    /// that discarded the orb.
+    fn burn_in_fires<W>(
+        &mut self,
+        world: &mut W,
+        damages: &[f32],
+        invulnerable: &mut dyn FnMut(&mut W, &str) -> bool,
+    ) -> bool {
+        if damages.is_empty() {
+            return false;
+        }
+        if self.fire_ticks < 0 {
+            self.fire_ticks += 1;
+        }
+        if self.fire_ticks >= 0 {
+            self.fire_ticks = self.fire_ticks.max(160);
+        }
+        damages
+            .iter()
+            .any(|&damage| !invulnerable(world, "minecraft:in_fire") && self.hurt(damage))
     }
     /// `LavaCauldronBlock.entityInside` and `LavaFluid.entityInside` ->
     /// `Entity.lavaHurt`: four damage on the
@@ -705,6 +819,35 @@ impl LevelUpSound {
 pub(super) enum OrbLava {
     Fluid(f64),
     Cauldron,
+}
+
+/// The `makeStuckInBlock` multiplier of a block of kind `contact` at `p` for an orb of `dims` that
+/// moves from `start` to `end`: a cobweb's, or powder snow's when the orb reaches into the shape
+/// it has for an entity that fell `fall_distance`.
+fn stuck_by(
+    contact: u16,
+    dims: crate::pose::Dimensions,
+    fall_distance: f64,
+    p: BlockPos,
+    start: Vec3,
+    end: Vec3,
+) -> Option<Vec3> {
+    use horizon_items::blocks::contact::{COBWEB, POWDER_SNOW};
+    match contact {
+        COBWEB => Some(Vec3::new(0.25, f64::from(0.05_f32), 0.25)),
+        POWDER_SNOW => {
+            let inside = fall_distance <= 2.5 || {
+                let min = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
+                let top = Vec3::new(1.0, f64::from(0.9_f32), 1.0);
+                dims.bounds(start).collided_along_vector(
+                    end.subtract(start),
+                    &[Aabb::new(min, min.add_vector(top))],
+                )
+            };
+            inside.then(|| Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32)))
+        }
+        _ => None,
+    }
 }
 
 /// `Entity.checkInsideBlocks`: count each lava contact once along the

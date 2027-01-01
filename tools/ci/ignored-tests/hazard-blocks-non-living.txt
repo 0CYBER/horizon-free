@@ -1,0 +1,7 @@
+horizon-client game::hazard_block_tests::campfires_and_lava_cauldrons_light_an_armor_stand lib daily resources
+horizon-client game::hazard_block_tests::fire_burns_an_orb_away lib daily resources
+horizon-client game::dragon::tests::a_cactus_sets_a_crystal_off lib daily resources
+horizon-client game::hazard_block_tests::a_cactus_hurts_the_orb_that_leaves_it lib daily resources
+horizon-client game::hazard_block_tests::powder_snow_slows_an_orb_and_catches_a_long_fall lib daily resources
+horizon-client game::piston_push::h255_mob_piston_ground_tests::a_piston_pushes_an_orb_out_of_a_cobweb lib daily resources
+horizon-client game::hazard_block_tests::snow_puts_an_orb_out_only_after_the_fire lib daily resources

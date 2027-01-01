@@ -8,6 +8,7 @@ use horizon_core::geometry::Vec3;
 fn orb(id: u32, value: i32, count: u32) -> ExperienceOrb {
     let at = Vec3::new(0.5, 70.0, 0.5);
     ExperienceOrb {
+        stuck: horizon_core::geometry::Vec3::ZERO,
         attachment_lifetime: Default::default(),
         fall_distance: 0.0,
         rotation: [0.0, 0.0],

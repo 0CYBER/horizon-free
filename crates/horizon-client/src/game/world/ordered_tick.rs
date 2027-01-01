@@ -242,6 +242,7 @@ impl OrderedTickHost for Game<'_> {
         let refuses = [
             self.saved_refuses_damage(orb_id, "minecraft:lava", false),
             self.saved_refuses_damage(orb_id, "minecraft:on_fire", false),
+            self.saved_refuses_damage(orb_id, "minecraft:in_fire", false),
         ];
         let silent = self
             .persist
@@ -274,10 +275,10 @@ impl OrderedTickHost for Game<'_> {
                 nearby,
                 Some(world_movement!(self)),
                 &mut |world, damage| {
-                    let (damage_type, vanilla) = if damage == "minecraft:on_fire" {
-                        ("minecraft:on_fire", refuses[1])
-                    } else {
-                        ("minecraft:lava", refuses[0])
+                    let (damage_type, vanilla) = match damage {
+                        "minecraft:on_fire" => ("minecraft:on_fire", refuses[1]),
+                        "minecraft:in_fire" => ("minecraft:in_fire", refuses[2]),
+                        _ => ("minecraft:lava", refuses[0]),
                     };
                     let source = horizon_client::health::HurtSource {
                         damage_type,
@@ -312,19 +313,24 @@ impl OrderedTickHost for Game<'_> {
         let Some(i) = self.orbs.locate_hinted(join, i) else {
             return;
         };
-        if step.clear_freeze {
-            if let Some(horizon_core::nbt::Tag::Compound(raw)) = self.persist.raw.get_mut(&orb_id) {
-                raw.remove(&"TicksFrozen".into());
-            }
-            if self.in_rain(snow.1, snow.2.max_position().y) {
-                self.orbs[i].fire_ticks = 0;
-            }
+        if step.clear_freeze
+            && let Some(horizon_core::nbt::Tag::Compound(raw)) = self.persist.raw.get_mut(&orb_id)
+        {
+            raw.remove(&"TicksFrozen".into());
         }
+        let dead = !stays || self.orb_cactus_hits(i, step.cactuses);
+        if !dead && self.remote.is_none() {
+            self.put_out_orb(i, step.original, step.was_on_fire, silent);
+        }
+        // A melted block's hooks may have removed orbs.
+        let Some(i) = self.orbs.locate_hinted(join, i) else {
+            return;
+        };
         self.entity_powder_snow_particles(snow.0, snow.1, snow.2, snow.3, false);
         let (from, to) = (snow.0, snow.1);
         self.entity_section_step(orb_id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
         self.orb_moved(i, step);
-        if !stays || self.orb_cactus_hits(i) {
+        if dead {
             self.orbs.remove(i);
         }
     }
@@ -552,6 +558,43 @@ impl Game<'_> {
             );
         }
         self.native_tick_post_batch(round);
+    }
+
+    /// What puts a burning orb out as `Entity.applyEffectsFromBlocks` ends: powder snow, which
+    /// melts, a cauldron, which loses a level, water and rain. An orb that came into the block
+    /// effects burning, and is not silent, hisses.
+    fn put_out_orb(&mut self, i: usize, wanted: Option<Vec3>, was_on_fire: bool, silent: bool) {
+        let o = &self.orbs[i];
+        if o.fire_ticks <= 0 {
+            return;
+        }
+        let (at, bounds) = (o.position, o.bounds());
+        let registry = &self.pack.assets.registry;
+        let (world, facts) = (&self.world, self.res.facts());
+        let fluids = &self.res.motion().fluids;
+        let out = horizon_client::block_contact::put_out_along(
+            o.previous,
+            at,
+            wanted.unwrap_or(at.subtract(o.previous)),
+            bounds,
+            o.fall_distance,
+            was_on_fire,
+            |p, start, delta| {
+                horizon_client::block_contact::ignites(world, facts, fluids, p, start, delta)
+            },
+            |p| registry.state(world.block(p.x, p.y, p.z)),
+        );
+        let wet = self.bounds_in_water(bounds) || self.in_rain(at, bounds.max_position().y);
+        let Some(fire) = wet.then_some(0).or(out.fire) else {
+            return;
+        };
+        self.orbs[i].fire_ticks = fire;
+        for pos in out.blocks {
+            self.put_out_by_block(pos);
+        }
+        if fire == 0 && was_on_fire && !silent {
+            self.extinguish_sound([at.x, at.y, at.z]);
+        }
     }
 
     pub(super) fn orb_moved(&mut self, i: usize, step: horizon_client::entities::OrbMove) {

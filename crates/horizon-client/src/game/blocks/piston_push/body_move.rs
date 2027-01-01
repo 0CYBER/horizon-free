@@ -180,6 +180,10 @@ impl Game<'_> {
                 let at = self.creatures.projectiles[i].position;
                 self.projectile_piston_block_effects(i, at);
             }
+            if let MoveWho::Entity(EntityHandle::Orb(i)) = target {
+                let at = self.orbs[i].position;
+                self.orbs[i].stick_in_blocks(&self.world, self.res.facts(), at);
+            }
             self.piston_block_triggers(target, before, before);
             self.piston_cactus_contact(target, before, before, pricked);
             self.release_after_block_move(target, Some(piston_direction));
@@ -203,6 +207,13 @@ impl Game<'_> {
         if let MoveWho::Entity(EntityHandle::ArmorStand(i)) = target {
             self.armor_stands[i].unstick(limited, MoverType::Piston);
         }
+        let orb_from = match target {
+            MoveWho::Entity(EntityHandle::Orb(i)) => {
+                self.orbs[i].unstick_for_piston();
+                Some((i, self.orbs[i].position))
+            }
+            _ => None,
+        };
         // Primed TNT: a `PISTON` move uses up a pending stuck multiplier
         // without scaling the push, and powder snow reads its fall.
         let tnt = match target {
@@ -282,6 +293,9 @@ impl Game<'_> {
         }
         if let Some((i, from)) = projectile_from {
             self.projectile_piston_block_effects(i, from);
+        }
+        if let Some((i, from)) = orb_from {
+            self.orbs[i].stick_in_blocks(&self.world, self.res.facts(), from);
         }
         let after = if moved {
             before.move_by(resolved)

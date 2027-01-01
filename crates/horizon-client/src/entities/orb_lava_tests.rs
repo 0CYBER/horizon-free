@@ -22,6 +22,7 @@ fn with_fixture(
 
 fn sample_orb(at: Vec3, health: i32) -> ExperienceOrb {
     ExperienceOrb {
+        stuck: horizon_core::geometry::Vec3::ZERO,
         attachment_lifetime: Default::default(),
         fall_distance: 0.0,
         rotation: [0.0, 0.0],

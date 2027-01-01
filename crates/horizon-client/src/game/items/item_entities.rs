@@ -1283,6 +1283,7 @@ impl Game<'_> {
         self.next_entity += 1;
         self.persist.uuids.insert(self.next_entity, uuid);
         self.orbs.push(ExperienceOrb {
+            stuck: horizon_core::geometry::Vec3::ZERO,
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [yaw, 0.0],

@@ -918,7 +918,7 @@ impl Game<'_> {
     /// `EnchantmentHelper.isImmuneToDamage` for the stand at `i`: whether an
     /// enchantment on an active equipment slot has a `minecraft:damage_immunity`
     /// effect whose requirements hold for `damage_type` and `causing`.
-    fn stand_immune_to_damage(
+    pub(super) fn stand_immune_to_damage(
         &mut self,
         i: usize,
         damage_type: &str,

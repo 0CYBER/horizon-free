@@ -93,6 +93,7 @@ fn entity_size_answer_resizes_non_mob_entities_and_reverts_when_vanilla_changes(
     assert!((item.bounds().size().x - f64::from(item_v[0] * 2.0)).abs() < 1e-6);
 
     let mut orb = ExperienceOrb {
+        stuck: horizon_core::geometry::Vec3::ZERO,
         attachment_lifetime: Default::default(),
         rotation: [0.0, 0.0],
         join: Default::default(),

@@ -1,5 +1,6 @@
 //! An end crystal's construction and the blocks its tick reads.
 use super::*;
+use horizon_items::blocks::contact::CACTUS;
 
 impl Crystal {
     /// `new EndCrystal(level, x, y, z)`: no beam, not invulnerable, on no
@@ -102,13 +103,19 @@ impl Game<'_> {
     /// moves: a cobweb or powder snow in its box (2 x 2 x 2, deflated by
     /// `1.0E-5F`) calls `makeStuckInBlock`, which resets its fall distance.
     /// Powder snow's inside shape for a fall over 2.5 is only 0.9 tall
-    /// (`FALLING_COLLISION_SHAPE`). Water in its box also zeroes the fall.
-    pub(super) fn crystal_block_effects(&mut self, i: usize) {
+    /// (`FALLING_COLLISION_SHAPE`). Water in its box also zeroes the fall. Each cactus hurts
+    /// it (`CactusBlock.entityInside`), which blows it up. False when one did.
+    pub(super) fn crystal_block_effects(&mut self, i: usize) -> bool {
         let (p, fall) = (self.crystals[i].position, self.crystals[i].fall.1);
         let e = f64::from(1.0e-5_f32);
         let lo = [p.x - 1.0 + e, p.y + e, p.z - 1.0 + e].map(|v| v.floor() as i32);
         let hi = [p.x + 1.0 - e, p.y + 2.0 - e, p.z + 1.0 - e].map(|v| v.floor() as i32);
         let facts = self.res.facts();
+        let cacti = (lo[0]..=hi[0])
+            .flat_map(|x| (lo[1]..=hi[1]).map(move |y| (x, y)))
+            .flat_map(|(x, y)| (lo[2]..=hi[2]).map(move |z| (x, y, z)))
+            .filter(|&(x, y, z)| facts.contact(self.world.block(x, y, z)) == CACTUS)
+            .count();
         let stuck = (lo[0]..=hi[0]).any(|x| {
             (lo[1]..=hi[1]).any(|y| {
                 (lo[2]..=hi[2]).any(|z| match &*facts.get(self.world.block(x, y, z)).name {
@@ -118,6 +125,20 @@ impl Game<'_> {
                 })
             })
         });
+        let id = self.crystals[i].id;
+        let hurt = |game: &mut Self| {
+            game.command_damage_crystal(
+                id,
+                "minecraft:cactus",
+                DamageKind::Cactus,
+                None,
+                None,
+                None,
+            )
+        };
+        if self.remote.is_none() && (0..cacti).any(|_| hurt(self)) {
+            return false;
+        }
         // Even with no movement, a grounded crystal lands on its first tick
         // with a saved fall unless an inside block already reset it.
         let crystal = &self.crystals[i];
@@ -145,6 +166,7 @@ impl Game<'_> {
         // A fire-immune entity never counts as burning, so its `Fire` is reset to
         // `-getFireImmuneTicks()`, which is 0.
         self.crystals[i].fire_ticks = 0;
+        true
     }
 }
 

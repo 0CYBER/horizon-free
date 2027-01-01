@@ -35,6 +35,7 @@ fn matches_the_executed_java_private_method() {
         .iter()
         .map(|(v, _)| {
             let mut orb = ExperienceOrb {
+                stuck: horizon_core::geometry::Vec3::ZERO,
                 attachment_lifetime: Default::default(),
                 fall_distance: 0.0,
                 rotation: [0.0, 0.0],

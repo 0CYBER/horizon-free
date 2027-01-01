@@ -3294,6 +3294,7 @@ fn every_orb_set_experience_orb_accepts_reloads_unchanged() {
 #[test]
 fn orbs_save_and_load_their_fire() {
     let mut o = ExperienceOrb {
+        stuck: horizon_core::geometry::Vec3::ZERO,
         attachment_lifetime: Default::default(),
         rotation: [0.0, 0.0],
         join: Default::default(),

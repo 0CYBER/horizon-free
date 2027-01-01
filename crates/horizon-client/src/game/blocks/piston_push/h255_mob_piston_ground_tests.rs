@@ -796,3 +796,30 @@ fn h255_added_partial_push_reads_slime_after_the_position_changes() {
         assert!(game.mobs[i].sync_position);
     });
 }
+
+/// `Entity.move` by a piston uses up what a cobweb did to an orb, unscaled, and stops it. A
+/// second cobweb behind the first holds it again.
+#[test]
+#[ignore = "daily"]
+fn a_piston_pushes_an_orb_out_of_a_cobweb() {
+    for (beyond, stuck) in [("structure_void", 0.0), ("cobweb", 0.25)] {
+        with_game(|game| {
+            assert!(game.run_command("setblock 3 210 4 piston[facing=east]"));
+            assert!(game.run_command("setblock 4 210 4 cobweb"));
+            assert!(game.run_command(&format!("setblock 5 210 4 {beyond}")));
+            assert!(game.run_command("summon experience_orb 4.5 210.5 4.5 {Value:3}"));
+            game.orbs[0].stuck = Vec3::new(0.25, f64::from(0.05_f32), 0.25);
+            game.orbs[0].velocity = Vec3::new(0.0, -0.03, 0.0);
+            assert!(game.run_command("setblock 2 210 4 redstone_block"));
+            for _ in 0..4 {
+                game.world.game_time += 1;
+                game.update_chunk_tickets();
+                game.tick_blocks().unwrap();
+                game.tick_moving_pistons().unwrap();
+            }
+            let orb = &game.orbs[0];
+            assert!(orb.position.x > 5.0, "{beyond}");
+            assert_eq!((orb.stuck.x, orb.velocity), (stuck, Vec3::ZERO), "{beyond}");
+        });
+    }
+}

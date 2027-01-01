@@ -85,16 +85,14 @@ impl Game<'_> {
         false
     }
     /// `ExperienceOrb.tick`'s `applyEffectsFromBlocks` after its move: each
-    /// cactus its box is in takes a point off its 5 health
+    /// cactus its move met (`hits`) takes a point off its 5 health
     /// (`ExperienceOrb.hurtServer`, no event), unless its
     /// `isInvulnerableToBase` refuses `cactus` (an `Invulnerable` orb, or a
     /// mod's hook). True when that destroyed it.
-    pub(super) fn orb_cactus_hits(&mut self, i: usize) -> bool {
+    pub(super) fn orb_cactus_hits(&mut self, i: usize, hits: usize) -> bool {
         if self.remote.is_some() {
             return false;
         }
-        let bounds = self.orbs[i].bounds();
-        let hits = cells_named(self, bounds, "minecraft:cactus").len();
         let id = self.orbs[i].id;
         (0..hits).any(|_| {
             let source = horizon_client::health::HurtSource {

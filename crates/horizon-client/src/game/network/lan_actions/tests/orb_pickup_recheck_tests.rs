@@ -41,6 +41,7 @@ impl mod_api::Hooks for KillTouchedOrb {
 fn test_orb(id: u32, x: f64, value: i32, count: u32) -> ExperienceOrb {
     let p = Vec3::new(x, 70.0, 0.5);
     ExperienceOrb {
+        stuck: horizon_core::geometry::Vec3::ZERO,
         attachment_lifetime: Default::default(),
         rotation: [0.0, 0.0],
         join: Default::default(),

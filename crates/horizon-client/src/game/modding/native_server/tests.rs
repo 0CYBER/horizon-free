@@ -41,6 +41,7 @@ fn experience_orbs_refuse_bounds_that_are_not_finite_and_swap_an_inverted_box() 
     game.options.dedicated = Some(Vec::new());
     let at = horizon_core::geometry::Vec3::new(1.0, 70.0, 1.0);
     game.orbs.push(horizon_client::entities::ExperienceOrb {
+        stuck: horizon_core::geometry::Vec3::ZERO,
         attachment_lifetime: Default::default(),
         fall_distance: 0.0,
         rotation: [0.0, 0.0],

@@ -418,6 +418,7 @@ impl ArmorStand {
             enchantment_block: None,
             enchantment_fall_distance: 0.0,
             stuck: Vec3::ZERO,
+            campfire_lit: false,
             enchantment_equipment: Default::default(),
             soul_speed: [None; 8],
             live: Default::default(),
@@ -509,7 +510,8 @@ impl ArmorStand {
     /// `applyEffectsFromBlocks`: a fire block applies `CLEAR_FREEZE` itself
     /// (`BaseFireBlock.entityInside`), whatever the stand's `Fire`, and lava's
     /// `LAVA_IGNITE` (`Entity.lavaIgnite`) reaches `igniteForTicks`, which calls
-    /// `clearFreeze`. A marker or `NoGravity` stand has `noPhysics`, so no
+    /// `clearFreeze`, as a campfire that lights the stand does. A lava cauldron applies both.
+    /// A marker or `NoGravity` stand has `noPhysics`, so no
     /// block reaches it.
     pub fn freeze_cleared_by_blocks(&self, world: &World, facts: &BlockFacts) -> bool {
         if self.no_physics.unwrap_or(self.marker || self.no_gravity) {
@@ -523,8 +525,50 @@ impl ArmorStand {
             })
         });
         let near = crate::block_contact::contacts_around(world, facts, self.bounds());
-        lava || crate::motion::environment::fire_contact_gated(world, facts, self.bounds(), near)
-            > 0.0
+        lava || self.campfire_lit
+            || crate::motion::environment::fire_contact_gated(world, facts, self.bounds(), near)
+                > 0.0
+            || self.in_lava_cauldron(world, facts)
+    }
+    /// Whether this tick's move met the inside shape of a lava cauldron.
+    fn in_lava_cauldron(&self, world: &World, facts: &BlockFacts) -> bool {
+        use horizon_items::blocks::contact::LAVA_CAULDRON;
+        let bounds = |at| self.bounds_at(at);
+        let (from, to) = (self.previous, self.position);
+        let near = crate::block_contact::contacts_moving(world, facts, bounds(from), bounds(to));
+        let legs = Some(to.subtract(from));
+        near & LAVA_CAULDRON != 0 && swept_lava_cauldrons(world, facts, bounds, from, to, legs) > 0
+    }
+    /// The lit campfires and soul campfires this tick's move met (`CampfireBlock.entityInside`).
+    pub fn lit_campfires(
+        &self,
+        world: &World,
+        facts: &BlockFacts,
+        registry: &horizon_world::registry::BlockRegistry,
+    ) -> usize {
+        use horizon_items::blocks::contact::CAMPFIRE;
+        if self.no_physics.unwrap_or(self.marker || self.no_gravity) {
+            return 0;
+        }
+        let bounds = |at| self.bounds_at(at);
+        let (from, to) = (self.previous, self.position);
+        let near = crate::block_contact::contacts_moving(world, facts, bounds(from), bounds(to));
+        if near & CAMPFIRE == 0 {
+            return 0;
+        }
+        let mut lit = 0;
+        let legs = Some(to.subtract(from));
+        crate::falling_block::inside_blocks(bounds, from, to, legs, |p, _, _, _| {
+            let state = world.block(p.x, p.y, p.z);
+            let hit = facts.contact(state) == CAMPFIRE
+                && registry
+                    .state(state)
+                    .and_then(|s| s.properties.get("lit"))
+                    .is_some_and(|lit| lit == "true");
+            lit += usize::from(hit);
+            hit
+        });
+        lit
     }
     pub fn environment_tick_with_hook(
         &mut self,
@@ -547,21 +591,13 @@ impl ArmorStand {
         let (lo, hi) = (self.bounds().min_position(), self.bounds().max_position());
         // The damage type of the last hit that lowered its health.
         let mut hit_by = None;
-        let mut water = false;
         let mut lava = false;
         for x in lo.x.floor_i32()..=hi.x.floor_i32() {
             for y in lo.y.floor_i32()..hi.y.ceil() as i32 {
                 for z in lo.z.floor_i32()..=hi.z.floor_i32() {
-                    match facts.get(world.block(x, y, z)).fluid {
-                        Fluid::Water => water = true,
-                        Fluid::Lava => lava = true,
-                        _ => {}
-                    }
+                    lava |= facts.get(world.block(x, y, z)).fluid == Fluid::Lava;
                 }
             }
-        }
-        if water {
-            self.fire_ticks = 0;
         }
         if self.fire_ticks > 0 {
             if self.fire_ticks % 20 == 0
@@ -584,6 +620,17 @@ impl ArmorStand {
         // below can break it.
         let affected = !self.no_physics.unwrap_or(self.marker || self.no_gravity)
             && !(hit_by.is_some() && self.health <= 0.5);
+        // `CampfireBlock.entityInside` hurts during the walk, before FIRE_IGNITE.
+        self.campfire_lit = false;
+        let campfires = if affected {
+            self.lit_campfires(world, facts, registry)
+        } else {
+            0
+        };
+        for _ in 0..campfires {
+            self.campfire_lit |=
+                self.ignite_hurt(world, "minecraft:campfire", &mut hit_by, &mut invulnerable);
+        }
         // The fire blocks the box (less 1e-5) is in, each visited once by
         // `Entity.checkInsideBlocks`.
         let fires = if affected {
@@ -617,30 +664,14 @@ impl ArmorStand {
             if self.fire_ticks >= 0 {
                 self.fire_ticks = self.fire_ticks.max(160);
             }
-            // Then each fire block's `runAfter` `hurt(inFire)`: `ArmorStand.hurtServer`
-            // refuses it for an invulnerable, invisible or marker stand;
-            // IGNITES_ARMOR_STANDS takes 0.15 off a burning stand and lights one
-            // that is not for 5 seconds (`igniteForSeconds(5)`).
+            // Then each fire block's `runAfter` `hurt(inFire)`.
             for _ in 0..fires {
-                // `hurtServer` refuses a removed stand: one this tick's damage
-                // broke stops here, a stand that entered the tick low does not.
-                if (hit_by.is_some() && self.health <= 0.5)
-                    || self.invisible
-                    || self.marker
-                    || invulnerable(world, "minecraft:in_fire")
-                {
-                    break;
-                }
-                if self.fire_ticks > 0 {
-                    self.health -= 0.15;
-                    hit_by = Some("minecraft:in_fire");
-                } else {
-                    self.fire_ticks = self.fire_ticks.max(100);
-                }
+                self.ignite_hurt(world, "minecraft:in_fire", &mut hit_by, &mut invulnerable);
             }
         }
-        // LAVA_IGNITE after FIRE_IGNITE (`InsideBlockEffectType` order).
-        if lava {
+        // LAVA_IGNITE after FIRE_IGNITE (`InsideBlockEffectType` order). `hurtServer` takes no
+        // `lava` damage.
+        if lava || (affected && self.in_lava_cauldron(world, facts)) {
             self.fire_ticks = self.fire_ticks.max(300);
         }
         // Broken only by damage taken this tick (`ArmorStand.causeDamage`
@@ -649,6 +680,32 @@ impl ArmorStand {
         // damage type that ran its health out is what vanilla's
         // `brokenByAnything` receives as the `DamageSource`.
         hit_by.filter(|_| self.health <= 0.5)
+    }
+    /// `ArmorStand.hurtServer` for a `damage` in IGNITES_ARMOR_STANDS: refused by an
+    /// invulnerable, invisible or marker stand and by one this tick's damage broke (a stand that
+    /// entered the tick low is not), it takes 0.15 off a burning stand and lights one that is not
+    /// for 5 seconds (`igniteForSeconds(5)`). True when it lit the stand.
+    fn ignite_hurt<W>(
+        &mut self,
+        world: &mut W,
+        damage: &'static str,
+        hit_by: &mut Option<&'static str>,
+        invulnerable: &mut impl FnMut(&mut W, &str) -> bool,
+    ) -> bool {
+        if (hit_by.is_some() && self.health <= 0.5)
+            || self.invisible
+            || self.marker
+            || invulnerable(world, damage)
+        {
+            return false;
+        }
+        if self.fire_ticks > 0 {
+            self.health -= 0.15;
+            *hit_by = Some(damage);
+            return false;
+        }
+        self.fire_ticks = 100;
+        true
     }
     /// `ArmorStand.canBeSeenByAnyone`: neither invisible nor a marker (dead or not, as vanilla
     /// asks nothing else), so targeting conditions such as a pufferfish's find it.

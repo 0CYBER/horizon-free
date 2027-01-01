@@ -64,6 +64,7 @@ fn take_orb() -> (bool, i32) {
         game.lan.as_mut().unwrap().hub.guests.push(g);
         let p = Vec3::new(0.5, 70.0, 0.5);
         game.orbs.push(ExperienceOrb {
+            stuck: horizon_core::geometry::Vec3::ZERO,
             attachment_lifetime: Default::default(),
             rotation: [0.0, 0.0],
             join: Default::default(),

@@ -1890,6 +1890,28 @@ fn a_crystal_destroyed_by_the_player_carries_them_into_its_blast() {
     });
 }
 
+/// `CactusBlock.entityInside` hurts a crystal, which blows up; an `Invulnerable` one stays.
+#[test]
+#[ignore = "daily"]
+fn a_cactus_sets_a_crystal_off() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+        game.build_registries();
+        let cactus = game.pack.assets.registry.default_state("minecraft:cactus");
+        game.world.set(8, 64, 8, cactus.unwrap()).unwrap();
+        for invulnerable in [true, false] {
+            game.crystals.clear();
+            let mut crystal = Crystal::new(9000, Vec3::new(8.5, 64.2, 8.5), false, 0);
+            crystal.invulnerable = invulnerable;
+            game.crystals.push(crystal);
+            game.tick_crystals();
+            assert_eq!(game.crystals.len(), usize::from(invulnerable));
+        }
+    });
+}
+
 /// `DragonDeathPhase.doClientTick` on the integrated (single-player) dragon:
 /// `time++ % 10` (old time tested), so an explosion puff on the first dying
 /// tick and every ten after (old times 0, 10, 20), while the health-1 server

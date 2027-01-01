@@ -83,6 +83,7 @@ fn the_world_border_stops_items_and_experience_orbs() {
             None,
         );
         let mut orb = ExperienceOrb {
+            stuck: horizon_core::geometry::Vec3::ZERO,
             attachment_lifetime: Default::default(),
             fall_distance: 0.0,
             rotation: [0.0, 0.0],

@@ -291,7 +291,7 @@ impl Entity for ExperienceOrb {
         load_orb,
         load_orb_transferred
     );
-    stored_motion!(fall_distance);
+    stored_motion!(fall_distance, stuck);
     fn portal_size(&self) -> Option<(f32, f32)> {
         let [w, h, _] = self.dims();
         Some((w, h))
