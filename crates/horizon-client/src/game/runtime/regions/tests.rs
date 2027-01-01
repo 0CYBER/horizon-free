@@ -616,6 +616,7 @@ fn a_spent_regions_waiting_pearl_goes_back_to_the_server() {
             spent.lan.as_mut().unwrap().ender_pearls.push(
                 crate::game::lan_ender_pearls::WaitingPearl {
                     owner: [0, 0, 0, 1],
+                    conn: 0,
                     dim: Dim::Overworld,
                     chunk: (62, 125),
                     tag,

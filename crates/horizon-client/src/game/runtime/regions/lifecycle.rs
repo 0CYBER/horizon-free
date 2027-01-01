@@ -305,6 +305,10 @@ impl Game<'_> {
         self.regions.last_writes_by = None;
         let until = std::time::Instant::now() + crate::game::region_cell::hang_limit();
         let dims: Vec<Dim> = self.regions.resident.keys().copied().collect();
+        let names: FxHashMap<u128, String> = (self.lan.iter())
+            .flat_map(|host| host.hub.roster_others_list())
+            .map(|player| (player.uuid, player.name))
+            .collect();
         let park = horizon_client::spans::startup::quiet_step("stop.regions.park");
         // Pass 1: park every worker region across every dimension, repeatedly adopting any child
         // regions born during a worker's final tick (`slot.born`) until no worker is running.
@@ -342,19 +346,11 @@ impl Game<'_> {
             parked.push((dim, set));
         }
         drop(park);
-        let transfers_step = horizon_client::spans::startup::quiet_step("stop.regions.transfers");
-        // Now that every worker thread is parked, drain any in-flight player transfers and
-        // handoffs back into the server game so their sole live `PlayerKit` (inventory, stats,
-        // advancements) is saved and disconnected by `remove_all_players` instead of stranded.
-        self.take_in_travellers(&mut parked);
-        drop(transfers_step);
         // The server's tasks run in the level a tick would run them in, not in the last one parked.
         if self.dim != home {
             let _ = self.enter_level(home);
         }
-        self.run_tasks_left_at_the_stop(&mut parked);
-        // One of them may have sent somebody on their way.
-        self.take_in_travellers(&mut parked);
+        self.run_tasks_left_at_the_stop(&mut parked, &names);
         let _save = horizon_client::spans::startup::quiet_step("stop.regions.save");
         // Pass 2: stop and save every parked region, merge its shutdown player-save ledger back
         // into the server's `stop_players`, and pull back any raids/fight returned on the final tick.

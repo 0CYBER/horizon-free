@@ -1350,6 +1350,9 @@ mod queued_entities;
 #[path = "region_teleport_tests/region_pearls.rs"]
 mod region_pearls;
 
+#[path = "region_teleport_tests/between_regions.rs"]
+mod between_regions;
+
 #[path = "region_teleport_tests/portals.rs"]
 mod portals;
 

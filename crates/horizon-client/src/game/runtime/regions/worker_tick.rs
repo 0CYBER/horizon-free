@@ -1,6 +1,39 @@
 //! Per-region worker tick phases and traveller admission.
 
 use super::*;
+use crate::game::region_tasks::Arrival;
+use horizon_client::lan::guest::Guest;
+
+/// A player whose teleport was still on its way at the stop is saved where it goes to, as if it had been made at once.
+/// An End gateway's, whose exit is only looked for there, is not: they are saved where they went in.
+fn put_down(guest: &mut Guest, arrival: Arrival) {
+    if arrival.keep_motion {
+        return;
+    }
+    // Into another level a player brings no fall.
+    if guest.dimension != arrival.dim.id() {
+        if let Some(motion) = guest.motion.as_mut() {
+            motion.fall_distance = 0.0;
+        }
+        if let Some(body) = guest.loaded_body.as_mut() {
+            body.fall_distance = 0.0;
+        }
+    }
+    guest.dimension = arrival.dim.id().into();
+    guest.position = arrival.position;
+    guest.previous_position = arrival.position;
+    if let Some([yaw, pitch]) = arrival.rotation {
+        (guest.yaw, guest.pitch, guest.head_yaw) = (yaw, pitch.clamp(-90.0, 90.0), yaw);
+    }
+    // A teleport wakes a sleeper and ends what moved them.
+    (guest.bed, guest.sleeping, guest.sleep_timer) = (None, false, 0);
+    if let Some(motion) = guest.motion.as_mut() {
+        let [x, y, z] = arrival.position;
+        motion.position = horizon_core::geometry::Vec3::new(x, y, z);
+        motion.velocity = horizon_core::geometry::Vec3::ZERO;
+        let _ = motion.set_sleeping(false);
+    }
+}
 
 impl Game<'_> {
     /// The part of [`Self::tick_region_phases`] in which its entities and blocks tick, from the chunk tickets to
@@ -227,19 +260,24 @@ impl Game<'_> {
     }
 
     /// The players still in the queues are the server's game's: no region takes them in at the stop.
-    pub(super) fn take_in_travellers(&mut self, parked: &mut [(Dim, ResidentSet)]) {
+    pub(super) fn take_in_travellers(&mut self, parked: &mut [(Dim, ResidentSet)]) -> bool {
         let transfers = self.regions.tasks.take_all_transfers();
         let handoffs = self.regions.tasks.take_handoffs(|_| true);
         if !transfers.is_empty() || !handoffs.is_empty() {
             let mut restored_conns = Vec::new();
             if self.lan.is_some() {
-                for (_, transfer) in transfers {
+                for (_, mut transfer) in transfers {
                     let conn = transfer.kit.guest.conn;
+                    put_down(&mut transfer.kit.guest, transfer.arrival);
                     self.give_player_kit(transfer.kit, transfer.arrival.dim);
                     restored_conns.push(conn);
                 }
-                for handoff in handoffs {
+                for mut handoff in handoffs {
                     let conn = handoff.kit.guest.conn;
+                    // A portal's trip, like a respawn, has not been made yet: they are where it begins.
+                    if handoff.trip.is_none() && !handoff.respawn {
+                        put_down(&mut handoff.kit.guest, handoff.arrival);
+                    }
                     self.give_player_kit(handoff.kit, handoff.from);
                     restored_conns.push(conn);
                 }
@@ -256,14 +294,21 @@ impl Game<'_> {
                 self.forget_away_conn(conn);
             }
             self.bind_lan_residents();
+            return true;
         }
+        false
     }
 
     /// What the last ticks queued for a region or for the server's game is run now, with every region parked and before
     /// any of them is written: no tick will come for it. A raid, a pearl or a command on its way would be lost.
     /// A task may queue another one, for a game that has had its turn: a few rounds, as many as such a chain is long.
-    pub(super) fn run_tasks_left_at_the_stop(&mut self, parked: &mut [(Dim, ResidentSet)]) {
-        const ROUNDS: usize = 5;
+    /// A command for everybody goes after the players on their way, to where they are taken in.
+    pub(super) fn run_tasks_left_at_the_stop(
+        &mut self,
+        parked: &mut [(Dim, ResidentSet)],
+        names: &FxHashMap<u128, String>,
+    ) {
+        const ROUNDS: usize = 16;
         for _ in 0..ROUNDS {
             let mut ran = self.run_queued_tasks();
             for slot in parked.iter_mut().flat_map(|(_, set)| &mut set.games) {
@@ -272,13 +317,23 @@ impl Game<'_> {
                     ran |= w.run_queued_tasks();
                 }
             }
+            // The rest of their tasks is run where they are now.
+            ran |= self.take_in_travellers(parked);
             if !ran {
-                return;
+                break;
             }
         }
-        let left = self.regions.tasks.region_tasks();
+        let left = self.regions.tasks.tasks_left();
         if left > 0 {
-            log::warn!("regions: {left} tasks queued during the stop were not run");
+            log::warn!("regions: {left} tasks were not run before the server stopped");
+        }
+        // The console may have said that these were done.
+        for (uuid, count) in self.regions.tasks.entity_tasks_left() {
+            if let Some(name) = names.get(&uuid) {
+                log::warn!(
+                    "Not carried out, as the server stopped first: {count} commands, teleports or other tasks for {name}"
+                );
+            }
         }
     }
 

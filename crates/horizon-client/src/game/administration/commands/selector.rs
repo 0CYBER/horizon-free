@@ -3,6 +3,21 @@
 impl Game<'_> {
     /// EntitySelector.findEntities.
     pub(super) fn select(&mut self, s: &Selector) -> Vec<Target> {
+        let mut found = self.select_all(s);
+        if let Some(reach) = self.exec.reach.as_ref()
+            && reach.selectors.contains(s)
+        {
+            let guests = self.lan.as_ref().map(|host| &host.hub.guests);
+            found.retain(|t| match *t {
+                Target::Guest(conn) => (guests.into_iter().flatten())
+                    .any(|g| g.conn == conn && reach.players.contains(&g.uuid)),
+                _ => reach.entities,
+            });
+        }
+        found
+    }
+
+    fn select_all(&mut self, s: &Selector) -> Vec<Target> {
         // Picked among every region's players (region_scatter.rs): the ones of them this game holds.
         if let Some(uuids) = self.pinned(s) {
             return uuids

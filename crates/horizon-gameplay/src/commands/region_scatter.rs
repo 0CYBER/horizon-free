@@ -284,7 +284,7 @@ pub fn combine(plans: impl IntoIterator<Item = Plan>) -> Option<Plan> {
 /// The selectors that decide where the command `root`/`ctx` is also sent: an `execute`'s first fork on entities
 /// (`as`, `at`) when no test (`if`, `unless`) comes before it, or the selectors of a command that is an effect on
 /// its targets. None for any other command (an `execute` with no fork leaves it to its command).
-fn plan_selectors<'c>(root: &'c Context, ctx: &'c Context) -> Vec<&'c Selector> {
+pub fn plan_selectors<'c>(root: &'c Context, ctx: &'c Context) -> Vec<&'c Selector> {
     match root.literals.first().map(String::as_str) {
         Some("execute") => {
             if !root.last_child().command.is_some_and(effect_on_targets) {
@@ -320,6 +320,30 @@ fn plan_selectors<'c>(root: &'c Context, ctx: &'c Context) -> Vec<&'c Selector> 
         _ if ctx.command.is_some_and(effect_on_targets) => selectors(ctx).collect(),
         _ => Vec::new(),
     }
+}
+
+/// The level the selectors of [`plan_selectors`] look in, for the command `root` sent from the level `from`: an
+/// `execute` may go to another one first (`execute in <level> as @a[distance=..]`).
+pub fn selector_level(root: &Context, from: Dim) -> Dim {
+    let mut level = from;
+    if root.literals.first().map(String::as_str) != Some("execute") {
+        return level;
+    }
+    let mut next = Some(root);
+    while let Some(c) = next {
+        match c
+            .literals
+            .iter()
+            .map(String::as_str)
+            .find(|w| *w != "execute")
+        {
+            Some("as" | "at") => break,
+            Some("in") => level = level_arg(c, "dimension").unwrap_or(level),
+            _ => {}
+        }
+        next = c.child.as_deref();
+    }
+    level
 }
 
 /// A selector that picks a few players by where they stand or at random (`@p`, `@r`, `limit=`, `sort=`) and
@@ -382,8 +406,8 @@ fn block_of(host: &dyn RegionScatterHost, ctx: &Context, name: &str) -> Option<[
     }
 }
 
-/// A `clone` level argument, when it names one.
-fn clone_level(ctx: &Context, name: &str) -> Option<Dim> {
+/// The level an argument (of `clone`, or `execute in`) names.
+fn level_arg(ctx: &Context, name: &str) -> Option<Dim> {
     match ctx.get(name) {
         Some(Arg::Resource(id)) => Some(Dim::from_id(id)),
         _ => None,
@@ -431,8 +455,8 @@ pub fn command_home(
                     named = true;
                     let (from, to) = if id == "clone" {
                         (
-                            clone_level(ctx, "sourceDimension").unwrap_or(dim),
-                            clone_level(ctx, "targetDimension").unwrap_or(dim),
+                            level_arg(ctx, "sourceDimension").unwrap_or(dim),
+                            level_arg(ctx, "targetDimension").unwrap_or(dim),
                         )
                     } else {
                         (dim, dim)

@@ -1445,6 +1445,10 @@ impl Shared {
             e.held_by = by.cloned();
         }
     }
+    /// Every player, in any hub or between two.
+    pub fn roster_players(&self) -> Vec<u128> {
+        self.roster.lock().unwrap().iter().map(|e| e.uuid).collect()
+    }
     pub fn roster_has(&self, conn: u32) -> bool {
         self.roster.lock().unwrap().iter().any(|e| e.conn == conn)
     }

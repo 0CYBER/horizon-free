@@ -1,0 +1,14 @@
+# A command for everybody reaches each player once, whichever regions they or it go through.
+horizon-client game::region_teleport_tests::between_regions::what_is_for_everybody_is_given_once_to_who_goes_where_it_has_still_to_run lib daily resources
+horizon-client game::region_teleport_tests::between_regions::what_is_for_everybody_is_given_to_who_goes_where_it_has_run lib daily resources
+horizon-client game::region_teleport_tests::between_regions::what_is_for_everybody_is_given_to_who_is_on_the_way_as_it_is_sent lib daily resources
+horizon-client game::regions::commands_once_tests::a_command_a_region_ran_before_it_split_does_not_run_again_in_the_new_half lib daily resources
+horizon-client game::regions::commands_once_tests::a_command_goes_after_who_came_back_into_a_new_region lib daily resources
+horizon-client game::regions::commands_once_tests::a_command_reaches_who_is_logging_in_again lib daily resources
+horizon-client game::regions::commands_once_tests::a_command_that_waits_in_a_region_that_splits_runs_in_both_halves lib daily resources
+horizon-client game::regions::commands_once_tests::a_half_that_never_arrives_goes_with_the_region_it_split_off lib daily resources
+horizon-client game::regions::commands_once_tests::a_region_that_was_let_go_adds_no_half lib daily resources
+horizon-client game::regions::commands_once_tests::a_command_given_to_one_region_runs_once_though_it_splits lib daily resources
+horizon-client game::regions::commands_once_tests::a_command_for_a_place_does_not_run_in_another_level lib daily resources
+horizon-client game::regions::commands_once_tests::a_command_for_a_place_runs_in_the_level_it_names lib daily resources
+horizon-client game::regions::commands_once_tests::a_command_does_not_reach_who_joins_after_it lib daily resources

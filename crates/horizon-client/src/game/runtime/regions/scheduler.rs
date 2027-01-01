@@ -268,6 +268,7 @@ impl Game<'_> {
             if let Some(link) = w.regions.link.clone() {
                 w.own_region_streaming(&link);
             }
+            self.region_born(&mut w, id);
             for (_, parcel) in self
                 .take_arrivals_by(|d, c| (d == dim && regions.of_chunk(c) == Some(k)).then_some(()))
             {
@@ -690,6 +691,7 @@ impl Game<'_> {
         why: &str,
     ) {
         let mut slot = set.games.remove(k);
+        slot.look();
         // The regions it split off before it failed are whole: they stay, with their players.
         for b in std::mem::take(&mut slot.born) {
             let mut born = Slot::new(b.game, b.id);
@@ -757,25 +759,31 @@ impl Game<'_> {
         for &c in &conns {
             self.forget_away_conn(c);
         }
+        // One it split off in the tick that failed or hangs never comes: it goes with it.
+        let mut lost = self.regions.tasks.born_of(uid);
+        lost.retain(|id| set.games.iter().all(|other| other.uid != *id));
+        lost.push(uid);
         // Its chunks are nobody's: the server's streamer, or the region that grows over them, reads them from
         // disk.
         self.streaming.lent = None;
         let shared = Arc::clone(&set.shared);
         Arc::make_mut(&mut set.lent)
-            .retain(|&c| shared.map.owner_of_chunk(c).is_none_or(|o| o.id != uid));
+            .retain(|&c| (shared.map.owner_of_chunk(c)).is_none_or(|o| !lost.contains(&o.id)));
         self.streaming.lent = Some(Arc::clone(&set.lent));
-        // First the queues, then the ground: whoever finds no owner there any more gets behind what waited for it.
-        self.regions
-            .tasks
-            .merge_region(uid, crate::game::region_tasks::SERVER);
-        set.shared.map.release_all(uid);
-        // Nothing can be queued for it now: the portal arrivals its game still holds are this game's.
-        self.take_over_arrivals(uid);
+        for &id in &lost {
+            // First the queues, then the ground: whoever finds no owner there any more gets behind what waited for it.
+            self.regions
+                .tasks
+                .merge_region(id, crate::game::region_tasks::SERVER);
+            set.shared.map.release_all(id);
+            // Nothing can be queued for it now: the portal arrivals its game still holds are this game's.
+            self.take_over_arrivals(id);
+            // The raids and the End's fight it held go on in the server's game, and in the region that owns their
+            // ground when one does.
+            self.recover_level_owned(id);
+        }
         self.tickets
             .give_portal_tickets(std::mem::take(&mut slot.portal));
-        // The raids and the End's fight it held go on in the server's game, and in the region that owns their
-        // ground when one does.
-        self.recover_level_owned(uid);
         // Hung path: its game is still on its thread and nothing of it could be taken back above, but
         // the shared map-id counter it advanced is the server's: the saved last id follows it, so the
         // next map made (here or after a restart) does not collide with one its players made.

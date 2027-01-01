@@ -153,6 +153,7 @@ impl Game<'_> {
         let outer = self.exec.returned.take();
         // A pick made for the command that called the function is not the pick of its lines' selectors.
         let pins = std::mem::take(&mut self.exec.pins);
+        let reach = self.exec.reach.take();
         // Its lines' own `store`s are called as they run, wherever its caller's results go.
         let held = self.exec.held_stores.take();
         let elsewhere = std::mem::take(&mut self.exec.stores_elsewhere);
@@ -196,6 +197,7 @@ impl Game<'_> {
         self.ui.registries.permission = level;
         let returned = std::mem::replace(&mut self.exec.returned, outer);
         self.exec.pins = pins;
+        self.exec.reach = reach;
         self.exec.held_stores = held;
         self.exec.stores_elsewhere = elsewhere;
         self.exec.functions.pop();

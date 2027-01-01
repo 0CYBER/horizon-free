@@ -70,6 +70,24 @@ horizon-client game::region_landing_tests::an_end_gateway_jump_out_of_a_regions_
 horizon-client game::region_landing_tests::a_player_keeps_their_motion_through_an_end_gateway_to_another_region lib daily resources
 horizon-client game::region_landing_tests::a_region_born_of_a_spare_game_has_a_host_shell lib daily resources
 # Ender pearls with regions on: they leave with their player and come back where their chunks are, and a landing takes its thrower.
+horizon-client game::region_teleport_tests::between_regions::a_flush_has_a_pearl_that_waits_for_its_chunk lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_has_a_pearl_that_waits_for_its_chunk lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_pearl_that_joins_the_world_far_from_its_thrower_leaves_their_file lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_player_who_leaves_takes_the_pearl_that_waits_for_its_chunk lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_saves_players_where_they_were_sent lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_a_tick_later_saves_players_where_they_were_sent lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_a_few_ticks_later_saves_players_where_they_were_sent lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_wakes_a_sleeper_who_was_sent_on lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_runs_the_commands_sent_to_players lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_a_tick_later_runs_the_commands_sent_to_players lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_runs_every_teleport_sent_to_a_player lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_has_an_entity_handed_to_another_region lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_gives_what_is_for_everybody_once_to_who_is_on_the_way lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_gives_what_is_for_everybody_once_to_who_leaves_their_region_at_the_stop lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_gives_what_two_regions_pass_on_once lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_gives_what_another_region_sends_to_everybody_once lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_gives_what_two_regions_pass_on_once_after_teleports lib daily resources
+horizon-client game::region_teleport_tests::between_regions::a_stop_with_a_region_that_failed_saves_the_others lib daily resources
 horizon-client game::region_teleport_tests::region_pearls::a_players_pearls_leave_with_them_and_come_back_in_the_region_that_holds_each lib daily resources
 horizon-client game::region_teleport_tests::region_pearls::a_pearl_that_lands_takes_its_thrower_whichever_region_it_lands_in lib daily resources
 # Lighting at a region's edge, saves with an entity crossing, selectors and the console's stop across regions.

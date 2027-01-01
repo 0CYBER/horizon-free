@@ -32,6 +32,9 @@ mod animations;
 #[cfg(test)]
 #[path = "regions/block_contact_tests.rs"]
 mod block_contact_tests;
+#[cfg(test)]
+#[path = "regions/commands_once_tests.rs"]
+mod commands_once_tests;
 #[path = "regions/handover.rs"]
 mod handover;
 #[cfg(test)]

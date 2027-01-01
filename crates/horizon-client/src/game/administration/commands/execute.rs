@@ -151,6 +151,8 @@ pub(in crate::game) struct ExecState {
     /// The players a selector that picks a few (`@p`, `@r`, `limit=`, `sort=`) picked among every region's
     /// (region_scatter.rs, `pin_picks`): each game the command runs in finds those it holds, not its own pick.
     pub pins: Vec<(super::Selector, Vec<u128>)>,
+    /// The players another game's command is for here, when some have had it in another game (region_scatter.rs).
+    pub reach: Option<super::region_scatter::Reach>,
     /// The score holders the selectors of a command given to the server thread's game found where it was typed
     /// (region_scatter.rs, `holder_pins`): `@s` is the player who typed it, though that game does not hold them.
     pub holder_pins: Vec<(super::Selector, Vec<horizon_client::scoreboard_cmd::Holder>)>,

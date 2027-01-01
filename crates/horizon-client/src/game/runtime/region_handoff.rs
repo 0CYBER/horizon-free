@@ -192,6 +192,7 @@ impl Game<'_> {
         let Some(mut host) = self.lan.take() else {
             return;
         };
+        let uuid = host.hub.guest(conn).map(|guest| guest.uuid);
         let guests = host.hub.lend_guest(conn);
         let slot = &mut set.games[k];
         let Some(w) = slot.game.as_deref_mut() else {
@@ -206,6 +207,9 @@ impl Game<'_> {
         self.lend_guest_combat(w, &[conn]);
         host.hub.away.insert(conn);
         slot.conns.push(conn);
+        if let Some(uuid) = uuid {
+            self.regions.tasks.send_after(&[uuid], None);
+        }
         // Their view reaches chunks the region does not hold yet: its own streamer loads them.
         self.lan = Some(host);
         self.bind_lan_residents();
@@ -327,6 +331,7 @@ impl Game<'_> {
         if let Some(link) = w.regions.link.clone() {
             w.own_region_streaming(&link);
         }
+        self.region_born(&mut w, id);
         for (_, parcel) in
             self.take_arrivals_by(|d, c| (d == dim && layout.of_chunk(c).is_some()).then_some(()))
         {

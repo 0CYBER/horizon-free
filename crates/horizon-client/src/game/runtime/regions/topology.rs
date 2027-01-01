@@ -474,6 +474,7 @@ impl Game<'_> {
         let born_link = RegionLink { id, ..link.clone() };
         dest.own_region_streaming(&born_link);
         dest.regions.link = Some(born_link);
+        self.region_born(&mut dest, id);
         for (_, parcel) in
             self.take_arrivals_by(|d, c| (d == dim && layout.of_chunk(c).is_some()).then_some(()))
         {

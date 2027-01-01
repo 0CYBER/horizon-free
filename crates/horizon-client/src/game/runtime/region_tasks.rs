@@ -15,7 +15,9 @@
 //! ([`Tasks::goes_to`]): what is sent to it goes to the one that took its place. The sender asks while it holds the
 //! queue's lock, and [`Tasks::merge_region`] holds the locks of all of them while it moves what waits in them and notes
 //! the merge, so nothing is left in the queue of a region that no longer takes from it. Lock order: the queues as
-//! [`Tasks::merge_region`] takes them (everything else holds one at a time), then the note of merged regions.
+//! [`Tasks::merge_region`] takes them (everything else holds one at a time), then the note of merged regions. The
+//! commands on their way ([`Spread`]) have locks of their own, which come before all of these: the regions that tick,
+//! those just born, the list of commands, then one command's.
 //!
 //! A task is a closure over the owner's [`Game`]. It may queue more tasks, send an answer back through a channel
 //! it captured, or hand a player to another region ([`HandOff`], delivered by `region_handoff.rs`).
@@ -84,13 +86,87 @@ pub(super) struct Outcome {
 /// One command on its way to several games (region_scatter.rs): where it was typed, where it was sent, and which
 /// have run it. A merge of two regions waits while one of them has run it and the other has not, or the survivor
 /// would run it again on the entities that already had it.
+///
+/// For players it counts player by player, as they change games meanwhile: each has it once. It reaches them in the
+/// game that runs it while it has them, or goes after them ([`Tasks::send_after`]).
 pub(super) struct Spread {
     origin: RegionId,
-    targets: Vec<RegionId>,
+    targets: Mutex<Vec<RegionId>>,
     ran: Mutex<Vec<RegionId>>,
+    players: Mutex<Option<Players>>,
+    /// Makes the task again, for a player or for a region.
+    again: std::sync::OnceLock<Again>,
+    /// The answers of the tasks made again: the next game that runs it waits for them too.
+    more: Mutex<Vec<(std::sync::mpsc::Receiver<Outcome>, usize)>>,
 }
 
+/// The players a command on its way may be for.
+struct Players {
+    /// Those it has reached, or goes after.
+    reached: Vec<u128>,
+    /// Those who were on the server when it was sent. None if it is sent to the players it names: it goes after no
+    /// other.
+    everybody: Option<Vec<u128>>,
+}
+
+type Again =
+    Box<dyn Fn(Option<u128>) -> Option<(Work, std::sync::mpsc::Receiver<Outcome>)> + Send + Sync>;
+
 impl Spread {
+    pub(super) fn new(origin: RegionId) -> Self {
+        Spread {
+            origin,
+            targets: Mutex::default(),
+            ran: Mutex::default(),
+            players: Mutex::default(),
+            again: std::sync::OnceLock::new(),
+            more: Mutex::default(),
+        }
+    }
+    pub(super) fn set_again(&self, again: Again) {
+        let _ = self.again.set(again);
+    }
+    /// It may be for players: those `here` have it from the game that sends it.
+    pub(super) fn for_players(&self, here: Vec<u128>, everybody: Option<Vec<u128>>) {
+        *lock(&self.players) = Some(Players {
+            reached: here,
+            everybody,
+        });
+    }
+    /// A game that has the players `here` runs it: those it reaches now. None when it isn't for players. In a game that
+    /// `ran` it before, who came to the server later is none of them.
+    pub(super) fn reach(&self, here: impl Iterator<Item = u128>, ran: bool) -> Option<Vec<u128>> {
+        let mut players = lock(&self.players);
+        let Players { reached, everybody } = players.as_mut()?;
+        let late = |uuid: &u128| ran && everybody.as_ref().is_some_and(|all| !all.contains(uuid));
+        let new: Vec<u128> = here
+            .filter(|uuid| !reached.contains(uuid) && !late(uuid))
+            .collect();
+        reached.extend(&new);
+        Some(new)
+    }
+    /// Whether it has to go after the player, who has not had it. Only once.
+    fn goes_after(&self, uuid: u128) -> bool {
+        let mut players = lock(&self.players);
+        let Some(players) = players.as_mut() else {
+            return false;
+        };
+        let after = (players.everybody.iter().flatten()).any(|&all| all == uuid)
+            && !players.reached.contains(&uuid);
+        if after {
+            players.reached.push(uuid);
+        }
+        after
+    }
+    /// What the games it went on to are to answer.
+    pub(super) fn take_more(&self) -> Vec<(std::sync::mpsc::Receiver<Outcome>, usize)> {
+        std::mem::take(&mut lock(&self.more))
+    }
+    fn make_again(&self, player: Option<u128>) -> Option<Work> {
+        let (work, answer) = self.again.get()?(player)?;
+        lock(&self.more).push((answer, 1));
+        Some(work)
+    }
     /// The game `id` has run the command.
     pub(super) fn ran_in(&self, id: RegionId) {
         lock(&self.ran).push(id);
@@ -99,7 +175,7 @@ impl Spread {
         id == self.origin || lock(&self.ran).contains(&id)
     }
     fn waits_in(&self, id: RegionId) -> bool {
-        self.targets.contains(&id) && !lock(&self.ran).contains(&id)
+        lock(&self.targets).contains(&id) && !lock(&self.ran).contains(&id)
     }
 }
 
@@ -235,6 +311,9 @@ pub(super) struct Tasks {
     sidebars: AtomicU64,
     /// The commands on their way to several games that some game may still run.
     spreads: Mutex<Vec<std::sync::Weak<Spread>>>,
+    /// The regions that split off another one (the second) and that `live` counts before the server's thread knows
+    /// them.
+    born: Mutex<Vec<(RegionId, RegionId)>>,
     /// Each level's map of who owns which section, while its regions tick on their own threads: where a command
     /// on a place runs (`owner`).
     maps: Mutex<FxHashMap<Dim, std::sync::Arc<super::regions::SetShared>>>,
@@ -403,9 +482,12 @@ impl Tasks {
         if let_go(abandoned) {
             return false;
         }
+        let uuid = kit.guest.uuid;
         (transfers.entry(self.goes_to(region)))
             .or_default()
             .push_back(PlayerTransfer { kit, arrival });
+        drop(transfers);
+        self.send_after(&[uuid], abandoned);
         true
     }
 
@@ -469,6 +551,17 @@ impl Tasks {
     /// goes to `to` as well. All of it happens under the locks of the queues, so nothing gets in front of what waited
     /// longer, and nothing is left in a queue nobody takes from.
     pub(super) fn merge_region(&self, from: RegionId, to: RegionId) {
+        let mut live = lock(&self.live);
+        live.retain(|id| *id != from);
+        lock(&self.born).retain(|(id, _)| *id != from);
+        for spread in self.open_spreads() {
+            if spread.waits_in(from) {
+                lock(&spread.targets).push(to);
+            } else if spread.has_run(from) && !spread.waits_in(to) {
+                spread.ran_in(to);
+            }
+        }
+        drop(live);
         let mut regions = lock(&self.regions);
         let mut parcels = lock(&self.parcels);
         let mut transfers = lock(&self.transfers);
@@ -503,9 +596,20 @@ impl Tasks {
         out
     }
 
-    /// How many tasks wait in the regions' queues and the server's, without those of entities.
-    pub(super) fn region_tasks(&self) -> usize {
-        lock(&self.regions).values().map(VecDeque::len).sum()
+    /// How many tasks wait in the regions' queues, the server's and those of entities.
+    pub(super) fn tasks_left(&self) -> usize {
+        let regions: usize = lock(&self.regions).values().map(VecDeque::len).sum();
+        regions
+            + lock(&self.entities)
+                .values()
+                .map(VecDeque::len)
+                .sum::<usize>()
+    }
+
+    /// The entities with tasks that nobody has run, and how many.
+    pub(super) fn entity_tasks_left(&self) -> Vec<(u128, usize)> {
+        let entities = lock(&self.entities);
+        entities.iter().map(|(&uuid, q)| (uuid, q.len())).collect()
     }
 
     /// How many tasks wait in the queue of `region`.
@@ -522,7 +626,22 @@ impl Tasks {
 
     /// The regions ticking on their own threads, as of the server thread's last count.
     pub(super) fn set_live(&self, ids: Vec<RegionId>) {
-        *lock(&self.live) = ids;
+        let mut live = lock(&self.live);
+        let mut born = lock(&self.born);
+        // One the server's thread has not been given yet.
+        born.retain(|(id, _)| !ids.contains(id));
+        *live = ids;
+        live.extend(born.iter().map(|(id, _)| id));
+    }
+
+    /// The regions that split off `from`, which the watchdog let go, and that the server's thread has not been given.
+    pub(super) fn born_of(&self, from: RegionId) -> Vec<RegionId> {
+        // One that `region_born` is adding now is among them: it read the mark before.
+        let _live = lock(&self.live);
+        let born = lock(&self.born);
+        (born.iter().filter(|(_, of)| *of == from))
+            .map(|(id, _)| *id)
+            .collect()
     }
 
     /// The regions ticking on their own threads.
@@ -540,21 +659,79 @@ impl Tasks {
         self.scatters.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    /// A command on its way from `origin` to `targets`: kept while some task holds it.
+    /// Sends a command to the games `to`, or to every one: where it goes. Kept while some task holds it.
     pub(super) fn spread(
         &self,
-        origin: RegionId,
-        targets: Vec<RegionId>,
-    ) -> std::sync::Arc<Spread> {
-        let spread = std::sync::Arc::new(Spread {
-            origin,
-            targets,
-            ran: Mutex::new(Vec::new()),
-        });
+        spread: &std::sync::Arc<Spread>,
+        to: Option<Vec<RegionId>>,
+    ) -> Vec<RegionId> {
+        // No region splits off in between (`region_born`).
+        let live = lock(&self.live);
+        let mut ids = to.unwrap_or_else(|| live.iter().copied().chain([SERVER]).collect());
+        ids.retain(|id| *id != spread.origin);
+        ids.sort_unstable();
+        ids.dedup();
+        lock(&spread.targets).clone_from(&ids);
         let mut all = lock(&self.spreads);
         all.retain(|w| w.strong_count() > 0);
-        all.push(std::sync::Arc::downgrade(&spread));
-        spread
+        all.push(std::sync::Arc::downgrade(spread));
+        ids
+    }
+
+    /// The commands on their way that some game may still run.
+    fn open_spreads(&self) -> Vec<std::sync::Arc<Spread>> {
+        (lock(&self.spreads).iter())
+            .filter_map(std::sync::Weak::upgrade)
+            .collect()
+    }
+
+    /// These players change games: the commands that have not reached them yet go after them, wherever they are by
+    /// then. The game that has them next may have run them already.
+    pub(super) fn send_after(&self, players: &[u128], abandoned: Option<&AtomicBool>) {
+        if players.is_empty() {
+            return;
+        }
+        for spread in self.open_spreads() {
+            for &uuid in players {
+                if spread.goes_after(uuid)
+                    && let Some(work) = spread.make_again(Some(uuid))
+                {
+                    self.entity(uuid, work, None, abandoned);
+                }
+            }
+        }
+    }
+
+    /// The players on their way from one game to another.
+    pub(super) fn on_the_way(&self) -> Vec<u128> {
+        let transfers = lock(&self.transfers);
+        let mut players: Vec<u128> = (transfers.values().flatten())
+            .map(|t| t.kit.guest.uuid)
+            .collect();
+        drop(transfers);
+        players.extend(lock(&self.handoffs).iter().map(|h| h.kit.guest.uuid));
+        players
+    }
+
+    /// The region `id` has split off the game `from`: what that one has run for other games, it has too, and what
+    /// waits there waits for both. Not if the watchdog let that game go: nobody is given the new one then.
+    pub(super) fn region_born(&self, id: RegionId, from: RegionId, abandoned: Option<&AtomicBool>) {
+        let mut live = lock(&self.live);
+        if let_go(abandoned) {
+            return;
+        }
+        live.push(id);
+        lock(&self.born).push((id, from));
+        for spread in self.open_spreads() {
+            if spread.has_run(from) {
+                spread.ran_in(id);
+            } else if spread.waits_in(from)
+                && let Some(work) = spread.make_again(None)
+            {
+                lock(&spread.targets).push(id);
+                self.region(id, work, abandoned);
+            }
+        }
     }
 
     /// Whether merging regions `a` and `b` now would run a command twice for some entity: one of them has run it,
@@ -676,7 +853,10 @@ impl Tasks {
         if let_go(abandoned) {
             return false;
         }
+        let uuid = hand_off.kit.guest.uuid;
         handoffs.push(hand_off);
+        drop(handoffs);
+        self.send_after(&[uuid], abandoned);
         true
     }
 
@@ -802,18 +982,37 @@ impl Game<'_> {
         self.write_crossed_entities();
     }
 
-    /// Runs the tasks queued for this game's region alone, for the stop, where one that fails must not keep the rest
-    /// from being saved. Whether there were any.
+    /// Runs the tasks queued for this game's region and for the entities it holds, and the teleports into other levels
+    /// they begin, for the stop, where one that fails must not keep the rest from being saved. Whether there were any.
     pub(super) fn run_queued_tasks(&mut self) -> bool {
         let id = self.queue_id();
         let tasks = std::sync::Arc::clone(&self.regions.tasks);
         let abandoned = self.regions.abandoned.clone();
         let mut any = false;
-        for task in tasks.take_region(id, abandoned.as_deref()) {
+        let mut run = |game: &mut Self, work: Work| {
             any = true;
-            let run = std::panic::AssertUnwindSafe(|| (task.run)(self));
+            // The teleports into other levels it begins are made before the next one runs.
+            let run = std::panic::AssertUnwindSafe(|| {
+                work(game);
+                game.run_level_teleports();
+            });
             if std::panic::catch_unwind(run).is_err() {
                 log::error!("regions: a task queued for region {id} failed at the stop");
+            }
+        };
+        for task in tasks.take_region(id, abandoned.as_deref()) {
+            run(self, task.run);
+        }
+        for (uuid, waiting) in tasks.held_with_tasks(|uuid| self.holds_entity(uuid)) {
+            for _ in 0..waiting {
+                // It may have gone to another game with the task before.
+                if !self.holds_entity(uuid) {
+                    break;
+                }
+                let Some(task) = tasks.take_entity(uuid, abandoned.as_deref()) else {
+                    break;
+                };
+                run(self, task.run);
             }
         }
         any
@@ -1326,7 +1525,8 @@ mod tests {
     fn two_regions_merge_only_when_neither_has_run_a_command_the_other_still_has_queued() {
         let tasks = Tasks::default();
         // Typed in region 3, sent to 4 and 5.
-        let spread = tasks.spread(3, vec![4, 5]);
+        let spread = std::sync::Arc::new(Spread::new(3));
+        tasks.spread(&spread, Some(vec![4, 5]));
         assert!(
             tasks.merge_would_repeat(3, 4),
             "3 ran it, 4 has it queued: merged, 4 would run it again on 3's entities"
@@ -1341,8 +1541,9 @@ mod tests {
         spread.ran_in(5);
         assert!(!tasks.merge_would_repeat(4, 5));
         drop(spread);
-        let _again = tasks.spread(3, vec![4]);
-        drop(_again);
+        let again = std::sync::Arc::new(Spread::new(3));
+        tasks.spread(&again, Some(vec![4]));
+        drop(again);
         assert!(
             !tasks.merge_would_repeat(3, 4),
             "a command no task holds any more holds no merge back"

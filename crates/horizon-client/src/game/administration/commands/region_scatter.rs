@@ -6,7 +6,7 @@
 
 use super::{Arg, Context, Dim, Game, R, Selector, Sort};
 use crate::game::region_map::RegionId;
-use crate::game::region_tasks::{Outcome, SERVER, Spread};
+use crate::game::region_tasks::{Outcome, SERVER, Spread, Work};
 use horizon_client::scoreboard_cmd::Holder;
 use horizon_client::text::Text;
 pub(in crate::game) use horizon_gameplay::commands::region_scatter::Plan;
@@ -50,6 +50,8 @@ pub(in crate::game) struct Part {
     src: RemoteSource,
     /// Where it was sent, and who has run it: a merge waits until it would not run it twice.
     spread: Arc<Spread>,
+    /// The selectors that say so, for one that may be for players.
+    selectors: Vec<Selector>,
     /// The players its selectors that pick a few picked among every region's (`pin_picks`).
     pins: Vec<(Selector, Vec<u128>)>,
     /// The score holders its selectors found in the game that gave it on (`holder_pins`).
@@ -60,6 +62,20 @@ pub(in crate::game) struct Part {
     /// `root` is the rest of an `execute` chain from a test (`if`, `unless`) on what another game holds
     /// (`test_home`): it runs from there, with the source the chain had at the test.
     from_test: bool,
+    /// The level its selectors look in.
+    level: Dim,
+    /// It is for a place there: a region of another level has nothing to do with it.
+    in_level: bool,
+}
+
+/// Whom a command from another game is for in this one, where some players have had it in another game.
+#[derive(Clone, Debug)]
+pub(in crate::game) struct Reach {
+    /// The selectors that say where it was sent.
+    pub selectors: Vec<Selector>,
+    pub players: Vec<u128>,
+    /// It is for what is no player too.
+    pub entities: bool,
 }
 
 /// Sends `part` to the game that holds the player `uuid`; one that is gone answers that nothing ran.
@@ -79,6 +95,19 @@ fn send_to_player(
         })),
         abandoned,
     );
+}
+
+/// The selectors of the command that say where it is sent, if one of them may find a player.
+fn player_selectors(root: &Context, ctx: &Context) -> Vec<Selector> {
+    let player = |s: &Selector| {
+        let listed = |(kind, not): &(String, bool)| *not || kind == "minecraft:player";
+        !s.include_entities || s.types.is_empty() || s.types.iter().any(listed)
+    };
+    let all = horizon_gameplay::commands::region_scatter::plan_selectors(root, ctx);
+    if !all.iter().any(|s| player(s)) {
+        return Vec::new();
+    }
+    all.into_iter().cloned().collect()
 }
 
 impl Game<'_> {
@@ -245,6 +274,12 @@ impl Game<'_> {
         }
     }
 
+    /// The players this game holds, without those who are still logging in: a command finds none of them.
+    fn players_here(&self) -> impl Iterator<Item = u128> + '_ {
+        let guests = (self.lan.iter()).flat_map(|host| host.hub.online_players());
+        guests.map(|guest| guest.uuid)
+    }
+
     fn send_out(
         &mut self,
         plan: Plan,
@@ -256,35 +291,71 @@ impl Game<'_> {
         let tasks = Arc::clone(&self.regions.tasks);
         let origin = self.queue_id();
         let src = self.sender(routed);
-        let ids = match &plan {
-            Plan::Entity(_) | Plan::Players(_) => Vec::new(),
-            Plan::All => {
-                let mut ids = tasks.live();
-                ids.push(SERVER);
-                ids
-            }
-            Plan::Games(ids) => ids.clone(),
+        let to = match &plan {
+            // Each one's task goes after them by itself.
+            Plan::Entity(_) | Plan::Players(_) => Some(Vec::new()),
+            Plan::All => None,
+            Plan::Games(ids) => Some(ids.clone()),
         };
-        let mut ids: Vec<RegionId> = ids.into_iter().filter(|id| *id != origin).collect();
-        ids.sort_unstable();
-        ids.dedup();
+        let in_level = !routed && matches!(plan, Plan::Games(_));
+        let spread = Arc::new(Spread::new(origin));
+        let selectors = match routed {
+            true => Vec::new(),
+            false => player_selectors(root, ctx),
+        };
+        if !selectors.is_empty() {
+            let everybody = match (&to, self.lan.as_ref()) {
+                (Some(ids), _) if ids.is_empty() => None,
+                (_, host) => {
+                    Some(host.map_or_else(Vec::new, |h| h.hub.lan.shared.roster_players()))
+                }
+            };
+            spread.for_players(self.players_here().collect(), everybody);
+        }
+        let id = tasks.next_scatter();
+        if !routed {
+            // Merged with a game it goes to, this one has it already.
+            self.note_ran_scatter(id);
+        }
+        let level = horizon_gameplay::commands::region_scatter::selector_level(root, src.dim);
         let part = Arc::new(Part {
-            id: tasks.next_scatter(),
+            id,
+            selectors,
             root: root.clone(),
             ctx: ctx.clone(),
             src,
-            spread: tasks.spread(origin, ids.clone()),
+            spread,
             pins: self.exec.pins.clone(),
             sums: !routed && self.scatter_sums(root),
             from_test,
+            level,
+            in_level,
             holders: if routed {
                 horizon_gameplay::commands::region_scatter::holder_pins(self, root)
             } else {
                 self.exec.holder_pins.clone()
             },
         });
+        // A routed one is for the game it is given to, and no other.
+        if !routed {
+            let again = Arc::downgrade(&part);
+            part.spread.set_again(Box::new(move |player| {
+                let part = again.upgrade()?;
+                let (tx, rx) = std::sync::mpsc::channel();
+                let work: Work = Box::new(move |game| match player {
+                    Some(uuid) => game.run_scatter_after(&part, uuid, tx),
+                    None => game.run_scatter_part(&part, tx),
+                });
+                Some((work, rx))
+            }));
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let abandoned = self.regions.abandoned.as_deref();
+        let ids = tasks.spread(&part.spread, to);
+        // No game has these, and one that runs it may take them in after.
+        if !part.selectors.is_empty() {
+            tasks.send_after(&tasks.on_the_way(), abandoned);
+        }
         let owed = match plan {
             Plan::Entity(uuid) => {
                 send_to_player(&tasks, uuid, &part, &tx, abandoned);
@@ -323,13 +394,50 @@ impl Game<'_> {
     /// Runs a command another region sent, as its sender, at the start of this game's tick, and answers what it
     /// did. The command finds targets among what this game holds, in its own level.
     pub(in crate::game) fn run_scatter_part(&mut self, part: &Part, answer: Sender<Outcome>) {
-        // Merged regions hand their queued tasks to the survivor, which may have the command already.
-        if self.regions.ran_scatters.contains(&part.id) {
+        // The server's game, where it waited, has made a region of another level since.
+        if part.in_level && self.regions.link.is_some() && self.dim != part.level {
+            part.spread.ran_in(self.queue_id());
+            let _ = answer.send(Outcome::default());
+            return;
+        }
+        // Merged regions hand their queued tasks to the survivor, which may have the command already: then it is for
+        // the players alone who came with them.
+        let ran = self.regions.ran_scatters.contains(&part.id);
+        let new = part.spread.reach(self.players_here(), ran);
+        if ran && new.as_ref().is_none_or(Vec::is_empty) {
             let _ = answer.send(Outcome::default());
             return;
         }
         self.note_ran_scatter(part.id);
         part.spread.ran_in(self.queue_id());
+        let all = !ran && (new.as_ref()).is_none_or(|new| new.len() == self.players_here().count());
+        let reach = (!all).then(|| Reach {
+            selectors: part.selectors.clone(),
+            players: new.unwrap_or_default(),
+            entities: !ran,
+        });
+        self.run_part(part, reach, answer);
+    }
+
+    /// Runs a command that went after the player `uuid`, for them alone.
+    fn run_scatter_after(&mut self, part: &Part, uuid: u128, answer: Sender<Outcome>) {
+        // A region runs it in its own level: a place in another one means nothing there.
+        if self.regions.link.is_some()
+            && self.dim != part.level
+            && part.selectors.iter().any(Selector::world_limited)
+        {
+            let _ = answer.send(Outcome::default());
+            return;
+        }
+        let reach = Reach {
+            selectors: part.selectors.clone(),
+            players: vec![uuid],
+            entities: false,
+        };
+        self.run_part(part, Some(reach), answer);
+    }
+
+    fn run_part(&mut self, part: &Part, reach: Option<Reach>, answer: Sender<Outcome>) {
         let src = &part.src;
         // The server's game holds every level (a region's, its own): it puts the command's in place.
         let dimension = if self.regions.link.is_none() {
@@ -359,6 +467,7 @@ impl Game<'_> {
         let permission = std::mem::replace(&mut self.ui.registries.permission, src.permission);
         let result: R<i32> = self.with_command_frame(|game| {
             game.exec.pins = part.pins.clone();
+            game.exec.reach = reach;
             game.exec.holder_pins = part.holders.clone();
             game.exec.stores_elsewhere = part.sums;
             game.with_source(source, |game| {
@@ -378,7 +487,8 @@ impl Game<'_> {
         self.ui.registries.permission = permission;
         self.regions.remote_source = outer_source;
         // What it sent on (a routed command reaching players in regions): the sender waits for those too.
-        let more = std::mem::replace(&mut self.regions.scatter_rx, outer_scattered);
+        let mut more = std::mem::replace(&mut self.regions.scatter_rx, outer_scattered);
+        more.append(&mut part.spread.take_more());
         let lines = std::mem::replace(&mut self.chat_capture, outer_capture).unwrap_or_default();
         if let Some(host) = self.lan.as_mut() {
             host.hub.sync_all_effects();
@@ -391,6 +501,18 @@ impl Game<'_> {
             result: value,
             more,
         });
+    }
+
+    /// The region `id`'s game `w` has split off this one: it has the commands this one has run or has still to run.
+    pub(in crate::game) fn region_born(&self, w: &mut Game<'_>, id: RegionId) {
+        (w.regions.ran_scatters).clone_from(&self.regions.ran_scatters);
+        let abandoned = self.regions.abandoned.as_deref();
+        (self.regions.tasks).region_born(id, self.queue_id(), abandoned);
+        if self.regions.link.is_none() {
+            // Someone may have come back to the server's game after it ran one that had yet to reach them.
+            let players: Vec<u128> = w.players_here().collect();
+            self.regions.tasks.send_after(&players, abandoned);
+        }
     }
 
     /// Notes that this game ran the command `id` for another game.
@@ -584,16 +706,20 @@ impl Game<'_> {
             }
         }
         let tasks = Arc::clone(&self.regions.tasks);
+        let level = p.src.dim;
         let part = Part {
             id: tasks.next_scatter(),
             root: p.root,
             ctx: p.ctx,
             src: p.src,
-            spread: tasks.spread(self.queue_id(), Vec::new()),
+            selectors: Vec::new(),
+            spread: Arc::new(Spread::new(self.queue_id())),
             pins,
             holders,
             sums: false,
             from_test: false,
+            level,
+            in_level: false,
         };
         self.run_scatter_part(&part, p.answer);
     }

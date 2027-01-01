@@ -202,11 +202,14 @@ fn a_joining_guests_pearls_come_back_with_a_ticket() {
         .map(|t| t.chunk)
         .collect();
     assert_eq!(tickets, vec![(0, 0), (62, 125)]);
-    let guest = &game.lan.as_ref().unwrap().hub.guests[0];
-    assert!(
-        guest.saved.as_ref().unwrap().get("ender_pearls").is_none(),
-        "the pearls are in the world, not the file"
-    );
+    let in_file = |game: &Game<'_>| {
+        let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+        match guest.saved.as_ref().unwrap().get("ender_pearls") {
+            Some(Tag::List(pearls)) => pearls.len(),
+            _ => 0,
+        }
+    };
+    assert_eq!(in_file(&game), 1, "the one that waits for its chunk");
     let pearl = game
         .creatures
         .projectiles
@@ -224,6 +227,7 @@ fn a_joining_guests_pearls_come_back_with_a_ticket() {
         pearls_of(&game, OWNER),
         vec![[4.5, 101.0, 4.5], [1000.5, 101.0, 2000.5]]
     );
+    assert_eq!(in_file(&game), 0, "both are in the world");
 }
 
 /// A live pearl refreshes its `ENDER_PEARL` ticket when its timer runs out,

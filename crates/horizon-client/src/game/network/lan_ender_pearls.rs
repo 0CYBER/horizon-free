@@ -27,6 +27,8 @@ const DIMENSION: &str = "ender_pearl_dimension";
 /// ticks once its chunk is. Its `ENDER_PEARL` ticket loads the chunk.
 pub(super) struct WaitingPearl {
     pub(super) owner: [i32; 4],
+    /// The connection of the login that brought it back.
+    pub(super) conn: u32,
     pub(super) dim: Dim,
     pub(super) chunk: (i32, i32),
     pub(super) tag: Tag,
@@ -63,6 +65,16 @@ fn pearl_files(uuid: u128) -> MutexGuard<'static, PearlFiles> {
     files.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Adds to `list` the pearls of `more` that are not in it.
+fn add_pearls(list: &mut Vec<Tag>, more: Vec<Tag>) {
+    for pearl in more {
+        let uuid = entity_nbt::uuid(&pearl);
+        if uuid.is_none() || list.iter().all(|p| entity_nbt::uuid(p) != uuid) {
+            list.push(pearl);
+        }
+    }
+}
+
 /// The ender pearls `owner` threw (`ThrownEnderpearl.registerToCurrentOwner`
 /// names them by the owner's UUID).
 fn thrown_by(owner: [i32; 4]) -> impl Fn(&Projectile) -> bool {
@@ -79,7 +91,11 @@ impl Game<'_> {
         if !guest.placed || !guest.participates_in_player_simulation() {
             return;
         }
-        let saved = self.take_pearls_of(playerdata::uuid_ints(guest.uuid));
+        let mut saved = self.take_pearls_of(playerdata::uuid_ints(guest.uuid));
+        // One that waits for its chunk in another game has not left the file yet.
+        if let Some(Tag::List(waiting)) = guest.saved.as_ref().and_then(|file| file.get(PEARLS)) {
+            add_pearls(&mut saved, waiting.clone());
+        }
         // `saveEnderPearls` writes the list only when the player has a pearl.
         if saved.is_empty() {
             if let Some(Tag::Compound(file)) = &mut guest.saved {
@@ -191,7 +207,8 @@ impl Game<'_> {
             let mut tag = horizon_client::save::read_dat(&file).unwrap_or(readable);
             if let Tag::Compound(map) = &mut tag {
                 match map.get_mut(&PEARLS.into()) {
-                    Some(Tag::List(list)) => list.append(&mut saved),
+                    // One that waited here is in it already.
+                    Some(Tag::List(list)) => add_pearls(list, std::mem::take(&mut saved)),
                     _ => {
                         map.insert(PEARLS.into(), Tag::List(std::mem::take(&mut saved)));
                     }
@@ -245,8 +262,9 @@ impl Game<'_> {
 
     /// `ServerPlayer.loadAndSpawnEnderPearls`, after `placeNewPlayer`
     /// (`PrepareSpawnTask.Ready.spawn`): each pearl the player's file holds joins
-    /// the level it names (`loadAndSpawnEnderPearl`). The list leaves the file:
-    /// the pearls are in the world again, and the next save writes them anew.
+    /// the level it names (`loadAndSpawnEnderPearl`). Each leaves the file once it is
+    /// in the world again, where the next save writes it anew: until its chunk is
+    /// loaded it is in no level, and a save in between has it in the file.
     pub(super) fn load_and_spawn_ender_pearls(&mut self, conn: u32) {
         let Some(host) = self.lan.as_mut() else {
             return;
@@ -255,10 +273,7 @@ impl Game<'_> {
             if !g.placed {
                 return None;
             }
-            let pearls = match &mut g.saved {
-                Some(Tag::Compound(file)) => file.remove(&PEARLS.into()),
-                _ => None,
-            };
+            let pearls = g.saved.as_ref().and_then(|file| file.get(PEARLS).cloned());
             Some((g.uuid, pearls))
         }) else {
             return;
@@ -279,11 +294,74 @@ impl Game<'_> {
             }
         };
         // `childrenListOrEmpty`: anything but a list holds no pearls.
-        let Some(Tag::List(pearls)) = pearls else {
+        let pearls = match pearls {
+            Some(Tag::List(pearls)) => pearls,
+            _ => Vec::new(),
+        };
+        // One without a UUID could not be told from the others later.
+        let waiting: Vec<Tag> = (pearls.iter())
+            .filter(|pearl| entity_nbt::uuid(pearl).is_some())
+            .cloned()
+            .collect();
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.update_guest(conn, |g| {
+                if let Some(Tag::Compound(file)) = &mut g.saved {
+                    if waiting.is_empty() {
+                        file.remove(&PEARLS.into());
+                    } else {
+                        file.insert(PEARLS.into(), Tag::List(waiting));
+                    }
+                }
+            });
+        }
+        for pearl in pearls {
+            let pearl_uuid = entity_nbt::uuid(&pearl);
+            if !self.load_and_spawn_ender_pearl(owner, conn, pearl) {
+                self.pearl_left_file(owner, conn, pearl_uuid);
+            }
+        }
+    }
+
+    /// The pearl `pearl` of the player `owner` waits for no chunk any more: it leaves their file, in the game that holds
+    /// them. Not once they have logged in again since `conn`: it may be in the file anew.
+    fn pearl_left_file(&mut self, owner: [i32; 4], conn: u32, pearl: Option<[i32; 4]>) {
+        let Some(pearl) = pearl else {
             return;
         };
-        for pearl in pearls {
-            self.load_and_spawn_ender_pearl(owner, pearl);
+        let player = playerdata::ints_uuid(owner);
+        let here = (self.lan.as_ref())
+            .and_then(|host| {
+                host.hub
+                    .guests
+                    .iter()
+                    .find(|g| g.uuid == player && g.placed)
+            })
+            .map(|g| g.conn);
+        let Some(here) = here else {
+            self.regions.tasks.entity(
+                player,
+                move |w| w.pearl_left_file(owner, conn, Some(pearl)),
+                None,
+                self.regions.abandoned.as_deref(),
+            );
+            return;
+        };
+        if here != conn {
+            return;
+        }
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.update_guest(conn, |g| {
+                let Some(Tag::Compound(file)) = &mut g.saved else {
+                    return;
+                };
+                let key = PEARLS.into();
+                if let Some(Tag::List(list)) = file.get_mut(&key) {
+                    list.retain(|p| entity_nbt::uuid(p) != Some(pearl));
+                    if list.is_empty() {
+                        file.remove(&key);
+                    }
+                }
+            });
         }
     }
 
@@ -291,11 +369,11 @@ impl Game<'_> {
     /// `ender_pearl_dimension` names (`EntityType.loadEntityRecursive`, then
     /// `addWithUUID`), and `placeEnderPearlTicket` puts an `ENDER_PEARL` ticket of
     /// radius 2 on its chunk, so the chunk loads and ticks wherever it is. A pearl
-    /// whose chunk is not loaded yet waits for it ([`WaitingPearl`]).
-    fn load_and_spawn_ender_pearl(&mut self, owner: [i32; 4], mut tag: Tag) {
+    /// whose chunk is not loaded yet waits for it ([`WaitingPearl`]). False for one that no level takes.
+    fn load_and_spawn_ender_pearl(&mut self, owner: [i32; 4], conn: u32, mut tag: Tag) -> bool {
         // `read(ender_pearl_dimension)` empty: nothing loads, and nothing is said.
         let Some(Tag::String(id)) = tag.get(DIMENSION) else {
-            return;
+            return false;
         };
         let id = id.to_string_lossy();
         // A resource location without a namespace is `minecraft`'s.
@@ -313,18 +391,19 @@ impl Game<'_> {
             .is_some_and(|host| host.hub.config.levels.has(&id))
         {
             log::warn!("Trying to load ender pearl without level ({id}) being loaded, skipping");
-            return;
+            return false;
         }
         if entity_nbt::position(&tag).is_none() {
             log::warn!("Failed to spawn player ender pearl in level ({id}), skipping");
-            return;
+            return false;
         }
-        self.place_ender_pearl(owner, Dim::from_id(&id), tag);
+        self.place_ender_pearl(owner, conn, Dim::from_id(&id), tag);
+        true
     }
 
     /// The pearl `tag` of the player `owner` joins level `dim` in the game that owns its chunk
     /// (`tasks.owner`): with regions on, a region's ground is its game's, and this game is not always it.
-    fn place_ender_pearl(&mut self, owner: [i32; 4], dim: Dim, tag: Tag) {
+    fn place_ender_pearl(&mut self, owner: [i32; 4], conn: u32, dim: Dim, tag: Tag) {
         let Some(at) = entity_nbt::position(&tag) else {
             return;
         };
@@ -334,7 +413,7 @@ impl Game<'_> {
         if owns != me {
             self.regions.tasks.region(
                 owns,
-                move |w| w.place_ender_pearl(owner, dim, tag),
+                move |w| w.place_ender_pearl(owner, conn, dim, tag),
                 self.regions.abandoned.as_deref(),
             );
             return;
@@ -349,14 +428,17 @@ impl Game<'_> {
         }
         if self.dim == dim {
             if self.world.chunks.contains_key(&chunk) {
+                let uuid = entity_nbt::uuid(&tag);
                 if self.spawn_saved_ender_pearl(owner, chunk, tag, id) {
                     self.tickets.add_ender_pearl(chunk);
                 }
+                self.pearl_left_file(owner, conn, uuid);
             } else {
                 self.tickets.add_ender_pearl(chunk);
                 if let Some(host) = self.lan.as_mut() {
                     host.ender_pearls.push(WaitingPearl {
                         owner,
+                        conn,
                         dim,
                         chunk,
                         tag,
@@ -419,7 +501,9 @@ impl Game<'_> {
             );
         }
         for w in ready {
+            let uuid = entity_nbt::uuid(&w.tag);
             self.spawn_saved_ender_pearl(w.owner, w.chunk, w.tag, dim.id());
+            self.pearl_left_file(w.owner, w.conn, uuid);
         }
     }
 
@@ -432,7 +516,7 @@ impl Game<'_> {
         };
         let waiting = std::mem::take(&mut host.ender_pearls);
         for pearl in waiting {
-            self.place_ender_pearl(pearl.owner, pearl.dim, pearl.tag);
+            self.place_ender_pearl(pearl.owner, pearl.conn, pearl.dim, pearl.tag);
         }
     }
 

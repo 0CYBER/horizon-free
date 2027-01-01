@@ -620,10 +620,14 @@ impl RegionCell {
             st.report.absorb(report);
             if self.abandoned.load(Ordering::Acquire) {
                 // Let go while it ticked: nothing of what it holds is saved or kept, and a section it claimed after
-                // the watchdog freed its own is free again.
+                // the watchdog freed its own is free again, as is the ground of a region it split off.
+                let born = std::mem::take(&mut st.report.born);
                 if let Some(link) = w.regions.link.as_ref() {
-                    link.shared.map.release_all(link.id);
+                    for id in born.iter().map(|b| b.id).chain([link.id]) {
+                        link.shared.map.release_all(id);
+                    }
                 }
+                std::mem::forget(born);
                 std::mem::forget(w);
                 st.thread = false;
                 drop(st);
