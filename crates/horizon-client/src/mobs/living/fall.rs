@@ -361,6 +361,19 @@ impl Mob {
     ) {
         self.cause_fall_damage_at(context, level, distance, modifier, events, None, source);
     }
+    /// `Entity.is(EntityTypeTags.FALL_DAMAGE_IMMUNE)`, from the tag the level loaded: a world's
+    /// data packs' over the game's own. `Flags::fall_immune` answers without that tag, and for
+    /// a mod's type, which also has its template's answer.
+    pub(in crate::mobs) fn fall_immune(&self, items: Option<&crate::items::Items>) -> bool {
+        const TAG: &str = "minecraft:fall_damage_immune";
+        let id = &self.kind.id;
+        match items.and_then(|items| items.entity_type_tags.get(TAG)) {
+            Some(members) => {
+                members.contains(id) || !id.starts_with("minecraft:") && self.kind.flags.fall_immune
+            }
+            None => self.kind.flags.fall_immune,
+        }
+    }
     /// True when the fall hurt (`causeFallDamage`'s result).
     pub(in crate::mobs) fn cause_fall_damage_at(
         &mut self,
@@ -436,7 +449,7 @@ impl Mob {
         }
         // Entity.causeFallDamage: nothing happens to a fall immune entity, nor
         // to those on it.
-        if self.kind.flags.fall_immune {
+        if self.fall_immune(level.items()) {
             self.mod_block_fall(level, contact, landed, 0.0);
             return false;
         }

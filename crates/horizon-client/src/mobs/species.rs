@@ -1213,6 +1213,8 @@ impl Def {
         );
         Flags {
             aquatic_swimmer: aquatic,
+            // `#fall_damage_immune` as the game ships it, for resources without the tag file: the loaded
+            // tag decides.
             fall_immune: matches!(
                 s,
                 S::Chicken
@@ -1224,9 +1226,11 @@ impl Def {
                     | S::Blaze
                     | S::Phantom
                     | S::IronGolem
+                    | S::SnowGolem
+                    | S::CopperGolem
+                    | S::Shulker
                     | S::Cat
                     | S::Ocelot
-                    | S::Slime
                     | S::MagmaCube
                     | S::Wither
                     | S::Allay

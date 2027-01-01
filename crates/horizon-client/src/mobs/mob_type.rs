@@ -320,6 +320,11 @@ impl MobTypes {
             }
             let category = t["category"].as_str().unwrap_or("creature").to_owned();
             let mut flags = def.flags(t["fire_immune"].as_bool().unwrap_or(false));
+            if let Some(members) = entity_type_tags.get("minecraft:fall_damage_immune") {
+                flags.fall_immune = members.contains(&id)
+                    || !id.starts_with("minecraft:")
+                        && members.contains(&format!("minecraft:{}", def.name));
+            }
             flags.powder_snow_walkable = entity_type_tags
                 .get("minecraft:powder_snow_walkable_mobs")
                 .is_some_and(|members| members.contains(&id));

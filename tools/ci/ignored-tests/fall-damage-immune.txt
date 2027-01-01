@@ -1,0 +1,3 @@
+# Which mobs a fall hurts, against the entity type tag in the prepared vanilla data.
+horizon-client-lib mobs::ai::fall_immunity_tests::the_vanilla_fall_damage_immune_tag_decides_who_a_fall_hurts lib daily resources
+horizon-client-lib mobs::ai::fall_immunity_tests::a_data_packs_fall_damage_immune_tag_decides_who_a_fall_hurts lib daily resources

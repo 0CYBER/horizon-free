@@ -3,6 +3,8 @@
 pub struct Flags {
     /// WaterAnimal / fish: not affected by fluid physics (swims with its own control).
     pub aquatic_swimmer: bool,
+    /// EntityTypeTags.FALL_DAMAGE_IMMUNE, resolved at load. A mod's type also
+    /// has its template's answer.
     pub fall_immune: bool,
     /// FlyingMob-style travel (ghast, phantom): travelFlying without gravity.
     pub flying: bool,
