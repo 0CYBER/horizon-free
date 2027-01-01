@@ -5,7 +5,7 @@
 use super::Game;
 use horizon_client::{
     block_entity_item,
-    containers::{BlockEntity, Jukebox},
+    containers::{BlockEntity, ENDER_CHEST, Jukebox},
     items::{ItemStack, Song},
     mobs::{Species, Who},
     particles::{ParticleOptions, ParticleType},
@@ -139,7 +139,7 @@ impl Game<'_> {
         let above = [pos[0], pos[1] + 1, pos[2]];
         let state = self.world.block(above[0], above[1], above[2]);
         let name = &*self.res.facts().get(state).name;
-        if !self.items().block_in_tag(PLAYLIST_CONTAINERS_TAG, name) {
+        if name == ENDER_CHEST || !self.items().block_in_tag(PLAYLIST_CONTAINERS_TAG, name) {
             return None;
         }
         let paired = self

@@ -313,6 +313,7 @@ impl Hooks for Probe {
             "minecraft:chest",
             "minecraft:composter",
             "minecraft:decorated_pot",
+            "minecraft:ender_chest",
         ] {
             let key = r.block_key(block);
             let probe = self.clone();
@@ -810,6 +811,29 @@ fn dropper_commits_refused_insertion_and_its_storage_notifications() {
                 ]
             );
             assert_eq!((count(game, HOPPER, 0), count(game, BELOW, 0)), (1, 1));
+        },
+    );
+}
+
+/// An ender chest block is no vanilla container, so a mod's storage on it is asked.
+#[test]
+#[ignore = "daily"]
+fn a_hopper_asks_a_mods_storage_on_an_ender_chest() {
+    fixture(
+        "game::machines::native_items::storage_attempt_tests::a_hopper_asks_a_mods_storage_on_an_ender_chest",
+        |game, _, probe| {
+            place(game, ABOVE, "minecraft:ender_chest");
+            game.world
+                .block_entities
+                .insert(ABOVE, BlockEntity::Chest(vec![None; 27]));
+            hopper(game, vec![None; 5]);
+            {
+                let mut rules = probe.rules.lock().unwrap();
+                rules.nontransactional = true;
+                rules.external = vec![None, None];
+            }
+            game.tick_hopper(HOPPER);
+            assert!(trace(&probe).contains(&"face:Down".to_owned()));
         },
     );
 }

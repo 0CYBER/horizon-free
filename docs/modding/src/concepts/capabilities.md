@@ -39,6 +39,7 @@ Lookup uses this order:
 2. The game's provider: for `ITEMS`, container slots exposed by side using the rules hoppers follow,
    including slots declared with `r.block_container(&block, container)` (`ModContainer`),
    a decorated pot's saved one-slot stack, and a composter's state-backed ports.
+   An ender chest block has no slots: its items belong to the player who opens it.
 3. Other registered providers.
 4. For an energy key only, its 32-bit or 64-bit twin's providers and game provider, adapted
    ([64-bit energy](capabilities/block-energy.md#64-bit-energy)).

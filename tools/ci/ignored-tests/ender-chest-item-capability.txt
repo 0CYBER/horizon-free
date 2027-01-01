@@ -1,0 +1,2 @@
+horizon-client game::machines::pot_capability_tests::items_finds_nothing_in_an_ender_chest lib daily resources
+horizon-client game::machines::native_items::storage_attempt_tests::a_hopper_asks_a_mods_storage_on_an_ender_chest lib daily resources

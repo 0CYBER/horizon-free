@@ -7,7 +7,7 @@ use horizon_client::{
         CommandError,
         args::{ItemInput, slot_range_ids},
     },
-    containers::{BlockEntity, HOPPER_SLOTS},
+    containers::{BlockEntity, ENDER_CHEST, HOPPER_SLOTS},
     furnace::FurnaceCooking,
     item_sync,
     items::ItemStack,

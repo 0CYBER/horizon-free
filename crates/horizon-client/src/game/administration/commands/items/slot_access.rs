@@ -116,12 +116,17 @@ impl Game<'_> {
         if self.pot_data(p).is_some() {
             return Some(1);
         }
+        let state = self.world.block(p[0], p[1], p[2]);
+        // `EnderChestBlockEntity` is no `Container`: the items are the player's.
+        if &*self.res.facts().get(state).name == ENDER_CHEST {
+            return None;
+        }
         let size = match self.world.block_entities.get(&(p[0], p[1], p[2]))? {
             BlockEntity::Mod(m) if m.id().is_empty() => 0,
             BlockEntity::Mod(_) => self
                 .world
                 .block_entities
-                .mod_container(self.world.block(p[0], p[1], p[2]).0)
+                .mod_container(state.0)
                 .map_or(0, |c| c.slots),
             entity => entity.slots().len(),
         };

@@ -293,9 +293,10 @@ impl Containers<'_> {
         // Non-container block entities (signs, banners, beacons, skulls, etc.,
         // or beehives/campfires/brushables) are not `Container`s
         // (HopperBlockEntity.getContainerAt), so a dropper drops in front of
-        // them and a hopper leaves them alone.
+        // them and a hopper leaves them alone. Nor is an ender chest: its
+        // items are the player's.
         let size = entity.slots().len();
-        if size == 0 {
+        if size == 0 || name == ENDER_CHEST {
             return None;
         }
         let kind = match (entity, name) {

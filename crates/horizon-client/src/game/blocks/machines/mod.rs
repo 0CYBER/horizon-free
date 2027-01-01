@@ -17,7 +17,7 @@ mod screen;
 use horizon_client::{
     Result,
     block_contact::sweep_movement_segments,
-    containers::{BlockEntity, HOPPER_SLOTS, ModContainer},
+    containers::{BlockEntity, ENDER_CHEST, HOPPER_SLOTS, ModContainer},
     fast_hash::FxHashMap,
     items::{ItemStack, Items},
     mobs::Mob,

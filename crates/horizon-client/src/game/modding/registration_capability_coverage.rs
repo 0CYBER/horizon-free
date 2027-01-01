@@ -5,7 +5,10 @@
 use super::{
     armor_stands, boats, composter::is_composter, machines::cauldron_contents, minecarts::CartKind,
 };
-use horizon_client::{containers::BlockEntity, mobs::species};
+use horizon_client::{
+    containers::{BlockEntity, ENDER_CHEST},
+    mobs::species,
+};
 use mod_api::ProvidedBy;
 
 /// Coverage of a built-in provider, independent of whether a particular runtime
@@ -22,7 +25,7 @@ pub(super) fn builtin(by: ProvidedBy, capability: &str, kind: &str) -> bool {
             if capability == mod_api::ITEMS.name {
                 // Composters and decorated pots expose saved/state-backed slots rather
                 // than a block entity in generic container discovery.
-                BlockEntity::has_builtin_item_container(kind)
+                BlockEntity::has_builtin_item_container(kind) && kind != ENDER_CHEST
                     || is_composter(kind)
                     || kind == "minecraft:decorated_pot"
             } else if capability == mod_api::FLUIDS.name {
@@ -125,7 +128,6 @@ mod tests {
                 "minecraft:trapped_chest",
                 "minecraft:oxidized_copper_chest",
                 "minecraft:barrel",
-                "minecraft:ender_chest",
                 "minecraft:red_shulker_box",
                 "minecraft:furnace",
                 "minecraft:blast_furnace",
@@ -148,6 +150,7 @@ mod tests {
             }
             for kind in [
                 "minecraft:stone",
+                "minecraft:ender_chest",
                 "minecraft:campfire",
                 "minecraft:lectern",
                 "minecraft:beehive",

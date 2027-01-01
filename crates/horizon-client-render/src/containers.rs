@@ -221,6 +221,9 @@ pub fn recipe_used_key(id: &str) -> String {
 }
 /// A hopper's slots: the only plain container with five.
 pub const HOPPER_SLOTS: usize = 5;
+/// The block whose slots back a menu but are no container: `EnderChestBlockEntity` is no
+/// `Container`, so commands, hoppers and item capabilities find nothing in it.
+pub const ENDER_CHEST: &str = "minecraft:ender_chest";
 
 /// The vanilla `BlockEntityType` identity of the block entity `block` holds
 /// (`BlockEntityType.validBlocks`): what chunk encoding, saving, spilling,

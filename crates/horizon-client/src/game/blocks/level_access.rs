@@ -1053,7 +1053,14 @@ impl LevelAccess for GameLevel<'_> {
                         .mod_container(self.world.block(pos.x, pos.y, pos.z).0)
                         .is_some()
             }
-            Some(entity) => !entity.slots().is_empty(),
+            Some(entity) => {
+                let state = self.world.block(pos.x, pos.y, pos.z);
+                !entity.slots().is_empty()
+                    && self
+                        .registry
+                        .state(state)
+                        .is_none_or(|s| s.name != horizon_client::containers::ENDER_CHEST)
+            }
             None => false,
         }
     }
