@@ -207,6 +207,9 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                         "symlink_warning.title.world",
                         "The world folder contains links",
                     ),
+                    Some(Alert::SavesFolder) => {
+                        get("selectWorld.unable_to_load", "Unable to load worlds")
+                    }
                     None => get("selectWorld.access_failure", "Failed to access world"),
                 };
                 ScreenInfo::new("world_error", join(&[&title, message]))

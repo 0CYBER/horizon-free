@@ -256,6 +256,8 @@ pub enum Alert {
     /// `symlink_warning.title.world`
     /// (`NoticeWithLinkScreen.createWorldSymlinkWarningScreen`).
     Symlink,
+    /// `ErrorScreen` over `selectWorld.unable_to_load`: the saves folder does not read.
+    SavesFolder,
 }
 #[derive(Clone, Debug)]
 pub enum Mode {

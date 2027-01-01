@@ -615,6 +615,20 @@ impl Title {
                     .does(crate::widgets::Action::Back),
                 ]
             }
+            Mode::Error {
+                alert: Some(Alert::SavesFolder),
+                ..
+            } => vec![
+                b(
+                    (w / 2.0).floor() - 100.0,
+                    140.0,
+                    200.0,
+                    &lang::get_or("gui.cancel", "Cancel"),
+                    true,
+                    39,
+                )
+                .does(crate::widgets::Action::Cancel),
+            ],
             Mode::Error { alert, .. } => {
                 let lines = self.message_lines.get();
                 let y = if alert.is_some() {

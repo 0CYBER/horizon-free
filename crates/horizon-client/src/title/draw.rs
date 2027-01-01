@@ -876,11 +876,17 @@ impl Title {
                 }
             }
             Mode::Error { message, alert, .. } => {
-                crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+                let saves_folder = matches!(alert, Some(Alert::SavesFolder));
+                if saves_folder {
+                    let (top, bottom) = (rgba(64, 32, 32, 255), rgba(80, 16, 16, 255));
+                    batch.fill_gradient(atlas, (0.0, 0.0, w, h), top, bottom);
+                } else {
+                    crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
+                }
                 phases(crate::screen_draw::RenderPhase::Background, batch);
                 let lines = self.error_lines(atlas, w, message);
                 self.message_lines.set(lines.len());
-                // AlertScreen: the title at 70, the text at 90.
+                // AlertScreen: the title at 70, the text at 90; ErrorScreen: at 90 and 110.
                 let (top, text_top, key, fallback, color) = if let Some(alert) = alert {
                     let (key, fallback, color) = match alert {
                         Alert::Incompatible => (
@@ -898,8 +904,14 @@ impl Title {
                             "The world folder contains links",
                             u32::MAX,
                         ),
+                        Alert::SavesFolder => (
+                            "selectWorld.unable_to_load",
+                            "Unable to load worlds",
+                            u32::MAX,
+                        ),
                     };
-                    (70.0, 90.0, key, fallback, color)
+                    let top = if saves_folder { 90.0 } else { 70.0 };
+                    (top, top + 20.0, key, fallback, color)
                 } else {
                     let top = confirm_top(h, lines.len());
                     (

@@ -4282,3 +4282,19 @@ fn init_children_measures_the_notice_before_its_first_draw() {
         assert_eq!(child.bounds, [x, y, 100.0, 20.0]);
     }
 }
+
+/// `WorldSelectionList.loadLevels`: a saves folder that does not read is an error, not "no
+/// worlds" and its Create New World; Escape stays and Cancel goes to the title.
+#[test]
+fn an_unreadable_saves_folder_opens_the_error_screen() {
+    let mut f = Fixture::new();
+    fs::remove_dir(&f.title.saves).unwrap();
+    fs::write(&f.title.saves, "a file").unwrap();
+    f.title.enter_singleplayer();
+    f.title.escape();
+    assert_eq!(f.title.mode.id(), "error");
+    let cancel = f.title.buttons(640.0, 480.0).remove(0);
+    f.title
+        .click(cancel.x + 1.0, cancel.y + 1.0, (640.0, 480.0));
+    assert!(matches!(f.title.mode, Mode::Main));
+}

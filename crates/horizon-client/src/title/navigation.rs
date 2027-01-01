@@ -64,8 +64,28 @@ impl Title {
             options.refresh_presets(&self.resources, self.preset_data.as_deref());
         }
     }
+    /// `WorldSelectionList.handleLevelLoadFailure`: whether the saves folder could not be read,
+    /// with its error screen opened.
+    pub(super) fn saves_failed(&mut self) -> bool {
+        let Err(error) = worlds::check_saves(&self.saves) else {
+            return false;
+        };
+        log::error!("Couldn't load level list: {error}");
+        self.set_mode(Mode::Error {
+            message: lang::get_or(
+                "selectWorld.load_folder_access",
+                "Unable to read or access the folder where game worlds are saved!",
+            ),
+            return_to: Box::new(Mode::Main),
+            alert: Some(Alert::SavesFolder),
+        });
+        true
+    }
     /// Vanilla bypasses the selector when there are no saves.
     pub fn enter_singleplayer(&mut self) {
+        if self.saves_failed() {
+            return;
+        }
         self.search.clear();
         self.search_focused = true;
         self.scroll.set(crate::ui::Scroll::default());
@@ -180,6 +200,9 @@ impl Title {
     /// back empty (the last world deleted, say) opens a fresh Create New
     /// World, whose Cancel goes to the title screen.
     pub(super) fn return_to_list(&mut self, folder: Option<&str>) {
+        if self.saves_failed() {
+            return;
+        }
         let worlds = list_worlds(&self.saves);
         *self.recent.borrow_mut() = None;
         if worlds.is_empty() {
@@ -834,6 +857,11 @@ impl Title {
                 let folder = world.folder.clone();
                 self.back_from_world(&folder);
             }
+            // ErrorScreen.shouldCloseOnEsc is false.
+            Mode::Error {
+                alert: Some(Alert::SavesFolder),
+                ..
+            } => {}
             Mode::Error { return_to, .. } => self.set_mode(*return_to.clone()),
             Mode::CreateFlat { .. } => {
                 if matches!(&self.mode, Mode::CreateFlat { flat, .. } if flat.page == flat::Page::Presets)
