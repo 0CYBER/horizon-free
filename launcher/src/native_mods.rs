@@ -70,11 +70,10 @@ pub(crate) use metadata::{
 };
 use metadata::{
     across_targets, build_revision, clear_incoming, files, installed_incoming, is_revision,
-    mismatch, newest, scan_bundles, scan_with, source_digest, unlisted_mixins, version_by,
-    warn_legacy, MANIFEST,
+    mismatch, newest, scan_bundles, scan_with, unlisted_mixins, version_by, warn_legacy, MANIFEST,
 };
 #[cfg(test)]
-use metadata::{installed_files, NATIVE_MANIFEST};
+use metadata::{installed_files, source_digest, NATIVE_MANIFEST};
 pub use picker::{Route, Routes};
 pub(crate) use pipeline::copy_base;
 pub use pipeline::{build, build_installed, build_server, build_then, playing, Switch};

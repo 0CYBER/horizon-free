@@ -995,7 +995,7 @@ pub(super) fn compile(
     for project in projects {
         catalog.log_mixins(&project.bundle.manifest)?;
     }
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    prepare_output(out)?;
     crate::storage::mark_used(out).map_err(super::cache_error)?;
     let deps = game.join("deps");
     let sdk = identity(game)?;
@@ -1277,6 +1277,12 @@ fn keep_library(
     Ok(Compiled { path, link })
 }
 
+/// Keep libraries and fingerprints, but never let an include see a deleted file or a removed mod.
+pub(super) fn prepare_output(out: &Path) -> Result<(), String> {
+    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    super::clear_incoming(&out.join("staged"))
+}
+
 /// Compile the mod against the SDK and the verified libraries of its dependencies.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compile_mod<'a>(
@@ -1300,7 +1306,7 @@ pub(super) fn compile_mod<'a>(
     let krate = project.crate_name();
     // Compile an isolated copy of the mod crate.
     let staged = out.join("staged").join(id);
-    super::copy_bundle(project.bundle, &staged)?;
+    let inputs = super::package::stage_crate(project.bundle, &staged)?;
     let source = staged.join(
         project
             .cargo
@@ -1351,9 +1357,7 @@ pub(super) fn compile_mod<'a>(
     let mut hash = Sha256::new();
     hash.update(build);
     hash.update(entry);
-    hash.update(
-        super::source_digest(project.bundle).ok_or(tr("Could not hash native mod inputs"))?,
-    );
+    hash.update(inputs);
     let version = &project.bundle.manifest.version;
     let identity = library_record::identity(build, id, version);
     let library = keep_library(library, identity, hash, &links, || {
@@ -1428,7 +1432,7 @@ pub fn compiling(id: &str) -> String {
 /// builds, with which crates, the cargo arguments, the compiler plan or how it stages. A build
 /// made by other rules is not used again, neither cargo's output nor the finished one: the next
 /// Play builds anew, and a mod those rules left out gets its chance.
-pub(crate) const RULES: u32 = 5;
+pub(crate) const RULES: u32 = 6;
 
 /// The folder a registry build's cargo output is kept in, under `native/prebuilt-build`: one per
 /// game build, Rust toolchain and launcher settings ([`RULES`]). Inside one, cargo's

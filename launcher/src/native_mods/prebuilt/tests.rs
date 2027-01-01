@@ -1,4 +1,52 @@
 #[test]
+fn a_warm_build_embeds_only_current_staged_files() {
+    use crate::native_mods::{self, tests::write_bundle};
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let out = tmp.path().join("build");
+    write_bundle(
+        &source,
+        "greeter",
+        r#"pub const TABLE: &str = include_str!("../uses.json");"#,
+    );
+    let table = source.join("uses.json");
+    let staged = out.join("staged/greeter");
+    let library = out.join("library");
+    let build = || {
+        let bundle = native_mods::bundle_in(&source).unwrap().unwrap();
+        super::prepare_output(&out).unwrap();
+        let key = native_mods::package::stage_crate(&bundle, &staged).unwrap();
+        super::keep_library(
+            library.clone(),
+            "greeter".into(),
+            Sha256::new_with_prefix(key),
+            &[],
+            || {
+                fs::copy(staged.join("uses.json"), &library)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            },
+        )
+    };
+    fs::write(&table, "[]").unwrap();
+    build().unwrap();
+    fs::write(&table, "{}").unwrap();
+    build().unwrap();
+    assert_eq!(fs::read_to_string(&library).unwrap(), "{}");
+
+    let retired = out.join("staged/retired");
+    fs::create_dir_all(&retired).unwrap();
+    fs::write(retired.join("notice.txt"), "removed mod").unwrap();
+    fs::remove_file(table).unwrap();
+    assert!(build().is_err(), "a clean build would fail the include");
+    assert!(!staged.join("uses.json").exists());
+    assert!(!retired.exists());
+}
+
+#[test]
 fn a_kept_consumer_requires_the_same_links_and_their_builds() {
     use super::{keep_library, Compiled};
     use sha2::{Digest, Sha256};

@@ -589,8 +589,8 @@ pub fn digest<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> String {
 }
 
 /// The selected flat files, without compatibility metadata, in the same order as
-/// `native_status::enabled` hashes an archive. Compiler caches and the Mods page use this digest;
-/// installed-build identity separately includes the uses table that decides inclusion.
+/// `native_status::enabled` hashes an archive for the Mods page.
+#[cfg(test)]
 pub(super) fn source_digest(bundle: &Bundle) -> Option<String> {
     Some(package::source_digest(
         &package::checked_files(bundle).ok()?,

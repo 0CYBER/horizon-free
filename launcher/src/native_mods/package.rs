@@ -95,8 +95,7 @@ fn with_uses(dir: &Path, mut files: Files) -> Files {
     files
 }
 
-/// Consent and the build record cover precisely the source bytes written here. Compatibility
-/// metadata belongs to the installed version key, but not the Mods page's source digest.
+/// The Mods page identifies sources independently of the compatibility table.
 pub(super) fn source_digest(files: &Files) -> String {
     super::digest(
         files
@@ -131,6 +130,23 @@ pub(super) fn snapshot(
 /// another game build as the package was.
 pub(super) fn copy(bundle: &Bundle, to: &Path) -> Result<(), String> {
     copy_files(to, checked_files(bundle)?)
+}
+
+/// Rust can embed any staged file, including the uses table omitted from the Mods page digest.
+pub(super) fn stage_crate(bundle: &Bundle, to: &Path) -> Result<String, String> {
+    let files = checked_files(bundle).map_err(|e| {
+        format!(
+            "{}: {e}",
+            crate::i18n::tr("Could not hash native mod inputs")
+        )
+    })?;
+    let digest = super::digest(
+        files
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+    );
+    copy_files(to, files)?;
+    Ok(digest)
 }
 
 /// Only code enters the tool; runtime resource packs stay with the package.

@@ -171,33 +171,37 @@ pub(super) fn build(
     };
     // The patched crates, against the prebuilt game and the mods.
     let mut sources = Vec::new();
-    for bundle in &prepared.bundles {
-        let files = super::package::checked_files(bundle)?;
+    for project in projects {
+        let files = super::package::checked_files(project.bundle)?;
         let names: Vec<Names> = files
             .iter()
             .map(|(name, bytes)| Names::read_file(name, bytes))
             .collect();
-        sources.push((crates[bundle.manifest.id.as_str()].as_str(), names));
+        sources.push((crates[project.bundle.manifest.id.as_str()].as_str(), names));
     }
     let mut compiled = Vec::new();
     for name in &prepared.names {
         let rlib = out.join(format!("lib{name}.rlib"));
         let source = prepared.dir.join(name).join("src/lib.rs");
         let text = fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
-        // Only the mods this crate can refer to are its inputs, and only they are linked to it: a
-        // change in another mod leaves the compiled crate as it is.
-        let linked = named_mods(&text, &sources);
+        // Link only the crates this patch can name. An embed can read any staged mod's files,
+        // including those of a mod with no patch rows, so those count as inputs too.
+        let (named, embeds) = named_mods(&text, &sources);
         let ids: Vec<&str> = prepared
             .bundles
             .iter()
             .map(|bundle| bundle.manifest.id.as_str())
-            .filter(|id| linked.contains(crates[id].as_str()))
+            .filter(|id| named.contains(crates[id].as_str()))
             .collect();
+        let inputs = projects
+            .iter()
+            .map(|project| project.bundle.manifest.id.as_str())
+            .filter(|id| embeds || ids.contains(id));
         let fingerprint = fingerprint(
             sdk.commit(),
             sdk.game_features(),
             &text,
-            ids.iter().map(|id| (crates[id].as_str(), &rlibs[id])),
+            inputs.map(|id| (crates[id].as_str(), &rlibs[id])),
         );
         let saved = rlib.with_extension("fingerprint");
         if rlib.is_file() && fs::read_to_string(&saved).ok().as_deref() == Some(&fingerprint) {
@@ -252,7 +256,19 @@ pub(super) fn build(
 /// The crates a Rust source can refer to: its identifiers, and its literals' text, which a macro
 /// could read as code. `None` when it may name any crate: it doesn't tokenize, or it says that it
 /// takes code from a file that isn't a `.rs` one, which may be outside the package.
-struct Names(Option<(HashSet<String>, Vec<String>)>);
+struct Names(Option<Read>);
+
+#[derive(Default)]
+struct Read {
+    idents: HashSet<String>,
+    literals: Vec<String>,
+    /// Whether a macro this source exports may embed a file: it names one of [`EMBEDS`] other than
+    /// to embed a file in its own crate, whose library covers that.
+    exports_embed: bool,
+}
+
+/// The macros that embed a file as it is. Their path is relative to the file they expand in.
+const EMBEDS: [&str; 2] = ["include_str", "include_bytes"];
 
 impl Names {
     /// The names in a packaged file. One that isn't a `.rs` file can be Rust too, and a macro can
@@ -263,9 +279,10 @@ impl Names {
         if name.ends_with(".rs") {
             return names;
         }
-        let (idents, mut literals) = names.0.unwrap_or_default();
-        literals.extend(std::str::from_utf8(bytes).map(Self::normal));
-        Self(Some((idents, literals)))
+        let mut read = names.0.unwrap_or_default();
+        read.literals
+            .extend(std::str::from_utf8(bytes).map(Self::normal));
+        Self(Some(read))
     }
 
     /// The Kelvin sign is the one character rustc's normalization (NFC) turns into an ASCII
@@ -275,48 +292,76 @@ impl Names {
     }
 
     fn read(source: &str) -> Self {
-        let (mut idents, mut literals) = Default::default();
-        let read = source
+        let mut read = Read::default();
+        let whole = source
             .parse()
-            .is_ok_and(|tokens| Self::collect(tokens, &mut idents, &mut literals));
-        Self(read.then_some((idents, literals)))
+            .is_ok_and(|tokens| read.collect(tokens, false));
+        Self(whole.then_some(read))
     }
 
-    /// Whether all the code `tokens` stand for is in them or in `.rs` files.
-    fn collect(
-        tokens: proc_macro2::TokenStream,
-        idents: &mut HashSet<String>,
-        literals: &mut Vec<String>,
-    ) -> bool {
+    fn has(&self, krate: &str) -> bool {
+        self.0.as_ref().is_none_or(|read| {
+            read.idents.contains(krate) || read.literals.iter().any(|text| text.contains(krate))
+        })
+    }
+
+    /// Whether a crate that uses this mod source's macros may embed a file through them.
+    fn exports_embed(&self) -> bool {
+        self.0.as_ref().is_none_or(|read| {
+            read.exports_embed
+                || read
+                    .literals
+                    .iter()
+                    .any(|text| EMBEDS.iter().any(|embed| text.contains(embed)))
+        })
+    }
+}
+
+impl Read {
+    /// Whether all the code `tokens` stand for is in them or in `.rs` files. `in_macro` tells that
+    /// they are a macro's tokens, which can end up in the macros it defines.
+    fn collect(&mut self, tokens: proc_macro2::TokenStream, in_macro: bool) -> bool {
         use proc_macro2::TokenTree;
+        let is = |token: Option<&TokenTree>, char| matches!(token, Some(TokenTree::Punct(punct)) if punct.as_char() == char);
         // Whether the tokens before this one are `path =`, as in `#[path = "file"]`.
         let (mut path, mut path_is) = (false, false);
-        for token in tokens {
+        // Whether the next group is a macro's tokens: `name!(..)` or `macro_rules! name { .. }`.
+        let (mut called, mut defines) = (false, false);
+        let mut tokens = tokens.into_iter().peekable();
+        while let Some(token) = tokens.next() {
             let (after_path, after_path_is) = (path, path_is);
             (path, path_is) = (false, false);
             match token {
                 TokenTree::Group(group) => {
-                    if !Self::collect(group.stream(), idents, literals) {
+                    if !self.collect(group.stream(), in_macro || called) {
                         return false;
                     }
+                    called = false;
                 }
                 TokenTree::Ident(ident) => {
-                    let ident = Self::normal(&ident.to_string());
+                    let ident = Names::normal(&ident.to_string());
                     let ident = ident.trim_start_matches("r#");
                     if ident == "include" {
                         return false;
                     }
+                    if EMBEDS.contains(&ident) && (in_macro || !is(tokens.peek(), '!')) {
+                        self.exports_embed = true;
+                    }
+                    called &= defines;
+                    defines = ident == "macro_rules";
                     path = ident == "path";
-                    idents.insert(ident.to_owned());
+                    self.idents.insert(ident.to_owned());
                 }
                 TokenTree::Literal(literal) => {
+                    called = false;
                     let text = literal.to_string();
                     let value = syn::parse_str::<syn::LitStr>(&text).map(|literal| literal.value());
                     if after_path_is && !value.as_ref().is_ok_and(|file| file.ends_with(".rs")) {
                         return false;
                     }
-                    literals.extend(value.map(|value| Self::normal(&value)));
-                    literals.push(Self::normal(&text));
+                    self.literals
+                        .extend(value.map(|value| Names::normal(&value)));
+                    self.literals.push(Names::normal(&text));
                 }
                 TokenTree::Punct(punct) => {
                     // `#[path = $file]`, in a macro.
@@ -324,39 +369,36 @@ impl Names {
                         return false;
                     }
                     path_is = after_path && punct.as_char() == '=';
+                    called = punct.as_char() == '!';
                 }
             }
         }
         true
     }
-
-    fn has(&self, krate: &str) -> bool {
-        self.0.as_ref().is_none_or(|(idents, literals)| {
-            idents.contains(krate) || literals.iter().any(|text| text.contains(krate))
-        })
-    }
 }
 
 /// The crates of `mods` (each with its Rust sources' names) that a patch crate's source can refer
 /// to: those it names, and those their own sources name, as a macro one mod exports may expand to
-/// another mod's path.
-fn named_mods<'a>(source: &str, mods: &[(&'a str, Vec<Names>)]) -> HashSet<&'a str> {
+/// another mod's path. And whether the crate can embed a file, itself or through such a macro.
+fn named_mods<'a>(source: &str, mods: &[(&'a str, Vec<Names>)]) -> (HashSet<&'a str>, bool) {
     let source = Names::read(source);
+    let mut embeds = EMBEDS.iter().any(|embed| source.has(embed));
     let mut named = HashSet::new();
     let mut unread = vec![&source];
     while let Some(names) = unread.pop() {
         for (krate, sources) in mods {
             if !named.contains(krate) && names.has(krate) {
                 named.insert(*krate);
+                embeds |= sources.iter().any(Names::exports_embed);
                 unread.extend(sources);
             }
         }
     }
-    named
+    (named, embeds)
 }
 
 /// What a compiled patch crate is made from: the game build and its features, the patched source
-/// (every mod's rows are applied in it), and the mod libraries linked to it. The toolchain and the
+/// (every mod's rows are applied in it), and the mods it links or embeds files from. The toolchain and the
 /// compiler settings are in the output folder's own key (`prebuilt::kept_build`).
 fn fingerprint<'a>(
     commit: &str,
@@ -1050,9 +1092,40 @@ mod reuse_tests {
             ),
         ];
         let through = super::named_mods("fn f() { fnr_alpha::call!() }", &mods);
-        assert_eq!(through, ["fnr_alpha", "fnr_beta"].into());
+        assert_eq!(through, (["fnr_alpha", "fnr_beta"].into(), false));
         let direct = super::named_mods("fn f() { fnr_beta::value() }", &mods);
-        assert_eq!(direct, ["fnr_beta"].into());
+        assert_eq!(direct, (["fnr_beta"].into(), false));
+    }
+
+    #[test]
+    fn a_patch_crate_that_can_embed_a_file_depends_on_every_mod() {
+        let embeds = |source: &str, alpha: &str| {
+            let mods = [
+                ("fnr_alpha", vec![super::Names::read(alpha)]),
+                ("fnr_beta", vec![super::Names::read("pub fn value() {}")]),
+            ];
+            super::named_mods(source, &mods).1
+        };
+        for embed in ["include_str", "include_bytes"] {
+            let direct = format!("const FILE: &[u8] = {embed}!(\"../a.txt\");");
+            assert!(embeds(&direct, ""), "{embed}");
+            let call = "fn f() { fnr_alpha::read!() }";
+            for alpha in [
+                // The path is relative to the patch crate, and needn't name the mod it is in.
+                format!(
+                    "macro_rules! read {{ () => {{ {embed}!(concat!(\"../be\", \"ta/a\")) }} }}"
+                ),
+                format!("define! {{ read {embed}!(\"../beta/a\") }}"),
+                format!("pub use std::{embed} as read;"),
+            ] {
+                assert!(embeds(call, &alpha), "{alpha}");
+                assert!(!embeds("fn f() {}", &alpha), "alpha isn't named: {alpha}");
+            }
+            // The mod's own library covers the files it embeds itself.
+            let own =
+                format!("const FILE: &[u8] = {embed}!(\"../a.txt\"); fn f() {{ if !g!() {{}} }}");
+            assert!(!embeds(call, &own), "{own}");
+        }
     }
 
     #[test]

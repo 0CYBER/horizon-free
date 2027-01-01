@@ -3,7 +3,6 @@
 use super::{api, dependencies, prebuilt};
 use crate::rust_toolchain::Toolchain;
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The template the mods library is written from, in the `api` slice.
@@ -29,7 +28,7 @@ pub(super) fn compile(
 ) -> Result<(PathBuf, Vec<PathBuf>), super::Stopped> {
     let (runtime, api) = (package.runtime.as_path(), package.api.as_path());
     let sdk = prebuilt::identity(runtime)?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    prebuilt::prepare_output(out)?;
     let deps = api.join("deps");
     let host = api.join("host");
     let runtime_deps = runtime.join("deps");
