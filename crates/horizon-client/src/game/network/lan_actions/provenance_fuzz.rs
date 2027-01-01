@@ -25,6 +25,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::game::native_entity_refs::tests::load_join_area;
 use crate::game::native_guest_turn_tests::with_guests;
 use crate::game::native_inventories::NativeInventoryKind;
 use horizon_client::lan::{Out, PlayerSender, playerdata};
@@ -549,6 +550,17 @@ struct Fuzz {
     digest: u64,
     /// A run of the shrinker prints nothing of its failure.
     quiet: bool,
+}
+
+/// Guest `conn` joins from their file, near the origin. One still waiting for its chunks isn't in
+/// the world: no save writes them, and no command finds them. Fails at its caller's line, by which
+/// the shrinker tells failures apart.
+#[track_caller]
+fn join(game: &mut Game<'_>, conn: u32) {
+    game.lan_guest_joined(conn, &[], [3.0, 64.0, 5.0]);
+    let guest = game.lan.as_ref().unwrap().hub.guest(conn).unwrap();
+    let (placed, at) = (guest.placed, guest.position);
+    assert!(placed, "guest{conn} still waits to join at {at:?}");
 }
 
 impl Drop for Fuzz {
@@ -1910,7 +1922,7 @@ impl Fuzz {
             guest.ender_items.fill(None);
         })
         .unwrap();
-        game.lan_guest_joined(conn, &[], [3.0, 64.0, 5.0]);
+        join(game, conn);
         Self::client_loaded(game, conn);
         let index = game.guest_index(conn).unwrap();
         game.observe_finished_guest(index);
@@ -2530,22 +2542,13 @@ fn run(plan: &Plan, at_step: &std::sync::atomic::AtomicU64) -> Done {
         game.set_allow_commands(true);
         // The fixture's guests took entity IDs 12 and 13 without the allocator knowing.
         game.next_entity = game.next_entity.max(1_000);
-        game.world
-            .chunks
-            .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
-        game.block_ticks
-            .add_empty_chunk(horizon_core::position::BlockPos::new(0, 0, 0).chunk())
-            .unwrap();
         // A floor that reaches into the chunks around, so that what is dropped stays: what a
         // broken block spills flies a little, and nothing held may fall out of the world. A
         // join waits for the 7x7 chunks around its spawn (`PrepareSpawnTask`).
+        load_join_area(game);
         for (cx, cz) in (-4..=4).flat_map(|cx| (-4..=4).map(move |cz| (cx, cz))) {
-            if (cx, cz) != (0, 0) {
-                let chunk = horizon_client::chunk::Chunk::empty(cx, cz);
-                game.world.chunks.insert((cx, cz), Arc::new(chunk));
-                let corner = horizon_core::position::BlockPos::new(cx * 16, 0, cz * 16);
-                game.block_ticks.add_empty_chunk(corner.chunk()).unwrap();
-            }
+            let chunk = horizon_core::position::ChunkPos::new(cx, cz);
+            game.block_ticks.add_empty_chunk(chunk).unwrap();
         }
         assert!(game.run_command("fill -8 63 -8 23 63 23 stone"));
         for (x, y, z) in CHESTS {

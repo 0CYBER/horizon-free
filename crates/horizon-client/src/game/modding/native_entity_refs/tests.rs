@@ -218,15 +218,14 @@ pub(in crate::game) fn prepare_entity_ticking_neighborhood(
     }
 }
 
-/// The chunks a join around the origin waits for: the 7x7 around its spawn
+/// The chunks a join around the origin waits for, lit: the 7x7 around its spawn
 /// (`PrepareSpawnTask`), wherever in the chunks beside the origin that is.
 pub(in crate::game) fn load_join_area(game: &mut super::Game<'_>) {
     for x in -4..=4 {
         for z in -4..=4 {
-            if !game.world.chunks.contains_key(&(x, z)) {
-                let chunk = Chunk::empty(x, z);
-                game.world.chunks.insert((x, z), Arc::new(chunk));
-            }
+            let here = game.world.chunks.get(&(x, z));
+            let chunk = here.map_or_else(|| Chunk::empty(x, z), |chunk| Chunk::clone(chunk));
+            game.streaming.insert_remote(&mut game.world, chunk);
         }
     }
 }

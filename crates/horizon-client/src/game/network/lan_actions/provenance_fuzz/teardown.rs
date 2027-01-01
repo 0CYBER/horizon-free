@@ -87,7 +87,7 @@ fn restart(game: &mut Game<'_>) {
         guest.inventory.fill(None);
     })
     .unwrap();
-    game.lan_guest_joined(12, &[], [3.0, 64.0, 5.0]);
+    join(game, 12);
     let (registry, biomes) = (&game.pack.assets.registry, game.res.biomes());
     let mut loaded = game.save.load(0, 0, registry, biomes).unwrap();
     game.world.block_entities.clear();
@@ -138,9 +138,8 @@ fn world(game: &mut Game<'_>) {
     game.build_registries();
     game.set_allow_commands(true);
     // A join waits for the 7x7 chunks around its spawn (`PrepareSpawnTask`).
+    load_join_area(game);
     for (cx, cz) in (-4..=4).flat_map(|cx| (-4..=4).map(move |cz| (cx, cz))) {
-        let chunk = horizon_client::chunk::Chunk::empty(cx, cz);
-        game.world.chunks.insert((cx, cz), Arc::new(chunk));
         game.block_ticks
             .add_empty_chunk(horizon_core::position::ChunkPos::new(cx, cz))
             .unwrap();

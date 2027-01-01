@@ -447,7 +447,7 @@ impl Fuzz {
 
         // The players join again from their files.
         for conn in [12, 13] {
-            game.lan_guest_joined(conn, &[], [3.0, 64.0, 5.0]);
+            join(game, conn);
             Self::client_loaded(game, conn);
             let index = game.guest_index(conn).unwrap();
             game.observe_finished_guest(index);
