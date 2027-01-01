@@ -17,6 +17,10 @@ use winit::keyboard::KeyCode;
 /// A client that takes this long to tick is stalled.
 const TICK_WAIT: Duration = Duration::from_secs(5);
 
+/// A server that has not let the player in by then may never do so: the level loading screen
+/// gives up waiting for chunks after 30 s, but only once the server has started to send them.
+const LOADING_WAIT: Duration = Duration::from_secs(60);
+
 /// Only isolated clients tie deferred input to the requesting connection.
 struct PendingAction {
     cancelled: Arc<AtomicBool>,
@@ -45,6 +49,8 @@ pub(super) struct PendingChat {
     /// A client mod has already turned the command down.
     mods_passed: bool,
     deadline: Instant,
+    /// When it stops waiting for the level loading screen, set while that is up.
+    loading_deadline: Option<Instant>,
     /// The tick count when its turn came.
     since: Option<u64>,
     /// Set while the chat screen this message opened is up: the draft put aside for it.
@@ -206,6 +212,7 @@ impl Game<'_> {
             action: self.pending_action(cancelled),
             mods_passed,
             deadline: Instant::now(),
+            loading_deadline: None,
             since: None,
             opened: None,
         });
@@ -245,9 +252,21 @@ impl Game<'_> {
             chat.since = None;
         }
         let Some(since) = chat.since else {
-            // A turn in flight ends first: a player does not turn and type at once. So does the
-            // level loading screen, which takes the keys and closes by itself.
-            if self.agent.glide.is_none() && !(self.player.is_some() && self.loading_screen_up()) {
+            // The level loading screen takes the keys.
+            let loading = self.player.is_some() && self.loading_screen_up();
+            let now = Instant::now();
+            for waiting in self.agent.chats.iter_mut().chain([&mut chat]) {
+                let deadline = waiting.loading_deadline.unwrap_or(now + LOADING_WAIT);
+                waiting.loading_deadline = loading.then_some(deadline);
+            }
+            if chat.loading_deadline.is_some_and(|at| now >= at) {
+                let why = "the level loading screen did not close; nothing was sent";
+                self.abandon_chat(chat, &json!({ "error": why }));
+                self.advance_chat();
+                return;
+            }
+            // A turn in flight ends first: a player does not turn and type at once.
+            if self.agent.glide.is_none() && !loading {
                 chat.since = Some(self.ticks);
                 chat.deadline = Instant::now() + TICK_WAIT;
                 if self.screen == Screen::Playing
