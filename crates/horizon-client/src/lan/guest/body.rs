@@ -12,6 +12,7 @@ impl SavedBody {
             velocity: [v.x, v.y, v.z],
             food_exhaustion: motion.health.food.exhaustion,
             food_tick_timer: motion.health.food.timer,
+            hurt_time: motion.health.hurt.hurt_time,
             ticks_frozen: motion.ticks_frozen,
             tick_count: motion.health.tick_count,
             no_gravity: motion.no_gravity,
@@ -30,6 +31,7 @@ impl SavedBody {
         motion.velocity = Vec3::new(x, y, z);
         motion.health.food.exhaustion = self.food_exhaustion;
         motion.health.food.timer = self.food_tick_timer;
+        motion.health.hurt.hurt_time = self.hurt_time;
         motion.ticks_frozen = self.ticks_frozen;
         motion.health.tick_count = self.tick_count;
         motion.no_gravity = self.no_gravity;
@@ -267,6 +269,8 @@ impl Guest {
             self.carried_hit = None;
             self.carried_ticks = None;
             self.carried_no_gravity = false;
+            self.carried_hunger = None;
+            self.carried_hurt_time = 0;
             self.death_canceled = false;
             self.death_time = 0;
         }
@@ -277,6 +281,8 @@ impl Guest {
             self.carried_hit = m.health.accepted_hit.take();
             self.carried_ticks = Some(m.health.tick_count);
             self.carried_no_gravity = m.no_gravity;
+            self.carried_hunger = Some((m.health.food.exhaustion, m.health.food.timer));
+            self.carried_hurt_time = m.health.hurt.hurt_time;
         }
         Some(m)
     }

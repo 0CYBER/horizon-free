@@ -2828,11 +2828,14 @@ fn resident_water_and_lava_are_not_treated_as_air() {
     let extra = horizon_core::nbt::Tag::compound([
         ("Fire", horizon_core::nbt::Tag::Short(160)),
         ("Air", horizon_core::nbt::Tag::Short(8)),
+        ("HurtTime", horizon_core::nbt::Tag::Short(6)),
     ]);
     let mut level = crate::save::Level {
         health: 13.0,
         food: 11,
         saturation: 2.25,
+        food_exhaustion: 1.5,
+        food_tick_timer: 33,
         player_extra: Some(extra),
         flying: true,
         ..Default::default()
@@ -2850,6 +2853,14 @@ fn resident_water_and_lava_are_not_treated_as_air() {
             w.player.health.food.saturation
         ),
         (13.0, 11, 2.25)
+    );
+    assert_eq!(
+        (
+            w.player.health.food.exhaustion,
+            w.player.health.food.timer,
+            w.player.health.hurt.hurt_time
+        ),
+        (1.5, 33, 6)
     );
     let mut respawn = PlayerMotion::new(resources, Vec3::new(20.5, 4.0, 20.5)).unwrap();
     respawn.load_saved_state_once(&mut pending, &level).unwrap();

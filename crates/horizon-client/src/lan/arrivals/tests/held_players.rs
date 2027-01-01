@@ -675,6 +675,7 @@ fn record_with_a_body() -> serde_json::Value {
             velocity: [0.25, 0.0, -0.125],
             food_exhaustion: 1.5,
             food_tick_timer: 33,
+            hurt_time: 4,
             ticks_frozen: 60,
             tick_count: 0,
             invulnerable: false,
@@ -687,6 +688,7 @@ fn record_with_a_body() -> serde_json::Value {
         if let Tag::Compound(map) = &mut extra {
             map.insert("HorizonTest".into(), Tag::Int(7));
         }
+        g.death_time = 3;
         g.saved = Some(extra);
         g.waypoint_icon.style =
             horizon_core::identifier::Identifier::parse("example:flag").unwrap();
@@ -721,7 +723,7 @@ fn a_whole_import_keeps_the_body_and_the_keys_horizon_does_not_model() {
 }
 
 /// The body's values follow their parts: the fall and motion the position, the air, fire,
-/// freezing and food exhaustion and timer the health. A part left out keeps the held
+/// freezing, hurt and death times and food exhaustion and timer the health. A part left out keeps the held
 /// player's own, and its saved vehicle.
 #[test]
 fn the_body_values_follow_their_parts() {
@@ -734,6 +736,7 @@ fn the_body_values_follow_their_parts() {
         velocity: [0.0; 3],
         food_exhaustion: 0.0,
         food_tick_timer: 0,
+        hurt_time: 2,
         ticks_frozen: 0,
         tick_count: 0,
         invulnerable: false,
@@ -754,6 +757,14 @@ fn the_body_values_follow_their_parts() {
                 horizon_core::identifier::Identifier::parse("example:mine").unwrap();
         });
     }
+    let request = serde_json::json!({ "record": record, "parts": ["recipe_book"], "place": false });
+    import_player(&mut hub, UUID_N, &request).unwrap();
+    let g = &hub.guests[1];
+    assert_eq!((g.loaded_body.unwrap().hurt_time, g.death_time), (2, 0));
+    hub.guests.update(1, |g| g.loaded_body = None);
+    import_player(&mut hub, UUID_N, &request).unwrap();
+    assert_eq!(hub.guests[1].loaded_body.unwrap().hurt_time, 0);
+    hub.guests.update(1, |g| g.loaded_body = Some(mine));
     let request = serde_json::json!({ "record": record, "parts": ["health"], "place": false });
     import_player(&mut hub, UUID_N, &request).unwrap();
     assert_eq!(
@@ -766,6 +777,7 @@ fn the_body_values_follow_their_parts() {
         (40, 100, 60)
     );
     assert_eq!((body.food_exhaustion, body.food_tick_timer), (1.5, 33));
+    assert_eq!((body.hurt_time, hub.guests[1].death_time), (4, 3));
     assert_eq!(
         (body.fall_distance, body.velocity),
         (0.0, [0.0; 3]),
@@ -794,6 +806,7 @@ fn a_record_with_impossible_values_is_refused() {
                 velocity: [0.0; 3],
                 food_exhaustion: 41.0,
                 food_tick_timer: 0,
+                hurt_time: 0,
                 ticks_frozen: 0,
                 tick_count: 0,
                 invulnerable: false,

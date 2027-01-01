@@ -286,6 +286,7 @@ fn acting_guest_handles_resolve_during_guest_turns() {
                     velocity: [0.0; 3],
                     food_exhaustion: 0.0,
                     food_tick_timer: 0,
+                    hurt_time: 0,
                     ticks_frozen: 0,
                     tick_count: 0,
                     invulnerable: false,

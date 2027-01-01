@@ -160,6 +160,8 @@ impl Game<'_> {
             .is_some_and(|g| g.awaiting_teleport.is_some())
         {
             self.tick_server(true)?;
+            // A teleport sent again since (`updateAwaitingTeleport`) has a new id.
+            self.second_accept_teleport()?;
             if Instant::now() > deadline {
                 return Err("second player: never accepted its teleport".into());
             }

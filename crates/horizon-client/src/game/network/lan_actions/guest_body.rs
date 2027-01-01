@@ -45,6 +45,18 @@ pub(super) fn initialize(resources: &MotionResources, guest: &mut Guest) -> bool
     if let (Some(m), Some(ticks)) = (guest.motion.as_mut(), guest.carried_ticks.take()) {
         m.health.tick_count = ticks;
     }
+    if let (Some(m), Some((exhaustion, timer))) =
+        (guest.motion.as_mut(), guest.carried_hunger.take())
+    {
+        m.health.food.exhaustion = exhaustion;
+        m.health.food.timer = timer;
+    }
+    let hurt_time = std::mem::take(&mut guest.carried_hurt_time);
+    if hurt_time > 0
+        && let Some(m) = guest.motion.as_mut()
+    {
+        m.health.hurt.hurt_time = hurt_time;
+    }
     if std::mem::take(&mut guest.carried_no_gravity)
         && let Some(m) = guest.motion.as_mut()
     {

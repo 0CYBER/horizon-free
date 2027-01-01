@@ -56,6 +56,9 @@ impl PlayerMotion {
             self.health.invulnerable_time = extra
                 .and_then(|t| crate::save::number(t.get("invulnerable_time")))
                 .unwrap_or(0) as i32;
+            self.health.hurt.hurt_time = extra
+                .and_then(|t| crate::save::number(t.get("HurtTime")))
+                .unwrap_or(0) as i32;
             self.fall_distance = level.fall_distance;
             // ServerPlayer.readAdditionalSaveData:
             // `getBooleanOr("spawn_extra_particles_on_fall", false)` (byte
@@ -78,6 +81,8 @@ impl PlayerMotion {
             self.internal_set_absorption(level.absorption)?;
             self.health.food.food = level.food;
             self.health.food.saturation = level.saturation;
+            self.health.food.exhaustion = level.food_exhaustion;
+            self.health.food.timer = level.food_tick_timer;
             self.flying = level.flying;
         }
         Ok(())

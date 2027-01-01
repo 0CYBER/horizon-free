@@ -492,6 +492,16 @@ impl Game<'_> {
             .map(|h| self.ridden_by_others(&h.hub.guests, self.dim.id(), None, false))
             .unwrap_or_default();
         let vehicle = self.parent_vehicle_tag(self.riding, &others);
+        // `LivingEntity.deathTime` and `Player.sleepCounter` of the player whose turn it is.
+        let death_time = match self.lan_acting {
+            Some(conn) => self
+                .lan
+                .as_ref()
+                .and_then(|h| h.hub.guest(conn))
+                .map_or(0, |g| g.death_time as i32),
+            None => self.death_time().unwrap_or(0),
+        };
+        let sleep_timer = self.sleep_timer;
         // Only the local player's file is this one's to rewrite.
         let local = self.serving.is_none() && self.options.dedicated.is_none();
         let level = &mut self.level;
@@ -539,6 +549,14 @@ impl Game<'_> {
                     ),
                 );
                 map.insert("Air".into(), horizon_core::nbt::Tag::Short(p.air as i16));
+                // LivingEntity.addAdditionalSaveData and Player.addAdditionalSaveData.
+                for (key, ticks) in [
+                    ("HurtTime", p.health.hurt.hurt_time),
+                    ("DeathTime", death_time),
+                    ("SleepTimer", sleep_timer as i32),
+                ] {
+                    map.insert(key.into(), horizon_core::nbt::Tag::Short(ticks as i16));
+                }
                 // Entity.saveWithoutId writes TicksFrozen only above 0.
                 if p.ticks_frozen > 0 {
                     map.insert(
@@ -588,6 +606,8 @@ impl Game<'_> {
             level.fall_flying = p.fall_flying;
             level.food = p.health.food.food;
             level.saturation = p.health.food.saturation;
+            level.food_exhaustion = p.health.food.exhaustion;
+            level.food_tick_timer = p.health.food.timer;
             level.flying = p.flying;
         }
         level.inventory = self

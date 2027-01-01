@@ -365,7 +365,7 @@ struct Kept {
     equipment: Option<horizon_items::equipment::Equipment>,
     ender: Option<Vec<Option<crate::items::ItemStack>>>,
     experience: Option<(i32, f32, i32, i32, i32)>,
-    health: Option<(f32, Option<f32>, i32, f32)>,
+    health: Option<(f32, Option<f32>, i32, f32, u32)>,
     effects: Option<crate::effects::PlayerEffects>,
     game_mode: Option<GameMode>,
     position: Option<([f64; 3], [f64; 3], f32, f32, f32, bool, Option<[i32; 4]>)>,
@@ -412,6 +412,7 @@ impl Kept {
                 g.saved_absorption,
                 g.food,
                 g.saturation,
+                g.death_time,
             )),
             effects: (!has("effects")).then(|| g.effects.clone()),
             game_mode: (!has("game_mode")).then_some(GameMode {
@@ -461,9 +462,10 @@ impl Kept {
             (g.xp_level, g.xp_progress, g.xp_total, g.score, g.xp_seed) =
                 (level, progress, total, score, seed);
         }
-        if let Some((health, absorption, food, saturation)) = self.health {
+        if let Some((health, absorption, food, saturation, death_time)) = self.health {
             (g.health, g.saved_absorption, g.food, g.saturation) =
                 (health, absorption, food, saturation);
+            g.death_time = death_time;
         }
         if let Some(effects) = self.effects {
             g.effects = effects;
@@ -487,8 +489,8 @@ impl Kept {
             g.recipe_book = recipes;
         }
         // The body mixes the two: its fall and motion go with the position, its air, fire,
-        // freezing and food exhaustion and timer with the health. What a part does not take
-        // is put back value by value.
+        // freezing, hurt time, food exhaustion and timer with the health. What a part does
+        // not take is put back value by value.
         match (self.body, g.loaded_body.as_mut()) {
             (Some(mine), Some(imported)) => {
                 if !has("position") {
@@ -503,9 +505,11 @@ impl Kept {
                     imported.ticks_frozen = mine.ticks_frozen;
                     imported.food_exhaustion = mine.food_exhaustion;
                     imported.food_tick_timer = mine.food_tick_timer;
+                    imported.hurt_time = mine.hurt_time;
                 }
             }
             (Some(mine), None) => g.loaded_body = Some(mine),
+            (None, Some(imported)) if !has("health") => imported.hurt_time = 0,
             (None, _) => {}
         }
         if let Some((saved, icon, death, credits, post, attachments)) = self.other {

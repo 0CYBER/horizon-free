@@ -107,6 +107,14 @@ fn the_credits_respawn_waits_for_the_client_to_load() {
             ]),
         ),
     ]));
+    let [x, y, z] = guest.position;
+    let mut body = horizon_client::motion::PlayerMotion::new(
+        game.motion,
+        horizon_core::geometry::Vec3::new(x, y, z),
+    )
+    .unwrap();
+    body.health.hurt.hurt_time = 7;
+    guest.motion = Some(Box::new(body));
     guest.placed = true;
     guest.won_game = true;
     guest.loaded = true;
@@ -130,6 +138,11 @@ fn the_credits_respawn_waits_for_the_client_to_load() {
     );
     assert_eq!(host.play[&2].using, None, "nor the use of an item");
     let guest = &host.hub.guests[0];
+    let hurt_time = match &guest.motion {
+        Some(body) => body.health.hurt.hurt_time,
+        None => guest.carried_hurt_time,
+    };
+    assert_eq!(hurt_time, 0, "the new player was not hit");
     assert!(
         guest
             .saved

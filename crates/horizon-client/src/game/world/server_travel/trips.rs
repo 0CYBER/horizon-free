@@ -73,8 +73,10 @@ impl Game<'_> {
                 host.hub.guests.update(i, |g| {
                     g.body_yaw = 0.0;
                     g.carried_ticks = None;
+                    g.carried_hurt_time = 0;
                     if let Some(m) = g.motion.as_mut() {
                         m.health.tick_count = 0;
+                        m.health.hurt.hurt_time = 0;
                     }
                 });
             }

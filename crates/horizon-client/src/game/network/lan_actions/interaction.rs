@@ -616,6 +616,12 @@ impl Game<'_> {
     pub(super) fn guest_tick_death(&mut self, gi: usize) {
         let removed = self.lan.as_mut().and_then(|host| {
             host.hub.guests.update(gi, |guest| {
+                // LivingEntity.baseTick: `hurtTime` counts down on a dead body too.
+                if let Some(body) = guest.motion.as_mut()
+                    && body.health.hurt.hurt_time > 0
+                {
+                    body.health.hurt.hurt_time -= 1;
+                }
                 if !guest.tick_death() || guest.death_time != 20 {
                     return None;
                 }

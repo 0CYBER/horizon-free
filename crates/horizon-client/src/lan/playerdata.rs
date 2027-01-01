@@ -446,6 +446,8 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
             .and_then(|t| crate::save::number(t.get(key)))
             .unwrap_or(default) as i32
     };
+    // `tickDeath` removes a body saved at 20 or more on its next tick, as at 20.
+    guest.death_time = short("DeathTime", 0).clamp(0, 19) as u32;
     // Entity.load: a component of Motion over 10 blocks a tick reads as 0.
     let motion = level.motion.map(|v| if v.abs() > 10.0 { 0.0 } else { v });
     guest.loaded_body = Some(SavedBody {
@@ -456,6 +458,7 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
         velocity: motion,
         food_exhaustion: level.food_exhaustion,
         food_tick_timer: level.food_tick_timer,
+        hurt_time: short("HurtTime", 0),
         ticks_frozen: short("TicksFrozen", 0),
         tick_count: 0,
         // The `Invulnerable` flag and its window, as the host's own load
@@ -1022,13 +1025,23 @@ pub fn store(guest: &Guest, level: &mut Level, vehicle: Option<Tag>) {
         .as_deref()
         .map(crate::motion::PlayerMotion::saved_attributes)
         .or_else(|| guest.carried_attributes.clone());
-    if let Some(attributes) = attributes {
-        let extra = level
-            .player_extra
-            .get_or_insert_with(|| horizon_core::nbt::Tag::Compound(Default::default()));
-        if let horizon_core::nbt::Tag::Compound(map) = extra {
+    let extra = level
+        .player_extra
+        .get_or_insert_with(|| horizon_core::nbt::Tag::Compound(Default::default()));
+    if let horizon_core::nbt::Tag::Compound(map) = extra {
+        if let Some(attributes) = attributes {
             map.insert("attributes".into(), attributes);
         }
+        let hurt_time = body.map_or(guest.carried_hurt_time, |b| b.hurt_time);
+        map.insert("HurtTime".into(), Tag::Short(hurt_time as i16));
+        map.insert("DeathTime".into(), Tag::Short(guest.death_time as i16));
+        map.insert("SleepTimer".into(), Tag::Short(guest.sleep_timer as i16));
+    }
+    if body.is_none()
+        && let Some((exhaustion, timer)) = guest.carried_hunger
+    {
+        level.food_exhaustion = exhaustion;
+        level.food_tick_timer = timer;
     }
     level.recipe_book = guest.recipe_book.clone();
     level.ender_items = guest.ender_items.clone();

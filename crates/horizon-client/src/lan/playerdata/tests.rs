@@ -1156,6 +1156,7 @@ fn saved_body() -> SavedBody {
         velocity: [0.0; 3],
         food_exhaustion: 0.0,
         food_tick_timer: 0,
+        hurt_time: 0,
         ticks_frozen: 0,
         tick_count: 0,
         invulnerable: false,
@@ -1179,6 +1180,40 @@ fn a_saved_burn_and_fall_come_back() {
     });
     let (_, back) = round_trip(&g);
     assert_eq!(back.loaded_body, g.loaded_body);
+}
+
+/// The file's `HurtTime`, `DeathTime` and `SleepTimer` are the live ones, not those it was
+/// loaded with, and the first two come back.
+#[test]
+fn live_hurt_death_and_sleep_times_are_saved() {
+    let mut g = guest();
+    g.saved = Some(Tag::compound([
+        ("HurtTime", Tag::Short(9)),
+        ("DeathTime", Tag::Short(9)),
+        ("SleepTimer", Tag::Short(9)),
+    ]));
+    g.loaded_body = Some(SavedBody {
+        hurt_time: 4,
+        ..saved_body()
+    });
+    g.sleep_timer = 7;
+    g.death_time = 15;
+    let (tag, back) = round_trip(&g);
+    assert_eq!(tag.get("HurtTime"), Some(&Tag::Short(4)));
+    assert_eq!(tag.get("DeathTime"), Some(&Tag::Short(15)));
+    assert_eq!(tag.get("SleepTimer"), Some(&Tag::Short(7)));
+    assert_eq!(back.death_time, 15);
+    assert_eq!(back.loaded_body, g.loaded_body);
+
+    // Between two bodies, the values the next one takes over.
+    g.loaded_body = None;
+    g.carried_hurt_time = 6;
+    g.carried_hunger = Some((2.5, 30));
+    let (tag, back) = round_trip(&g);
+    assert_eq!(tag.get("HurtTime"), Some(&Tag::Short(6)));
+    assert_eq!(tag.get("DeathTime"), Some(&Tag::Short(15)));
+    let body = back.loaded_body.unwrap();
+    assert_eq!((body.food_exhaustion, body.food_tick_timer), (2.5, 30));
 }
 
 /// arismoko/horizon#916, coderabbit: a guest's `Invulnerable` flag and its window ride
@@ -1363,6 +1398,7 @@ fn a_saved_exhaustion_and_food_timer_come_back() {
     g.loaded_body = Some(SavedBody {
         food_exhaustion: 2.75,
         food_tick_timer: 37,
+        hurt_time: 0,
         ..saved_body()
     });
     let (tag, back) = round_trip(&g);

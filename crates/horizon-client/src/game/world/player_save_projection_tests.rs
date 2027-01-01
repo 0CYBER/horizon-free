@@ -343,3 +343,29 @@ fn player_on_ground_is_saved_live() {
         );
     });
 }
+
+/// The hurt, sleep and hunger counters in `/data get` and `nbt=` selectors are the live
+/// body's (`LivingEntity`, `Player` and `FoodData.addAdditionalSaveData`).
+#[test]
+#[ignore = "daily"]
+fn player_timers_are_saved_live() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let mut body = PlayerMotion::new(game.motion, Vec3::new(8.5, 200.0, 8.5)).unwrap();
+        body.health.hurt.hurt_time = 10;
+        body.health.food.exhaustion = 2.5;
+        body.health.food.timer = 30;
+        game.player = Some(body);
+        game.sleep_timer = 42;
+        let tag = game.player_nbt().unwrap();
+        assert_eq!(tag.get("HurtTime"), Some(&Tag::Short(10)));
+        assert_eq!(tag.get("SleepTimer"), Some(&Tag::Short(42)));
+        assert_eq!(
+            tag.get("foodExhaustionLevel"),
+            Some(&Tag::Float(2.5_f32.to_bits()))
+        );
+        assert_eq!(tag.get("foodTickTimer"), Some(&Tag::Int(30)));
+    });
+}

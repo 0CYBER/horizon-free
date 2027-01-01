@@ -53,6 +53,7 @@ fn co_located_guests_own_distinct_streams_and_restore_the_saved_body() {
         velocity: [0.25, -0.5, 0.75],
         food_exhaustion: 1.25,
         food_tick_timer: 17,
+        hurt_time: 9,
         ticks_frozen: 23,
         tick_count: 142,
         invulnerable: true,
@@ -113,7 +114,11 @@ fn accepted_hit_moves_through_teleport_restore_but_not_respawn() {
         let mut player = guest(2);
         assert!(initialize(&resources, &mut player));
         player.motion.as_mut().unwrap().health.accepted_hit = Some(hit.clone());
-        player.motion.as_mut().unwrap().no_gravity = true;
+        let body = player.motion.as_mut().unwrap();
+        body.no_gravity = true;
+        body.health.food.exhaustion = 2.5;
+        body.health.food.timer = 30;
+        body.health.hurt.hurt_time = 7;
         let previous = player.new_body(restore_all).unwrap();
         if restore_all {
             assert!(
@@ -140,6 +145,20 @@ fn accepted_hit_moves_through_teleport_restore_but_not_respawn() {
             player.motion.as_ref().unwrap().no_gravity,
             restore_all,
             "no-gravity follows a teleport restore, not a respawn"
+        );
+        let health = &player.motion.as_ref().unwrap().health;
+        assert_eq!(
+            (
+                health.food.exhaustion,
+                health.food.timer,
+                health.hurt.hurt_time
+            ),
+            if restore_all {
+                (2.5, 30, 7)
+            } else {
+                (0.0, 0, 0)
+            },
+            "the hunger and hurt counters follow a teleport, not a respawn"
         );
         assert!(
             !player.carried_no_gravity,

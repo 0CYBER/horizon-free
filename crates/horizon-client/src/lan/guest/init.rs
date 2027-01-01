@@ -281,6 +281,8 @@ impl Guest {
             carried_hit: None,
             carried_ticks: None,
             carried_no_gravity: false,
+            carried_hunger: None,
+            carried_hurt_time: 0,
             saved_vehicle: None,
             saved_vehicle_waited: 0,
             logs_kept: None,
