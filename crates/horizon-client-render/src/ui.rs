@@ -1050,6 +1050,30 @@ pub fn menu_background(
         batch.fill(atlas, x, y, w, h, rgba(0, 0, 0, 160));
     }
 }
+
+/// `LoadingDotsText.get`.
+pub fn loading_dots(millis: u128) -> &'static str {
+    ["O o o", "o O o", "o o O", "o O o"][(millis / 300 % 4) as usize]
+}
+
+/// `LoadingDotsWidget` in the middle of `rect`: the message over the moving dots, 28 tall.
+pub fn loading_dots_widget(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    message: &Text,
+    [x, y, w, h]: [f32; 4],
+    millis: u128,
+) {
+    let mw = atlas.font.width_text(message).ceil();
+    let left = (x + (w - mw) / 2.0).trunc();
+    let top = (y + (h - 28.0) / 2.0).trunc();
+    let centre = left + (mw / 2.0).trunc();
+    batch.text_styled(atlas, message, left, top + 2.0, u32::MAX, true);
+    let dots = loading_dots(millis);
+    let dw = HudBatch::text_width(atlas, dots).ceil();
+    let dots_x = centre - (dw / 2.0).trunc();
+    batch.text(atlas, dots, dots_x, top + 17.0, 0xFF80_8080, true);
+}
 /// Header and footer separators of list screens.
 pub fn separators(
     batch: &mut HudBatch,

@@ -52,6 +52,8 @@ pub struct RulesScreen {
     confirm: bool,
     /// InWorldGameRulesScreen rather than WorldCreationGameRulesScreen.
     in_world: bool,
+    /// The server has yet to answer REQUEST_GAMERULE_VALUES.
+    loading: bool,
 }
 
 fn name_key(r: &Rule) -> String {
@@ -146,6 +148,16 @@ impl RulesScreen {
     pub fn new(rules: &GameRules) -> Self {
         Self::build(rules, true)
     }
+    /// InWorldGameRulesScreen until the server sends its rules: everything but the list.
+    pub fn loading() -> Self {
+        Self {
+            loading: true,
+            ..Self::build(&GameRules::default(), true)
+        }
+    }
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
     /// WorldCreationGameRulesScreen over the new world's rules.
     pub fn for_creation(rules: &GameRules) -> Self {
         Self::build(rules, false)
@@ -178,6 +190,7 @@ impl RulesScreen {
             scroll: ui::Scroll::default(),
             confirm: false,
             in_world,
+            loading: false,
         }
     }
 
@@ -205,6 +218,9 @@ impl RulesScreen {
     /// RuleList.populateChildren: the rules matching the search (id, name,
     /// category or description), by category, each sorted by description id.
     fn rows(&self) -> Vec<Row> {
+        if self.loading {
+            return Vec::new();
+        }
         let filter = self.search.value.to_lowercase();
         let has = |s: &str| s.to_lowercase().contains(&filter);
         let mut categories: Vec<(&str, Vec<&Rule>)> = Vec::new();
@@ -458,46 +474,22 @@ impl RulesScreen {
         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, self.in_world);
     }
 
-    /// Paint contents once and return the hovered tooltip for after Foreground.
-    pub fn draw_contents(
+    /// RuleList: the rules matching the search.
+    fn draw_list(
         &mut self,
         batch: &mut HudBatch,
         atlas: &HudAtlas,
         cursor: (f32, f32),
-    ) -> Option<Vec<Text>> {
+        rows: &[Row],
+    ) {
         let (w, h) = (batch.width, batch.height);
-        // AbstractGameRulesScreen: its title; InWorldGameRulesScreen's
-        // discard question is a ConfirmScreen (title and message).
-        crate::widgets::begin_screen(|| {
-            let tr = |key: &str| Text::translate(key, &[]).plain();
-            if self.confirm {
-                crate::widgets::ScreenInfo::new(
-                    "game_rules/discard",
-                    crate::widgets::join_for_narration(&[
-                        &tr("editGamerule.inGame.discardChanges.title"),
-                        &tr("editGamerule.inGame.discardChanges.message"),
-                    ]),
-                )
-            } else {
-                crate::widgets::ScreenInfo::new("game_rules", tr("editGamerule.title"))
-            }
-        });
-        if self.confirm {
-            let labels = [
-                Text::translate("gui.yes", &[]),
-                Text::translate("gui.no", &[]),
-            ];
-            confirm(&atlas.font, (w, h)).draw(batch, atlas, cursor, [&labels[0], &labels[1]]);
-            return None;
-        }
-        let rows = self.rows();
         let content = ROW * rows.len() as f32 + 4.0;
         self.scroll.clamp(HEADER, h - FOOTER, content);
+        let hovered = self.hovered(rows.len(), cursor, (w, h));
         // RuleList: the in-world list background, its entries clipped to it,
         // then the separators and scrollbar.
         ui::list_background(batch, atlas, HEADER, h - FOOTER, self.in_world);
         let first = batch.vertices.len();
-        let hovered = self.hovered(rows.len(), cursor, (w, h));
         let (left, x) = (row_left(w), control_x(w));
         // RuleList, a ContainerObjectSelectionList: its rows' widgets are
         // narrated with their row's place.
@@ -619,6 +611,53 @@ impl RulesScreen {
             content,
             self.scroll.amount.trunc(),
         );
+    }
+
+    /// Paint contents once and return the hovered tooltip for after Foreground.
+    pub fn draw_contents(
+        &mut self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        cursor: (f32, f32),
+    ) -> Option<Vec<Text>> {
+        let (w, h) = (batch.width, batch.height);
+        // AbstractGameRulesScreen: its title; InWorldGameRulesScreen's
+        // discard question is a ConfirmScreen (title and message).
+        crate::widgets::begin_screen(|| {
+            let tr = |key: &str| Text::translate(key, &[]).plain();
+            if self.confirm {
+                crate::widgets::ScreenInfo::new(
+                    "game_rules/discard",
+                    crate::widgets::join_for_narration(&[
+                        &tr("editGamerule.inGame.discardChanges.title"),
+                        &tr("editGamerule.inGame.discardChanges.message"),
+                    ]),
+                )
+            } else {
+                crate::widgets::ScreenInfo::new("game_rules", tr("editGamerule.title"))
+            }
+        });
+        if self.confirm {
+            let labels = [
+                Text::translate("gui.yes", &[]),
+                Text::translate("gui.no", &[]),
+            ];
+            confirm(&atlas.font, (w, h)).draw(batch, atlas, cursor, [&labels[0], &labels[1]]);
+            return None;
+        }
+        let rows = self.rows();
+        let hovered = self.hovered(rows.len(), cursor, (w, h));
+        if self.loading {
+            ui::loading_dots_widget(
+                batch,
+                atlas,
+                &Text::translate("editGamerule.inGame.downloadingGamerules", &[]),
+                [0.0, HEADER, w, h - FOOTER - HEADER],
+                crate::hud_overlays::now_ms() as u128,
+            );
+        } else {
+            self.draw_list(batch, atlas, cursor, &rows);
+        }
         // The header: the title centred over the search box.
         let title = Text::translate("editGamerule.title", &[]);
         let tw = atlas.font.width_text(&title);
@@ -695,6 +734,13 @@ impl RulesScreen {
 mod tests {
     use super::*;
     use crate::gamerules;
+
+    #[test]
+    fn a_screen_waiting_for_the_server_lists_no_rule_and_still_closes() {
+        let mut screen = RulesScreen::loading();
+        assert_eq!(screen.rows(), []);
+        assert_eq!(screen.escape(), Some(Exit::Discard));
+    }
 
     #[test]
     fn a_switch_narrates_its_name_value_description_and_next_value() {

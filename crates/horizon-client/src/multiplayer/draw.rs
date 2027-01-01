@@ -116,10 +116,6 @@ pub(super) fn draw_server_icon(
         batch.sprite_scaled(atlas, "misc/unknown_server", x, y, 32.0, 32.0, u32::MAX);
     }
 }
-/// `LoadingDotsText.get`.
-pub(super) fn loading_dots(millis: u128) -> &'static str {
-    ["O o o", "o O o", "o o O", "o O o"][(millis / 300 % 4) as usize]
-}
 
 pub(super) fn ping_tooltip(
     servers: &[ServerEntry],
@@ -648,7 +644,7 @@ impl Screen {
                             let dots = if crate::desktop::agent_session() {
                                 ""
                             } else {
-                                loading_dots(millis)
+                                crate::ui::loading_dots(millis)
                             };
                             let dw = HudBatch::text_width(atlas, dots).ceil();
                             batch.text(

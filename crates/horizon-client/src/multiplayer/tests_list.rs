@@ -623,7 +623,9 @@ fn server_list_clears_save_error_after_successful_move_drag_shift_and_delete() {
 
 #[test]
 fn loading_dots_step_every_300_ms() {
-    let frames: Vec<&str> = [0, 299, 300, 600, 900, 1200].map(loading_dots).to_vec();
+    let frames: Vec<&str> = [0, 299, 300, 600, 900, 1200]
+        .map(crate::ui::loading_dots)
+        .to_vec();
     assert_eq!(
         frames,
         ["O o o", "O o o", "o O o", "o o O", "o O o", "O o o"]

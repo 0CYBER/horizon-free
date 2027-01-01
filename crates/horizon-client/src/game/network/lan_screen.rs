@@ -770,9 +770,12 @@ impl Game<'_> {
     #[cfg(test)]
     pub(super) fn test_open_remote_rules(&mut self, entries: Vec<play::GameRuleEntry>) -> bool {
         self.world_options = Some(tests::options(true, false));
-        self.world_options.as_mut().unwrap().view = View::GameRules;
+        let options = self.world_options.as_mut().unwrap();
+        options.view = View::GameRules;
+        options.rules = Some(RulesScreen::loading());
         self.remote_world_options_rules(entries);
-        self.world_options.as_ref().unwrap().rules.is_some()
+        let options = self.world_options.as_ref().unwrap();
+        options.rules.as_ref().is_some_and(|r| !r.is_loading())
     }
 
     pub(super) fn remote_world_options_rules(&mut self, entries: Vec<play::GameRuleEntry>) {
@@ -780,6 +783,8 @@ impl Game<'_> {
             .world_options
             .as_mut()
             .filter(|o| o.view == View::GameRules)
+            // onGameRuleValuesUpdated takes the first answer only.
+            .filter(|o| o.rules.as_ref().is_some_and(RulesScreen::is_loading))
         else {
             return;
         };
@@ -869,10 +874,7 @@ impl Game<'_> {
     pub(super) fn world_options_escape(&mut self) {
         match self.world_options.as_mut() {
             Some(o) if o.view == View::GameRules => {
-                if o.rules.is_none() {
-                    // A server may be slow to answer REQUEST_GAMERULE_VALUES.
-                    o.view = View::Options;
-                } else if let Some(exit) = o.rules.as_mut().and_then(RulesScreen::escape) {
+                if let Some(exit) = o.rules.as_mut().and_then(RulesScreen::escape) {
                     self.close_game_rules(exit);
                 }
             }
@@ -934,51 +936,25 @@ impl Game<'_> {
             }
             View::Restrictions => self.draw_restrictions(batch),
             View::GameRules => {
-                if self.world_options.as_ref().unwrap().rules.is_some() {
-                    self.world_options
-                        .as_ref()
-                        .unwrap()
-                        .rules
-                        .as_ref()
-                        .unwrap()
-                        .draw_background(batch, &self.gui.atlas);
-                    self.draw_screen_phase(
-                        batch,
-                        horizon_client::screen_draw::RenderPhase::Background,
-                    );
-                    let tooltip = self
-                        .world_options
-                        .as_mut()
-                        .unwrap()
-                        .rules
-                        .as_mut()
-                        .unwrap()
-                        .draw_contents(batch, &self.gui.atlas, cursor);
-                    self.draw_screen_phase(
-                        batch,
-                        horizon_client::screen_draw::RenderPhase::Foreground,
-                    );
-                    if let Some(tooltip) = tooltip {
-                        ui::tooltip(batch, &self.gui.atlas, &tooltip, cursor);
-                    }
-                } else {
-                    ui::menu_background(
-                        batch,
-                        &self.gui.atlas,
-                        0.0,
-                        0.0,
-                        batch.width,
-                        batch.height,
-                        true,
-                    );
-                    self.draw_screen_phase(
-                        batch,
-                        horizon_client::screen_draw::RenderPhase::Background,
-                    );
-                    self.draw_screen_phase(
-                        batch,
-                        horizon_client::screen_draw::RenderPhase::Foreground,
-                    );
+                self.world_options
+                    .as_ref()
+                    .unwrap()
+                    .rules
+                    .as_ref()
+                    .unwrap()
+                    .draw_background(batch, &self.gui.atlas);
+                self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
+                let tooltip = self
+                    .world_options
+                    .as_mut()
+                    .unwrap()
+                    .rules
+                    .as_mut()
+                    .unwrap()
+                    .draw_contents(batch, &self.gui.atlas, cursor);
+                self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
+                if let Some(tooltip) = tooltip {
+                    ui::tooltip(batch, &self.gui.atlas, &tooltip, cursor);
                 }
             }
         }
@@ -1477,7 +1453,7 @@ impl Game<'_> {
             Some(Button::Restrictions) => o.view = View::Restrictions,
             Some(Button::GameRules) => {
                 if self.remote.is_some() {
-                    o.rules = None;
+                    o.rules = Some(RulesScreen::loading());
                     self.send(S::ClientCommand(play::ClientCommand { action: 2 }));
                 } else {
                     o.rules = Some(RulesScreen::new(&self.ui.rules));
@@ -1790,7 +1766,7 @@ impl Game<'_> {
                         Button::Restrictions => o.view = View::Restrictions,
                         Button::GameRules => {
                             if self.remote.is_some() {
-                                o.rules = None;
+                                o.rules = Some(RulesScreen::loading());
                                 self.send(S::ClientCommand(play::ClientCommand { action: 2 }));
                             } else {
                                 o.rules = Some(RulesScreen::new(&self.ui.rules));

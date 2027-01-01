@@ -218,6 +218,8 @@ pub(super) struct StatsUi {
     /// The list's scrolling: the wheel and the held scrollbar.
     scroll: horizon_client::ui::Scroll,
     sort: Option<(usize, i32)>,
+    /// The server has yet to send the statistics asked for.
+    loading: bool,
 }
 impl StatsUi {
     /// `TabNavigationBar.keyPressed` (`MenuTabBar.keyPressed`), which
@@ -307,13 +309,20 @@ impl Game<'_> {
                 horizon_protocol::packets::play::ClientCommand { action: 1 },
             ));
         }
-        self.stats_ui = StatsUi::default();
+        self.stats_ui = StatsUi {
+            loading: self.remote.is_some(),
+            ..StatsUi::default()
+        };
         if direct {
             self.apply_screen_with_mod_book(Screen::Stats, None);
             self.capture(false);
         } else {
             self.set_screen(Screen::Stats);
         }
+    }
+    /// `StatsScreen.onStatsUpdated`.
+    pub(in crate::game) fn stats_received(&mut self) {
+        self.stats_ui.loading = false;
     }
     /// The list's scrollbar column (right of the 280 pixel list) and the
     /// pixels it scrolls.
@@ -325,6 +334,9 @@ impl Game<'_> {
         row_h * rows as f32 + 4.0
     }
     fn stats_rows(&self) -> (f32, usize) {
+        if self.stats_ui.loading {
+            return (14.0, 0);
+        }
         match self.stats_ui.tab {
             0 => (14.0, CUSTOM.len()),
             1 => (22.0, self.stat_items().len() + 1),
@@ -335,6 +347,7 @@ impl Game<'_> {
     /// while their list has rows.
     fn stats_tab_active(&self, i: usize) -> bool {
         match i {
+            1 | 2 if self.stats_ui.loading => false,
             1 => !self.stat_items().is_empty(),
             2 => !self.stat_mobs().is_empty(),
             _ => true,
@@ -480,7 +493,7 @@ impl Game<'_> {
                 );
             }
             let hover = ui::hovered(cursor, x, 0.0, tw, TAB_H);
-            if hover && !active {
+            if hover && !active && !self.stats_ui.loading {
                 tab_tip = true;
             }
             let sprite = match (selected, hover) {
@@ -502,6 +515,19 @@ impl Game<'_> {
             if selected {
                 batch.fill(atlas, x + 2.0, TAB_H - 3.0, tw - 4.0, 1.0, u32::MAX);
             }
+        }
+        if self.stats_ui.loading {
+            // LoadingTab: its LoadingDotsWidget has 30 pixels below it.
+            ui::loading_dots_widget(
+                batch,
+                atlas,
+                &Text::translate("multiplayer.downloadingStats", &[]),
+                [0.0, top, w, bottom - top - 30.0],
+                horizon_client::hud_overlays::now_ms() as u128,
+            );
+            self.draw_stats_footer(batch, w, h);
+            self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
+            return;
         }
         // The list.
         let (row_h, rows) = self.stats_rows();

@@ -179,5 +179,6 @@ impl Game<'_> {
         for (ty, key, count) in known {
             self.stats.set_received(ty, key, count);
         }
+        self.stats_received();
     }
 }

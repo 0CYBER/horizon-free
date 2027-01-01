@@ -500,7 +500,7 @@ use draw::{
     over_bottom_left, over_right_half, over_top_left, row_at,
 };
 #[cfg(test)]
-use draw::{loading_dots, ping_tooltip, player_list_tooltip, rows};
+use draw::{ping_tooltip, player_list_tooltip, rows};
 pub use draw::{reason_plain, wrap};
 #[cfg(test)]
 use ping::{decode_icon, favicon_bytes, icon_pixels, player_list, servers_file_of};
