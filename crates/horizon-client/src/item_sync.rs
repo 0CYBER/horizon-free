@@ -384,6 +384,13 @@ pub fn equip_sound(stack: &ItemStack, items: &crate::items::Items) -> Option<Str
     items.get(&stack.item).and_then(|i| i.equip_sound.clone())
 }
 
+/// The `SoundEvent.fixedRange` of an inline [`equip_sound`].
+pub fn equip_sound_range(stack: &ItemStack) -> Option<f32> {
+    let equippable = stack.data()?.other("minecraft:equippable")?;
+    let range = equippable.get("equip_sound")?.get("range")?;
+    horizon_items::properties::component_float(range)
+}
+
 /// `ItemStack.interactLivingEntity`: a replacement component defaults to false.
 pub fn equip_on_interact(stack: &ItemStack, items: &crate::items::Items) -> bool {
     if let Some(data) = stack.data() {

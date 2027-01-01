@@ -195,7 +195,7 @@ impl Game<'_> {
                     g.store_contents_parent(slot, stack)
                 })
                 .unwrap_or(false),
-            _ => self.slot_set(parent, Some(stack)),
+            _ => self.slot_set_with_effects(parent, Some(stack), false),
         }
     }
 

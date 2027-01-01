@@ -9,12 +9,14 @@ use horizon_client::{
     },
     containers::{BlockEntity, HOPPER_SLOTS},
     furnace::FurnaceCooking,
+    item_sync,
     items::ItemStack,
     mobs::{equine, villager},
     scoreboard_cmd::{Holder, Tracker},
     text::Text,
 };
-use horizon_core::nbt::Tag;
+use horizon_core::{geometry::Vec3, nbt::Tag, random::RandomSource};
+use mod_api::SoundSource;
 
 mod contents;
 pub(in crate::game) mod slot_sources;
@@ -602,6 +604,8 @@ include!("items/execute.rs");
 mod builtin_component_delivery_tests;
 #[cfg(test)]
 mod ender_mint_tests;
+#[cfg(test)]
+mod equip_sound_tests;
 #[cfg(test)]
 mod list_operation_tests;
 #[cfg(test)]

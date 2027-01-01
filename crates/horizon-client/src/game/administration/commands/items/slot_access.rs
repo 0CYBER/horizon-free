@@ -465,7 +465,8 @@ impl Game<'_> {
         self.slot_set_with_effects(s, stack, true)
     }
 
-    /// The shared slot writer, with stand events suppressed for transactional replay.
+    /// The shared slot writer, without `onEquipItem` of a mob, stand or dragon for a
+    /// transactional replay or an edit of the stack it wears already.
     pub(in crate::game) fn slot_set_with_effects(
         &mut self,
         s: &Slot,
@@ -569,25 +570,15 @@ impl Game<'_> {
                 };
                 let m = &self.mobs[index];
                 let old = m.equipment_stacks()[slot].clone();
-                let first_tick = m.first_tick;
-                let at = [m.position.x, m.position.y, m.position.z];
+                let (first_tick, at, source) = (m.first_tick, m.position, m.sound_source());
                 let same = match (&old, &stack) {
                     (None, None) => true,
                     (Some(a), Some(b)) => a.same_item_same_components(b),
                     _ => false,
                 };
-                let equippable = stack.as_ref().is_some_and(|s| {
-                    let data = s.data();
-                    !data.is_some_and(|d| d.other("!minecraft:equippable").is_some())
-                        && (data.is_some_and(|d| d.other("minecraft:equippable").is_some())
-                            || self
-                                .items()
-                                .get(&s.item)
-                                .is_some_and(|i| i.equip_slot.is_some()))
-                });
-                let changed = self.mobs[index].set_equipment_stack(slot, stack);
-                if changed && !first_tick && !same && self.remote.is_none() {
-                    self.mob_equip_event(*id, at, equippable);
+                let changed = self.mobs[index].set_equipment_stack(slot, stack.clone());
+                if effects && changed && !first_tick && !same && self.remote.is_none() {
+                    self.living_on_equip(*id, at, source, slot, stack.as_ref());
                 }
                 changed
             }
@@ -625,17 +616,6 @@ impl Game<'_> {
                 set
             }
             Slot::Stand(id, i) => {
-                // LivingEntity.onEquipItem: all stand slots emit; the new
-                // stack's EQUIPPABLE presence chooses equip versus unequip.
-                let equippable = stack.as_ref().is_some_and(|s| {
-                    let data = s.data();
-                    !data.is_some_and(|d| d.other("!minecraft:equippable").is_some())
-                        && (data.is_some_and(|d| d.other("minecraft:equippable").is_some())
-                            || self
-                                .items()
-                                .get(&s.item)
-                                .is_some_and(|i| i.equip_slot.is_some()))
-                });
                 let Some(a) = self.armor_stands.iter_mut().find(|a| a.id == *id) else {
                     return false;
                 };
@@ -646,30 +626,33 @@ impl Game<'_> {
                 };
                 let emit = !a.first_tick && !same;
                 let at = a.position;
-                if !a.equipment.set(*i, stack) {
+                if !a.equipment.set(*i, stack.clone()) {
                     return false;
                 }
                 if effects && emit && self.remote.is_none() {
-                    self.post_game_event(
-                        if equippable {
-                            "minecraft:equip"
-                        } else {
-                            "minecraft:unequip"
-                        },
-                        [at.x, at.y, at.z],
-                        horizon_client::sculk::Context {
-                            source: Some(horizon_client::mobs::Who::Mob(*id).into()),
-                            living: true,
-                            ..Default::default()
-                        },
-                    );
+                    self.living_on_equip(*id, at, SoundSource::Neutral, *i, stack.as_ref());
                 }
                 true
             }
-            Slot::Dragon(id, i) => self
-                .dragon
-                .get_mut(*id)
-                .is_some_and(|d| d.equipment.set(*i, stack)),
+            Slot::Dragon(id, i) => {
+                let Some(d) = self.dragon.get_mut(*id) else {
+                    return false;
+                };
+                let same = match (d.equipment.get(*i), stack.as_ref()) {
+                    (None, None) => true,
+                    (Some(old), Some(new)) => old.same_item_same_components(new),
+                    _ => false,
+                };
+                let emit = !d.first_tick() && !same;
+                let at = d.position;
+                if !d.equipment.set(*i, stack.clone()) {
+                    return false;
+                }
+                if effects && emit && self.remote.is_none() {
+                    self.living_on_equip(*id, at, SoundSource::Hostile, *i, stack.as_ref());
+                }
+                true
+            }
             Slot::Item(id) => match self.dropped.iter_mut().find(|e| e.id == *id) {
                 Some(entity) => {
                     // `ItemEntity.setItem`: the stack is the entity's.
@@ -748,5 +731,64 @@ impl Game<'_> {
                 .unwrap_or(false),
             Slot::Block(p, i) => self.block_slot_set(*p, *i, stack),
         }
+    }
+
+    /// `LivingEntity.onEquipItem` of the mob, armor stand or dragon `id`, once the item in `slot`
+    /// changed after its first tick. `source` is its `getSoundSource`.
+    fn living_on_equip(
+        &mut self,
+        id: u32,
+        at: Vec3,
+        source: SoundSource,
+        slot: usize,
+        new: Option<&ItemStack>,
+    ) {
+        let feet = [at.x, at.y, at.z];
+        let mob = self.mobs.iter().position(|m| m.id == id);
+        if !self.entity_silent(id)
+            && let Some((sound, range)) = self.worn_equip_sound(mob, slot, new)
+        {
+            // The stand keeps no random of its own.
+            let seed = if let Some(index) = mob {
+                Some(self.mobs[index].random.next_long())
+            } else {
+                self.dragon.get_mut(id).map(|d| d.random.next_long())
+            };
+            self.audio
+                .play_with_range(source.index(), &sound, Some(feet), range, seed);
+        }
+        let equippable = new.and_then(|s| item_sync::equippable(s, self.items()));
+        self.mob_equip_event(id, feet, equippable.is_some());
+    }
+
+    /// `LivingEntity.getEquipSound` of a stack put in the slot its `equippable` names, and its
+    /// fixed range: nothing when the component names no sound, and a saddled mob's own sound in
+    /// place of the default.
+    fn worn_equip_sound(
+        &mut self,
+        mob: Option<usize>,
+        slot: usize,
+        new: Option<&ItemStack>,
+    ) -> Option<(String, Option<f32>)> {
+        use crate::game::dispenser;
+        let stack = new?;
+        let name = horizon_items::equipment::SLOT_NAMES[slot];
+        if item_sync::equippable(stack, self.items())?.slot != name {
+            return None;
+        }
+        let mut own = item_sync::equip_sound(stack, self.items());
+        let range = item_sync::equip_sound_range(stack);
+        if let (Some(index), None) = (mob, range)
+            && let Some("minecraft:entity.horse.saddle" | "entity.horse.saddle") = own.as_deref()
+        {
+            let slot = dispenser::Slot::from_name(name)?;
+            own = dispenser::equip_sound(&self.mobs[index], slot, own);
+        }
+        let sound = self.mod_equip_sound(stack, name, own.clone())?;
+        // The range belongs to the component's sound, not to one a mod put in its place.
+        let kept = own.is_some_and(|own| {
+            own.trim_start_matches("minecraft:") == sound.trim_start_matches("minecraft:")
+        });
+        Some((sound, range.filter(|_| kept)))
     }
 }

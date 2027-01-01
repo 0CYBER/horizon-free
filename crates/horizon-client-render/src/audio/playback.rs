@@ -523,6 +523,19 @@ impl Audio {
         let seed = self.random.next_long();
         self.play_seeded_event((event, fixed_range), at, volume, pitch, seed, Some(source));
     }
+    /// [`Self::play_on_with_range`] at volume and pitch 1, with the seed when the entity that
+    /// makes the sound draws it.
+    pub fn play_with_range(
+        &mut self,
+        source: usize,
+        event: &str,
+        at: Option<[f64; 3]>,
+        fixed_range: Option<f32>,
+        seed: Option<i64>,
+    ) {
+        let seed = seed.unwrap_or_else(|| self.random.next_long());
+        self.play_seeded_event((event, fixed_range), at, 1.0, 1.0, seed, Some(source));
+    }
     /// A level sound with an explicit category and seed, as received from the server.
     pub fn play_on_seeded(
         &mut self,
