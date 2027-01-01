@@ -236,7 +236,7 @@ fn held_modifiers(
     }
 }
 
-/// Whether `idle` runs the frame itself instead of waiting for the window to be drawn.
+/// Whether `idle` runs a frame itself before returning to the window loop.
 /// Offscreen always does (the window is a prop). A normal window does when its last
 /// request drew nothing: an occluded or minimised window's compositor can stop
 /// delivering redraws altogether, and waiting would stop the ticks too — vanilla's
@@ -252,6 +252,14 @@ fn synthesizes_the_frame(
     drew: bool,
 ) -> bool {
     offscreen || (!paced_by_split && !scripted && !drew)
+}
+
+/// A successful fallback must put the next paint back in the queue before
+/// `redraw_flow` consumes `frame_drawn`. Otherwise every frame depends on
+/// reaching idle again, which continuous Windows input can delay indefinitely
+/// without a pending paint for the menu redraw handler to service (#30712).
+fn requests_window_redraw(synthesized: bool, offscreen: bool, drew: bool) -> bool {
+    !offscreen && (!synthesized || drew)
 }
 
 impl Game<'_> {
@@ -753,12 +761,13 @@ impl Game<'_> {
             return;
         }
         if let Some(w) = &self.window {
-            if synthesizes_the_frame(
+            let synthesized = synthesizes_the_frame(
                 self.options.offscreen,
                 self.options.paced_by_split,
                 self.has_scripted_frames(),
                 self.frame_drawn,
-            ) {
+            );
+            if synthesized {
                 // Offscreen frames don't wait for the window to be drawn: an
                 // occluded window (a locked macOS session) gets no redraws.
                 // A hidden window's own frames come from here too (`limit_frame`
@@ -770,7 +779,10 @@ impl Game<'_> {
                     WindowEvent::RedrawRequested,
                     input_trace::InputOrigin::Game,
                 );
-            } else {
+            }
+            if requests_window_redraw(synthesized, self.options.offscreen, self.frame_drawn)
+                && let Some(w) = &self.window
+            {
                 if let Some(timing) = &mut self.profile.perf.redraw {
                     timing.request(Instant::now());
                 }
@@ -1575,6 +1587,26 @@ mod tests {
         // frames it asked for.
         assert!(!synthesizes_the_frame(false, true, false, false));
         assert!(!synthesizes_the_frame(false, false, true, false));
+    }
+
+    #[test]
+    fn a_presented_fallback_requests_the_next_window_frame() {
+        // A missed native paint leaves idle driving the next frame. Once it
+        // presents, there must be a request before the next batch of input.
+        let mut drawn = true;
+        let mut idle = |offscreen, presented| {
+            let fallback = synthesizes_the_frame(offscreen, false, false, drawn);
+            if fallback {
+                drawn = presented;
+            }
+            let request = requests_window_redraw(fallback, offscreen, drawn);
+            event_loop::redraw_flow(&mut drawn, offscreen, Instant::now());
+            request
+        };
+        assert!(idle(false, false)); // Request a native paint that never arrives.
+        assert!(!idle(false, false)); // Still hidden.
+        assert!(idle(false, true)); // The fallback presented.
+        assert!(!idle(true, true)); // Offscreen never needs native paints.
     }
 
     #[test]
