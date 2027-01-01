@@ -164,10 +164,16 @@ pub(super) fn tile_image(image: Arc<gpui::RenderImage>, size: f32) -> AnyElement
 
 /// An icon choice (52 px, round at 15): white at 16 % in the accent's ring when chosen, 7 % under
 /// the pointer.
-fn icon_choice(id: impl Into<SharedString>, on: bool, t: &Theme) -> Stateful<Div> {
-    keyboard(
+fn icon_choice(
+    id: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    on: bool,
+    t: &Theme,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let el = keyboard(
         div()
-            .id(id.into())
+            .id(id.clone())
             .relative()
             .flex()
             .flex_none()
@@ -179,7 +185,8 @@ fn icon_choice(id: impl Into<SharedString>, on: bool, t: &Theme) -> Stateful<Div
             .when(on, |d| d.bg(white(0.16)))
             .when(!on, |d| d.child(ui::back_tint(15., white(0.07)))),
         t,
-    )
+    );
+    crate::a11y::radio(id, el, name, on)
 }
 
 impl Launcher {
@@ -614,17 +621,22 @@ impl Launcher {
                     "New instance"
                 })),
             )
-            .child(keyboard(
-                div()
-                    .id("aside-instance-icon")
-                    .mt(px(24.))
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.85))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.choose_instance_picture(cx);
-                    }))
-                    .child(icon),
-                &self.theme,
+            .child(crate::a11y::control(
+                "aside-instance-icon",
+                keyboard(
+                    div()
+                        .id("aside-instance-icon")
+                        .mt(px(24.))
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.85))
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.choose_instance_picture(cx);
+                        }))
+                        .child(icon),
+                    &self.theme,
+                ),
+                gpui::Role::Button,
+                tr("Choose image…"),
             ))
             .child(
                 div()
@@ -1167,7 +1179,7 @@ impl Launcher {
             let picture_active = (file_picture || own_picture) && icon.is_none();
             if let Some(image) = picture_img {
                 first.push(
-                    icon_choice("icon-picture", picture_active, &t)
+                    icon_choice("icon-picture", tr("Instance picture"), picture_active, &t)
                         .child(instance_icons::centred(image, 40., self.scale))
                         .on_click(cx.listener(
                             move |this: &mut Self, _: &ClickEvent, _, cx: &mut Context<Self>| {
@@ -1191,10 +1203,15 @@ impl Launcher {
         let loader = self.draft_loader();
         let auto = self.auto_mark(kind, loader, 40.);
         first.push(
-            icon_choice("icon-auto", !pictured && icon.is_none(), &t)
-                .child(auto)
-                .on_click(pick(None))
-                .into_any_element(),
+            icon_choice(
+                "icon-auto",
+                tr("Automatic"),
+                !pictured && icon.is_none(),
+                &t,
+            )
+            .child(auto)
+            .on_click(pick(None))
+            .into_any_element(),
         );
         // Our grass block, then the loaders' logos: each becomes the instance's picture.
         let mut logos: Vec<(&'static str, Vec<u8>)> =
@@ -1215,19 +1232,24 @@ impl Launcher {
                 continue;
             };
             first.push(
-                icon_choice(format!("icon-logo-{id}"), logo == Some(id), &t)
-                    .child(shown)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        let made = instance_icons::chosen(png.clone(), this.scale);
-                        if let (Some(d), Some(made)) = (&mut this.instances.dialog, made) {
-                            d.picture = Some(Some(made));
-                            d.icon = None;
-                            d.logo = Some(id);
-                            d.error = None;
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element(),
+                icon_choice(
+                    format!("icon-logo-{id}"),
+                    trf("Logo: {name}", &[("name", id)]),
+                    logo == Some(id),
+                    &t,
+                )
+                .child(shown)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let made = instance_icons::chosen(png.clone(), this.scale);
+                    if let (Some(d), Some(made)) = (&mut this.instances.dialog, made) {
+                        d.picture = Some(Some(made));
+                        d.icon = None;
+                        d.logo = Some(id);
+                        d.error = None;
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
             );
         }
         for texture in instances_page::TEXTURES {
@@ -1236,18 +1258,28 @@ impl Launcher {
             };
             let on = !pictured && icon == Some(Icon::Texture(texture.into()));
             first.push(
-                icon_choice(format!("icon-{texture}"), on, &t)
-                    .child(tile_image(image, 40.))
-                    .on_click(pick(Some(Icon::Texture(texture.into()))))
-                    .into_any_element(),
+                icon_choice(
+                    format!("icon-{texture}"),
+                    trf("Texture: {name}", &[("name", texture)]),
+                    on,
+                    &t,
+                )
+                .child(tile_image(image, 40.))
+                .on_click(pick(Some(Icon::Texture(texture.into()))))
+                .into_any_element(),
             );
         }
         let colours = COLOURS.map(|rgb| {
             let hex = format!("#{rgb:06x}");
             let on = !pictured && icon == Some(Icon::Colour(hex.clone()));
-            icon_choice(format!("icon-{hex}"), on, &t)
-                .child(letter_tile(ui::color(rgb), &name, 40.))
-                .on_click(pick(Some(Icon::Colour(hex))))
+            icon_choice(
+                format!("icon-{hex}"),
+                trf("Colour {hex}", &[("hex", &hex)]),
+                on,
+                &t,
+            )
+            .child(letter_tile(ui::color(rgb), &name, 40.))
+            .on_click(pick(Some(Icon::Colour(hex))))
         });
         let choose = ui::quiet_icon(
             "instance-picture",

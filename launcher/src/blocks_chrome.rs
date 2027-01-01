@@ -29,6 +29,7 @@ impl Launcher {
         }
         // A signed-in account shows its face (its skin, else its UUID's default).
         let (name, how) = self.who_plays();
+        let player = name.clone();
         let face = self.accounts.selected().map(|a| a.uuid.clone());
         let picture = match face {
             Some(uuid) => (self.profile_heads)
@@ -79,6 +80,12 @@ impl Launcher {
                 }
                 cx.notify();
             }));
+        let label: SharedString = if self.accounts.selected().is_some() {
+            horizon_launcher::i18n::trf("Switch player: {name}", &[("name", &player)]).into()
+        } else {
+            horizon_launcher::i18n::tr("Account menu").into()
+        };
+        let account = crate::a11y::control("account", account, gpui::Role::Button, label);
         let account = div()
             .relative()
             .child(account)

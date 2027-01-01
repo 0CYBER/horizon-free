@@ -236,12 +236,13 @@ impl NavStrip {
 
     fn arrow(&self, right: bool, alpha: f32, enabled: bool, t: &Theme) -> Div {
         let strip = self.clone();
+        let id = if right {
+            "nav-scroll-right"
+        } else {
+            "nav-scroll-left"
+        };
         let button = div()
-            .id(if right {
-                "nav-scroll-right"
-            } else {
-                "nav-scroll-left"
-            })
+            .id(id)
             .flex_none()
             .size(px(ARROW))
             .flex()
@@ -257,27 +258,36 @@ impl NavStrip {
                 }),
             );
         let button = if enabled {
-            crate::keyboard(button, t)
-                .block_mouse_except_scroll()
-                .hover(|s| s.bg(ui::white(fill::BUTTON_HOVER)))
-                .cursor_pointer()
-                .on_click(move |_, window, cx| {
-                    let now = Instant::now();
-                    strip.motion.borrow_mut().advance(
-                        strip.scroll.offset().x.into(),
-                        strip.scroll.max_offset().x.into(),
-                        strip.scroll.bounds().size.width.into(),
-                        right,
-                        now,
-                    );
-                    if strip.instant.get() {
-                        strip.slide(now);
-                    } else {
-                        strip.animate(window);
-                    }
-                    cx.stop_propagation();
-                    window.refresh();
-                })
+            crate::a11y::control(
+                id,
+                crate::keyboard(button, t)
+                    .block_mouse_except_scroll()
+                    .hover(|s| s.bg(ui::white(fill::BUTTON_HOVER)))
+                    .cursor_pointer()
+                    .on_click(move |_, window, cx| {
+                        let now = Instant::now();
+                        strip.motion.borrow_mut().advance(
+                            strip.scroll.offset().x.into(),
+                            strip.scroll.max_offset().x.into(),
+                            strip.scroll.bounds().size.width.into(),
+                            right,
+                            now,
+                        );
+                        if strip.instant.get() {
+                            strip.slide(now);
+                        } else {
+                            strip.animate(window);
+                        }
+                        cx.stop_propagation();
+                        window.refresh();
+                    }),
+                gpui::Role::Button,
+                if right {
+                    horizon_launcher::i18n::tr("Scroll tabs right")
+                } else {
+                    horizon_launcher::i18n::tr("Scroll tabs left")
+                },
+            )
         } else {
             // Keep painting the fade-out without an invisible focus or click target: clicks
             // reach the tab under it.

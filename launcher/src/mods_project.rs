@@ -1656,24 +1656,37 @@ impl Launcher {
         };
         let large = image(self, &current.url, 760., 428., corners);
         let step = |id: &'static str, back: bool, to: usize| {
-            div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(32.))
-                .cursor_pointer()
-                .child(
-                    blocks::icon("chevron-right", 16., t.ink_soft).with_transformation(
-                        gpui::Transformation::rotate(gpui::radians(if back {
-                            std::f32::consts::PI
-                        } else {
-                            0.
-                        })),
-                    ),
-                )
-                .on_click(pick(to))
+            let el = keyboard(
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(32.))
+                    .cursor_pointer()
+                    .child(
+                        blocks::icon("chevron-right", 16., t.ink_soft).with_transformation(
+                            gpui::Transformation::rotate(gpui::radians(if back {
+                                std::f32::consts::PI
+                            } else {
+                                0.
+                            })),
+                        ),
+                    )
+                    .on_click(pick(to)),
+                &t,
+            );
+            crate::a11y::control(
+                id,
+                el,
+                gpui::Role::Button,
+                if back {
+                    tr("Previous screenshot")
+                } else {
+                    tr("Next screenshot")
+                },
+            )
         };
         let mut out = div().flex().flex_col().gap(px(10.)).max_w(px(760.)).child(
             plate(&t)

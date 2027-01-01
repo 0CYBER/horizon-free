@@ -1393,26 +1393,31 @@ impl Launcher {
                     std::f32::consts::PI,
                 )))
             });
-            keyboard(
-                div()
-                    .id(id)
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(34.))
-                    .rounded(px(radius::CONTROL))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(ui::white(fill::HOVER)))
-                    .child(arrow),
-                &t,
+            crate::a11y::control(
+                id,
+                keyboard(
+                    div()
+                        .id(id)
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(34.))
+                        .rounded(px(radius::CONTROL))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(ui::white(fill::HOVER)))
+                        .child(arrow),
+                    &t,
+                )
+                .tooltip(ui::tip(tr(label)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(v) = this.wardrobe.as_ref().and_then(|w| w.viewer.clone()) {
+                        v.update(cx, |v, cx| v.turn(dx, cx));
+                    }
+                })),
+                gpui::Role::Button,
+                tr(label),
             )
-            .tooltip(ui::tip(tr(label)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(v) = this.wardrobe.as_ref().and_then(|w| w.viewer.clone()) {
-                    v.update(cx, |v, cx| v.turn(dx, cx));
-                }
-            }))
         };
         let controls = div()
             .flex()

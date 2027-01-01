@@ -251,7 +251,7 @@ impl Pal {
 pub(super) struct RouteFacts {
     glyph: &'static str,
     color: Hsla,
-    headline: SharedString,
+    pub(super) headline: SharedString,
     reason: String,
 }
 
@@ -1498,6 +1498,12 @@ impl Launcher {
                 cx.notify();
             }
         }));
+        let chip = crate::a11y::control(
+            SharedString::from(format!("route-{mod_id}")),
+            chip,
+            gpui::Role::Button,
+            facts.headline.clone(),
+        );
         let mut wrap = div().relative().flex_none().child(chip);
         if open {
             wrap = wrap.child(

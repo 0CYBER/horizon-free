@@ -36,11 +36,23 @@ other player-facing string.
 
 - Glass and blocky buttons, quiet buttons, links, menu rows and dropdown choices.
 - Top-bar and pill tabs, including the open one (`aria_selected`).
-- Segmented controls, as a set of `RadioButton`s.
+- Segmented controls, as a set of `RadioButton`s, including the difficulty
+  strip in the server dialog and the edition switch on the top bar.
 - On/off switches (`aria_toggled`), including the ones drawn inside a setting row.
   Their name is the row's label, which call sites still have to pass with
   `a11y_name`; only some do.
-- Icon buttons in the launcher's chrome and pages.
+- Icon buttons in the launcher's chrome and pages, including the Linux and
+  Windows window controls, Home's Play menu and folder buttons, the top-bar
+  search, sign-in, sponsor and account controls, the rail's buttons and More
+  pill, the tab-scroll arrows, the Wardrobe turn buttons, the gallery arrows on
+  mod project pages, the build-route chip and the instance icon button.
+- Inline chips and pills built by pages: the account chips in both looks, the
+  Home version and What's new pills, the available-update chips on mod rows,
+  the native route pill on Home mods, the top-bar SMP pill, and the filter
+  chips on mod pages.
+- Preset accent colours and instance icon colours and textures are
+  `RadioButton`s. The Custom colour picker is a named `Button` whose expanded
+  state reflects whether the hue strip is open.
 - The friend-code and settings-search text fields (`TextInput` with the current
   value).
 - Home's Worlds, Multiplayer, Installed mods and Packs lists, the command
@@ -52,8 +64,13 @@ other player-facing string.
 
 ## What remains
 
-- Most pages build their own inline rows, chips and menus; each needs a role and
-  a name. `a11y::role` marks the control, `a11y_name` names it.
+- Sliders, steppers, dropdown triggers, popovers, context menus and disclosure
+  toggles built by pages still need roles and names. The hue and look strips,
+  the server player and setting steppers, the sort and version pickers, the
+  account and folder menus, and the patch-notes and version expanders are next.
+- Larger inline page buttons, links, selection cards and checkboxes built by
+  pages still need roles and names. `a11y::role` marks the control, `a11y_name`
+  names it.
 - Headings for sections and the remaining lists and popovers still need their
   structure exposed.
 - Focus order and live regions: what is announced when a page opens or a

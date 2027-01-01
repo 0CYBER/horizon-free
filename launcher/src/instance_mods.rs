@@ -1252,6 +1252,10 @@ impl Launcher {
             let key = (e.source, e.project.clone());
             let offer = self.mods.update_offer(&key)?;
             let (source, id): (SourceId, String) = key;
+            let label = match offer.back {
+                true => offer.label(),
+                false => trf("Update {version}", &[("version", &offer.number)]),
+            };
             let chip = div()
                 .id(SharedString::from(format!("mod-update-{id}")))
                 .flex()
@@ -1266,11 +1270,14 @@ impl Launcher {
                 .child(
                     shell::text(night::CAPTION, c(n.warn))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(match offer.back {
-                            true => offer.label(),
-                            false => trf("Update {version}", &[("version", &offer.number)]),
-                        }),
+                        .child(label.clone()),
                 );
+            let chip = crate::a11y::control(
+                SharedString::from(format!("mod-update-{id}")),
+                crate::keyboard(chip, &t),
+                gpui::Role::Button,
+                label,
+            );
             Some(match busy {
                 true => chip.opacity(theme::DISABLED),
                 false => chip.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

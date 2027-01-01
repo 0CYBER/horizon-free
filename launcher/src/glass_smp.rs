@@ -508,6 +508,12 @@ impl Launcher {
         }
 
         let pill = self.apply_smp_click(pill, action, &addr, players, cx);
+        let pill = crate::a11y::control(
+            "topbar-smp-pill",
+            pill,
+            gpui::Role::Button,
+            tr("Horizon SMP"),
+        );
         Some(keyboard(pill, &t))
     }
 }

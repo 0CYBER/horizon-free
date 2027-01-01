@@ -18,10 +18,11 @@
 //! reads the log and fails on a control with no name. Release builds compile the
 //! log out, so drawing a frame costs nothing.
 //!
-//! What remains: every page's own inline controls still need roles and names, the
-//! tree should be checked with a real screen reader on each platform, and headings
-//! and the remaining lists and popovers still need their structure. See
-//! `docs/launcher-accessibility.md`.
+//! What remains: sliders, steppers, dropdown triggers, popovers, context menus and
+//! disclosure toggles built by pages still need roles and names, larger inline
+//! buttons and checkboxes need them too, the tree should be checked with a real
+//! screen reader on each platform, and headings and remaining lists and popovers
+//! still need their structure. See `docs/launcher-accessibility.md`.
 
 use gpui::{prelude::*, Div, Role, SharedString, Stateful};
 
@@ -221,6 +222,24 @@ mod tests {
                 "Search",
                 "horizon",
             ))
+            .child(control(
+                "sample-inline-icon",
+                gpui::div().id("sample-inline-icon"),
+                Role::Button,
+                tr("Close"),
+            ))
+            .child(control(
+                "sample-chip",
+                gpui::div().id("sample-chip"),
+                Role::Button,
+                tr("Add instance"),
+            ))
+            .child(radio(
+                "sample-swatch",
+                gpui::div().id("sample-swatch"),
+                tr("Automatic"),
+                true,
+            ))
             .child(list(
                 "sample-list",
                 gpui::div().id("sample-list"),
@@ -233,7 +252,7 @@ mod tests {
             ));
         let controls = recorded();
         assert!(
-            controls.len() >= 11,
+            controls.len() >= 14,
             "each sample control records one: {controls:?}"
         );
         for (id, role) in [("sample-list", Role::List), ("sample-dialog", Role::Dialog)] {

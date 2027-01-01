@@ -196,6 +196,7 @@ impl Launcher {
         .enumerate()
         {
             let on = (i == 1) == java;
+            let label = tr(label);
             let d = div()
                 .id(SharedString::from(format!("{ID}-{i}")))
                 .relative()
@@ -212,7 +213,7 @@ impl Launcher {
                         .child(mark),
                 )
                 .child(ui::pill_probe(ID, i, origin.clone()))
-                .tooltip(ui::tip(tr(label)));
+                .tooltip(ui::tip(label));
             let d = if on {
                 d
             } else {
@@ -224,6 +225,7 @@ impl Launcher {
                         cx.notify();
                     }))
             };
+            let d = crate::a11y::radio(SharedString::from(format!("{ID}-{i}")), d, label, on);
             seg = seg.child(crate::keyboard(d, &self.theme));
         }
         let pill = ui::sliding_pill(ID, usize::from(java), || {
@@ -279,17 +281,22 @@ impl Launcher {
             .items_center()
             .gap(px(16.))
             .min_w_0()
-            .child(keyboard(
-                div()
-                    .id("home-instance-icon")
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.85))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.open_instance_sheet(edit.clone(), glass_sheet::SheetTab::General);
-                        cx.notify();
-                    }))
-                    .child(self.glass_instance_icon(&instance, 56.)),
-                &self.theme,
+            .child(crate::a11y::control(
+                "home-instance-icon",
+                keyboard(
+                    div()
+                        .id("home-instance-icon")
+                        .cursor_pointer()
+                        .hover(|s| s.opacity(0.85))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.open_instance_sheet(edit.clone(), glass_sheet::SheetTab::General);
+                            cx.notify();
+                        }))
+                        .child(self.glass_instance_icon(&instance, 56.)),
+                    &self.theme,
+                ),
+                gpui::Role::Button,
+                trf("Edit {name}", &[("name", &instance.name)]),
             ))
             .child(
                 div()
@@ -586,6 +593,12 @@ impl Launcher {
                 }
                 cx.notify();
             }));
+        let more = crate::a11y::control(
+            "play-more",
+            more,
+            gpui::Role::Button,
+            tr("More play options"),
+        );
         // A build under way, a start's pre-launch command (for this instance, or for a starting
         // game with no Home view of its own), or a running game with no Home view of its own (a
         // ported/registry modpack) can be stopped here.
@@ -600,7 +613,14 @@ impl Launcher {
         );
         let stop_prepare = prepare_stop == Some(PrepareStop::Inline);
         let more = if building || stop_pre_launch || stop_other || stop_prepare {
-            div()
+            let label = if building {
+                tr("Stop the build")
+            } else if stop_prepare {
+                tr("Cancel preparation")
+            } else {
+                tr("Stop")
+            };
+            let cancel = div()
                 .id("play-cancel")
                 .occlude()
                 .absolute()
@@ -613,13 +633,7 @@ impl Launcher {
                 .cursor_pointer()
                 .hover(|s| s.bg(gpui::black().opacity(0.2)))
                 .child(ui::icon("stop", 18., glyph))
-                .tooltip(ui::tip(if building {
-                    tr("Stop the build")
-                } else if stop_prepare {
-                    tr("Cancel preparation")
-                } else {
-                    tr("Stop")
-                }))
+                .tooltip(ui::tip(label))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     if building {
@@ -635,7 +649,8 @@ impl Launcher {
                         this.stop_selected();
                     }
                     cx.notify();
-                }))
+                }));
+            crate::a11y::control("play-cancel", cancel, gpui::Role::Button, label)
         } else {
             more
         };
@@ -1096,54 +1111,60 @@ impl Launcher {
                 OutdatedChip::Legacy => format!("{warning} — {action}"),
             };
             let id = SharedString::from("home-version");
+            let label_name = label.clone();
             let warn = ui::warn();
             let danger = ui::danger();
-            track_hover(
-                div()
-                    .id(id.clone())
-                    .relative()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(9.))
-                    .h(px(TALL))
-                    .pl(px(14.))
-                    .pr(px(14.))
-                    .rounded(px(radius::CONTROL))
-                    .cut_straight()
-                    .bg(danger.opacity(0.20))
-                    .border_1()
-                    .border_color(warn.opacity(0.85))
-                    .cursor_pointer()
-                    .font_family(horizon_theme::glass::FONT)
-                    .text_size(px(14.))
-                    .line_height(px(20.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(white(ink::FULL))
-                    .active(|s| s.bg(danger.opacity(0.30)))
-                    .shadow(ui::glows(vec![
-                        gpui::BoxShadow {
-                            color: warn.opacity(0.22),
-                            offset: gpui::point(px(0.), px(1.)),
-                            blur_radius: px(0.),
-                            spread_radius: px(0.),
-                            inset: true,
-                        },
-                        gpui::BoxShadow {
-                            color: warn.opacity(0.42),
-                            offset: gpui::point(px(0.), px(4.)),
-                            blur_radius: px(18.),
-                            spread_radius: px(-6.),
-                            inset: false,
-                        },
-                    ]))
-                    .child(ui::hover_edge(&id, radius::CONTROL, 0.06))
-                    .child(ui::sheen(&id, radius::CONTROL))
-                    .child(ui::icon("information-circle", 18., warn).relative())
-                    .child(div().relative().child(label))
-                    .child(div().relative().child(glass_versions::outdated_tag()))
-                    .tooltip(ui::tip(tip)),
-                id,
+            crate::a11y::control(
+                id.clone(),
+                track_hover(
+                    div()
+                        .id(id.clone())
+                        .relative()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(9.))
+                        .h(px(TALL))
+                        .pl(px(14.))
+                        .pr(px(14.))
+                        .rounded(px(radius::CONTROL))
+                        .cut_straight()
+                        .bg(danger.opacity(0.20))
+                        .border_1()
+                        .border_color(warn.opacity(0.85))
+                        .cursor_pointer()
+                        .font_family(horizon_theme::glass::FONT)
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(white(ink::FULL))
+                        .active(|s| s.bg(danger.opacity(0.30)))
+                        .shadow(ui::glows(vec![
+                            gpui::BoxShadow {
+                                color: warn.opacity(0.22),
+                                offset: gpui::point(px(0.), px(1.)),
+                                blur_radius: px(0.),
+                                spread_radius: px(0.),
+                                inset: true,
+                            },
+                            gpui::BoxShadow {
+                                color: warn.opacity(0.42),
+                                offset: gpui::point(px(0.), px(4.)),
+                                blur_radius: px(18.),
+                                spread_radius: px(-6.),
+                                inset: false,
+                            },
+                        ]))
+                        .child(ui::hover_edge(&id, radius::CONTROL, 0.06))
+                        .child(ui::sheen(&id, radius::CONTROL))
+                        .child(ui::icon("information-circle", 18., warn).relative())
+                        .child(div().relative().child(label))
+                        .child(div().relative().child(glass_versions::outdated_tag()))
+                        .tooltip(ui::tip(tip)),
+                    id,
+                ),
+                gpui::Role::Button,
+                label_name,
             )
         } else {
             // Picking the Minecraft version matters now (#23669): an accent edge with a soft glow,
@@ -1235,6 +1256,12 @@ impl Launcher {
                 }
                 cx.notify();
             }));
+        let more = crate::a11y::control(
+            "folder-more",
+            more,
+            gpui::Role::Button,
+            tr("More folder options"),
+        );
         let group = div()
             .id("folder-group")
             .relative()
@@ -1244,23 +1271,28 @@ impl Launcher {
             .rounded(px(radius::LARGE))
             .bg(white(fill::BUTTON))
             .child(ui::back_edge(radius::LARGE, 0.05))
-            .child(keyboard(
-                div()
-                    .id("home-folder")
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(TALL - 2.))
-                    .cursor_pointer()
-                    .active(|s| s.bg(white(0.1)))
-                    .child(ui::icon("folder-01", 21., white(ink::STRONG)))
-                    .tooltip(ui::tip(tr("Open this instance's folder")))
-                    .on_click(move |_, _, cx| {
-                        let _ = std::fs::create_dir_all(&opener);
-                        crate::glass_toast::open(cx, &opener);
-                    }),
-                &t,
+            .child(crate::a11y::control(
+                "home-folder",
+                keyboard(
+                    div()
+                        .id("home-folder")
+                        .relative()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(TALL - 2.))
+                        .cursor_pointer()
+                        .active(|s| s.bg(white(0.1)))
+                        .child(ui::icon("folder-01", 21., white(ink::STRONG)))
+                        .tooltip(ui::tip(tr("Open this instance's folder")))
+                        .on_click(move |_, _, cx| {
+                            let _ = std::fs::create_dir_all(&opener);
+                            crate::glass_toast::open(cx, &opener);
+                        }),
+                    &t,
+                ),
+                gpui::Role::Button,
+                tr("Open this instance's folder"),
             ))
             .when(shown > 0., |d| d.child(more))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -1594,36 +1626,43 @@ fn live_room(rooms: &ui::Rooms, key: &'static str) -> impl IntoElement {
 fn hero_button(id: &'static str, icon: &'static str, label: SharedString) -> Stateful<Div> {
     let id = SharedString::from(id);
     let group = SharedString::from(format!("{id}-group"));
-    track_hover(
-        div()
-            .id(id.clone())
-            .group(group.clone())
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(8.))
-            .h(px(40.))
-            .pl(px(14.))
-            .pr(px(16.))
-            .rounded(px(radius::CONTROL))
-            .bg(white(fill::BUTTON))
-            .cursor_pointer()
-            .font_family(horizon_theme::glass::FONT)
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(white(ink::BODY))
-            .hover(|s| s.text_color(white(ink::FULL)))
-            .active(|s| s.bg(white(0.18)))
-            .child(ui::hover_edge(&id, radius::CONTROL, 0.06))
-            .child(
-                ui::icon(icon, 18., white(ink::STRONG))
-                    .group_hover(group, |s| s.text_color(white(ink::FULL)))
-                    .relative(),
-            )
-            .child(div().relative().child(label)),
-        id,
+    let a11y_id = id.clone();
+    let name = label.clone();
+    crate::a11y::control(
+        a11y_id,
+        track_hover(
+            div()
+                .id(id.clone())
+                .group(group.clone())
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .h(px(40.))
+                .pl(px(14.))
+                .pr(px(16.))
+                .rounded(px(radius::CONTROL))
+                .bg(white(fill::BUTTON))
+                .cursor_pointer()
+                .font_family(horizon_theme::glass::FONT)
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(white(ink::BODY))
+                .hover(|s| s.text_color(white(ink::FULL)))
+                .active(|s| s.bg(white(0.18)))
+                .child(ui::hover_edge(&id, radius::CONTROL, 0.06))
+                .child(
+                    ui::icon(icon, 18., white(ink::STRONG))
+                        .group_hover(group, |s| s.text_color(white(ink::FULL)))
+                        .relative(),
+                )
+                .child(div().relative().child(label)),
+            id,
+        ),
+        gpui::Role::Button,
+        name,
     )
 }
 

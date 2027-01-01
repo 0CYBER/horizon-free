@@ -652,6 +652,12 @@ impl Launcher {
             };
             cx.notify();
         }));
+        let button = crate::a11y::control(
+            SharedString::from(format!("mod-route-{}", row.file)),
+            button,
+            gpui::Role::Button,
+            word,
+        );
         let menu = open.then(|| {
             gpui::deferred(
                 div().absolute().top(px(32.)).right_0().child(

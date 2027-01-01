@@ -104,7 +104,8 @@ pub fn render(theme: &Theme, window: &Window) -> Option<Div> {
     if controls.minimize {
         let color = theme.ink_soft;
         let hover = theme.raised;
-        bar = bar.child(
+        bar = bar.child(crate::a11y::control(
+            "window-minimize",
             div()
                 .id("window-minimize")
                 .flex()
@@ -117,7 +118,9 @@ pub fn render(theme: &Theme, window: &Window) -> Option<Div> {
                 .hover(move |style| style.bg(hover))
                 .child(div().w(px(10.)).h(px(1.)).bg(color))
                 .on_click(|_, window, _| window.minimize_window()),
-        );
+            gpui::Role::Button,
+            horizon_launcher::i18n::tr("Minimize window"),
+        ));
     }
 
     if controls.maximize {
@@ -147,7 +150,13 @@ pub fn render(theme: &Theme, window: &Window) -> Option<Div> {
         } else {
             icon.child(square().left(px(2.)).top(px(2.)))
         };
-        bar = bar.child(
+        let maximize_label = if maximized {
+            horizon_launcher::i18n::tr("Restore window")
+        } else {
+            horizon_launcher::i18n::tr("Maximize window")
+        };
+        bar = bar.child(crate::a11y::control(
+            "window-maximize",
             div()
                 .id("window-maximize")
                 .flex()
@@ -160,13 +169,16 @@ pub fn render(theme: &Theme, window: &Window) -> Option<Div> {
                 .hover(move |style| style.bg(hover))
                 .child(icon)
                 .on_click(|_, window, _| window.zoom_window()),
-        );
+            gpui::Role::Button,
+            maximize_label,
+        ));
     }
 
     let close_hover = theme.page;
     let close_bg = theme.danger;
     Some(
-        bar.child(
+        bar.child(crate::a11y::control(
+            "window-close",
             div()
                 .id("window-close")
                 .group("linux-window-close")
@@ -185,7 +197,9 @@ pub fn render(theme: &Theme, window: &Window) -> Option<Div> {
                         }),
                 )
                 .on_click(|_, window, _| window.remove_window()),
-        ),
+            gpui::Role::Button,
+            horizon_launcher::i18n::tr("Close window"),
+        )),
     )
 }
 
@@ -361,11 +375,28 @@ mod windows {
             }
         }
 
+        fn invoke(self, window: &mut Window) {
+            match self {
+                Self::Minimize => window.minimize_window(),
+                Self::Maximize => window.zoom_window(),
+                Self::Close => window.remove_window(),
+            }
+        }
+
         fn name(self) -> &'static str {
             match self {
                 Self::Minimize => "window-minimize",
                 Self::Maximize => "window-maximize",
                 Self::Close => "window-close",
+            }
+        }
+
+        fn label(self, maximized: bool) -> &'static str {
+            match self {
+                Self::Minimize => horizon_launcher::i18n::tr("Minimize window"),
+                Self::Maximize if maximized => horizon_launcher::i18n::tr("Restore window"),
+                Self::Maximize => horizon_launcher::i18n::tr("Maximize window"),
+                Self::Close => horizon_launcher::i18n::tr("Close window"),
             }
         }
     }
@@ -451,11 +482,17 @@ mod windows {
             // Pressed: darker. Native hit tests may not report the press.
             .active(|s| s.bg(gpui::black().opacity(0.25)))
             // GPUI maps these to native non-client hit tests, retaining Snap Layouts,
-            // Alt+Space and close handling. Click callbacks would run the action twice.
+            // Alt+Space and close handling. Keep pointer handling native; accessibility
+            // activation uses its own handler.
             .window_control_area(control.area())
+            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, _| {
+                control.invoke(window);
+            })
             .child(layer)
             .child(control_icon(control, maximized, rest, hover).relative());
-        crate::track_hover(el, id)
+        let a11y_id = id.clone();
+        let el = crate::track_hover(el, id);
+        crate::a11y::control(a11y_id, el, gpui::Role::Button, control.label(maximized))
     }
 
     pub fn render(theme: &Theme, window: &Window) -> Option<Div> {
