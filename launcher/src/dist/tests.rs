@@ -9,6 +9,7 @@ pub(crate) struct Keys {
     pub root: SigningKey,
     pub releases: SigningKey,
     pub launcher: SigningKey,
+    registry: SigningKey,
 }
 
 fn key() -> SigningKey {
@@ -35,6 +36,7 @@ impl Keys {
             root: key(),
             releases: key(),
             launcher: key(),
+            registry: key(),
         }
     }
 
@@ -44,10 +46,17 @@ impl Keys {
             "root": {"keys": [self.root.public_base64()], "threshold": 1},
             "releases": [self.releases.public_base64()],
             "launcher": [self.launcher.public_base64()],
-            "registry": [],
+            "registry": [self.registry.public_base64()],
             "floors": {"releases": 0, "registry": 0},
         });
         envelope(Kind::Roles, epoch, 0, body, &self.root)
+    }
+
+    /// `registry.json` at `epoch` naming `base`, signed by the registry key.
+    pub(crate) fn registry_at(&self, epoch: u64, seq: u64, base: &str) -> Vec<u8> {
+        let index = json!({"sha256": "0".repeat(64), "size": 1});
+        let body = json!({"index": index, "bases": [base]});
+        envelope(Kind::Registry, epoch, seq, body, &self.registry)
     }
 
     /// `releases.json` at `epoch` with `tags`, signed by the releases key.

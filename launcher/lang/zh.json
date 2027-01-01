@@ -1823,6 +1823,7 @@
   "None": "无",
   "Not allowed: Horizon asks before it builds the first one.": "未允许：Horizon 会在构建第一个模组前先询问。",
   "Not counted": "未计数",
+  "Horizon's version list couldn't be loaded, so only versions on this computer are shown. You can still play or remove them.": "无法加载 Horizon 的版本列表，因此仅显示此电脑上的版本。您仍然可以游玩或移除它们。",
   "Not in Horizon's version list right now. You can still play or remove them.": "目前不在 Horizon 的版本列表中。您仍然可以游玩或移除它们。",
   "Not saved yet": "尚未保存",
   "Not saved yet: {sections}.": "尚未保存：{sections}。",

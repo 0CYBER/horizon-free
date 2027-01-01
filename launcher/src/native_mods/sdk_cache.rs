@@ -47,8 +47,13 @@ const STAMP_SUFFIX: &str = ".stamp";
 pub enum Refusal {
     /// The build has no mod SDK (its SDK build failed or is still running).
     NoSdk { build: String },
-    /// The base can't be reached and what is needed isn't kept: `bytes` to download, when known.
-    Offline { build: String, bytes: Option<u64> },
+    /// The base can't be reached and what is needed isn't kept: `bytes` to download, when known,
+    /// and `why` the list naming the bases could not be fetched, when that is what failed.
+    Offline {
+        build: String,
+        bytes: Option<u64>,
+        why: Option<String>,
+    },
     /// The SDK's signature or checksums don't hold: never used.
     Unsigned { build: String, why: String },
     /// The SDK is newer than this launcher reads (`what`: its schema, package format, Rust or a
@@ -86,6 +91,7 @@ pub fn way_on(text: &str) -> Option<WayOn> {
         let probe = Refusal::Offline {
             build: "\0".to_owned(),
             bytes: None,
+            why: None,
         }
         .to_string();
         probe
@@ -124,11 +130,11 @@ impl std::fmt::Display for Refusal {
                 "The mod tools for {build} aren't ready yet. Pick another version, or try again later.",
                 &[("build", build)],
             ),
-            Self::Offline { build, bytes: Some(bytes) } => trf(
+            Self::Offline { build, bytes: Some(bytes), .. } => trf(
                 "Horizon's download server can't be reached, and the mod tools for {build} aren't downloaded yet ({size}). Check your internet connection, then try again.",
                 &[("build", build), ("size", &megabytes(*bytes))],
             ),
-            Self::Offline { build, bytes: None } => trf(
+            Self::Offline { build, bytes: None, .. } => trf(
                 "Horizon's download server can't be reached, and the mod tools for {build} aren't downloaded yet. Check your internet connection, then try again.",
                 &[("build", build)],
             ),
@@ -157,7 +163,11 @@ impl std::fmt::Display for Refusal {
             ),
             Self::Cancelled => super::CANCELLED.into(),
         };
-        f.write_str(&text)
+        f.write_str(&text)?;
+        match self {
+            Self::Offline { why: Some(why), .. } => write!(f, "\n({why})"),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -277,15 +287,16 @@ enum Source {
     /// No network request at all: `HORIZON_DIST` is invalid, or the releases list that names the
     /// bases can't be used, and this is why.
     Refused(String),
-    /// No download host has answered with the releases list yet, so no base is known.
-    Unreachable,
+    /// No download host has answered with the releases list yet, so no base is known: why it
+    /// could not be fetched, once that was tried.
+    Unreachable(Option<String>),
 }
 
 /// Why a file couldn't be read from a base.
 #[derive(Debug, PartialEq, Eq)]
 enum Unread {
-    /// No connection.
-    Offline,
+    /// No connection; why the releases list could not be fetched, when it is what was needed.
+    Offline(Option<String>),
     /// Any other failure, said.
     Failed(String),
 }
@@ -320,11 +331,11 @@ impl Source {
                     if snapshot.releases.is_none()
                         && !snapshot.refused.iter().any(|r| of_releases(&r)) =>
                 {
-                    // A host that answered with an error was reached: that is why.
-                    let mut failed = snapshot.failed.iter().filter(of_releases);
-                    match failed.find(|(_, why)| why.contains(" answered ")) {
-                        Some((_, why)) => Self::Refused(why.clone()),
-                        None => Self::Unreachable,
+                    // The main address is asked first. One that answered with an error was
+                    // reached: that is why.
+                    match snapshot.failed.iter().find(of_releases) {
+                        Some((_, why)) if why.contains(" answered ") => Self::Refused(why.clone()),
+                        failed => Self::Unreachable(failed.map(|(_, why)| why.clone())),
                     }
                 }
                 Err(why) => Self::Refused(why),
@@ -340,7 +351,7 @@ impl Source {
         let opened = |got: Result<Option<ureq::Response>, Failure>| {
             got.map(|r| r.map(|r| Box::new(r.into_reader()) as Box<dyn Read>))
                 .map_err(|why| match why {
-                    Failure::Offline(_) => Unread::Offline,
+                    Failure::Offline(_) => Unread::Offline(None),
                     other => Unread::Failed(other.into()),
                 })
         };
@@ -361,7 +372,7 @@ impl Source {
                 &horizon_release_sign::dist::fill(template, tag, name),
             )),
             Self::Refused(why) => Err(Unread::Failed(why.clone())),
-            Self::Unreachable => Err(Unread::Offline),
+            Self::Unreachable(why) => Err(Unread::Offline(why.clone())),
             Self::Folder(folder) => {
                 let path = folder.join(tag).join(name);
                 match fs::File::open(&path) {
@@ -1016,9 +1027,10 @@ fn surface_with_request(
                         Ok(bytes)
                     },
                     |unread| match unread {
-                        Unread::Offline => Refusal::Offline {
+                        Unread::Offline(why) => Refusal::Offline {
                             build: build.clone(),
                             bytes: Some(listed.size),
+                            why,
                         },
                         Unread::Failed(why) => refused(why),
                     },
@@ -1307,10 +1319,11 @@ fn fetch_into(
                 let body = match opened {
                     Ok(Some(body)) => body,
                     Ok(None) => continue,
-                    Err(Unread::Offline) => {
+                    Err(Unread::Offline(why)) => {
                         failed = Some(Refusal::Offline {
                             build: build.clone(),
                             bytes: Some(fetched.total.saturating_sub(fetched.done).max(size)),
+                            why,
                         });
                         continue;
                     }
@@ -1767,9 +1780,10 @@ fn signed_game_index(
 /// A read that failed, as the refusal for `build`.
 fn unread_as(unread: Unread, build: &str) -> Refusal {
     match unread {
-        Unread::Offline => Refusal::Offline {
+        Unread::Offline(why) => Refusal::Offline {
             build: build.to_owned(),
             bytes: None,
+            why,
         },
         Unread::Failed(why) => Refusal::Refused {
             build: build.to_owned(),

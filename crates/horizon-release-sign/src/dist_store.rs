@@ -183,7 +183,9 @@ pub struct Snapshot {
     /// The copies of each list the refresh that read this fetched and refused, and why: empty when
     /// read without a refresh.
     pub refused: Vec<(Kind, String)>,
-    /// Why the bases that refresh asked had no copy of each list to give, one entry a base.
+    /// Why the bases that refresh asked had no copy of each list to give, in the order they were
+    /// asked: the built-in ones, then those the stored list of that kind names. A base only the
+    /// other list names needn't have this one, so what it answers is no reason.
     pub failed: Vec<(Kind, String)>,
 }
 
@@ -220,21 +222,31 @@ impl Snapshot {
         refused.sort_unstable();
         refused.dedup();
         let refused = (!refused.is_empty()).then(|| refused.join("; "));
+        // The first base asked is the main one.
+        let failed = self.failed.iter().find(|(of, _)| *of == kind);
         match (record, refused) {
             (Some(Record::Current(list)), _) => Ok(list),
-            (None, None) => Err(format!(
-                "no verified {} list yet: Horizon's download hosts haven't answered",
-                kind.name()
-            )),
+            (None, None) => Err(match failed {
+                Some((_, why)) => {
+                    format!("Horizon's {} list could not be fetched: {why}", kind.name())
+                }
+                None => format!(
+                    "no verified {} list yet: Horizon's download hosts haven't answered",
+                    kind.name()
+                ),
+            }),
             (None, Some(why)) => Err(format!(
                 "Horizon's {} list arrived but was refused: {why}",
                 kind.name()
             )),
             (Some(Record::Superseded { epoch }), None) => Err(format!(
-                "the {} list is from epoch {epoch}, before the current roles (epoch {}): no \
-                 newer one has arrived yet",
+                "the {} list is from epoch {epoch}, before the current roles (epoch {}): {}",
                 kind.name(),
-                self.roles.epoch
+                self.roles.epoch,
+                match failed {
+                    Some((_, why)) => format!("a newer one could not be fetched: {why}"),
+                    None => "no newer one has arrived yet".into(),
+                }
             )),
             (Some(Record::Superseded { epoch }), Some(why)) => Err(format!(
                 "the {} list is from epoch {epoch}, before the current roles (epoch {}), and the \
@@ -454,25 +466,29 @@ pub fn refresh_with_confirmation(
     let before = load(&state, anchor)?;
     // Bases are transport only: what they serve is verified under the current roles. So a list
     // the roles have superseded still points at hosts worth trying.
-    let mut named: Vec<String> = Vec::new();
+    let mut named: Vec<(Kind, String)> = Vec::new();
     for (kind, record) in [
         (Kind::Releases, &before.releases),
         (Kind::Registry, &before.registry),
     ] {
-        match record {
-            Some(Record::Current(list)) => named.extend(dist::bases(&list.body).iter().cloned()),
+        let bases = match record {
+            Some(Record::Current(list)) => dist::bases(&list.body).to_vec(),
             Some(Record::Superseded { .. }) => {
                 let bytes = read_stored(&state.join(record_file(kind)))?.unwrap_or_default();
-                named.extend(dist::hinted_bases(kind, &bytes));
+                dist::hinted_bases(kind, &bytes)
             }
-            _ => {}
-        }
+            _ => Vec::new(),
+        };
+        named.extend(bases.into_iter().map(|base| (kind, base)));
     }
     lock.unlock().map_err(lock_error)?;
 
     // Fetched with no lock held, keeping only what verifies: the first good copy of each roles
     // epoch, and the highest good copy of each list.
-    let bases = tried_bases(built_in, &named.iter().collect::<Vec<_>>());
+    let bases = tried_bases(
+        built_in,
+        &named.iter().map(|(_, base)| base).collect::<Vec<_>>(),
+    );
     let mut get =
         |name: &str, cap: usize, base: &String| fetch(&dist::fill(base, "dist", name), cap);
     let first = before.roles.epoch.saturating_add(1);
@@ -506,7 +522,10 @@ pub fn refresh_with_confirmation(
             let bytes = match get(&record_file(kind), dist::MAX_ENVELOPE, base) {
                 Ok(bytes) => bytes,
                 Err(why) => {
-                    failed.push((kind, why));
+                    // See [`Snapshot::failed`].
+                    if built_in.contains(base) || named.contains(&(kind, base.clone())) {
+                        failed.push((kind, why));
+                    }
                     continue;
                 }
             };

@@ -236,8 +236,8 @@ fn a_late_refresh_error_confirms_only_the_accepted_releases_record() {
     assert_eq!(confirmed.source(&before), ReleaseSource::Stored);
 }
 
-/// A list that arrived and was refused says so, and why; only when no host answered does the
-/// error say they haven't.
+/// A list that arrived and was refused says so, and why; one no host had says why it could not be
+/// fetched.
 #[test]
 fn a_refused_list_says_it_was_refused_and_why() {
     let chain = Chain::new();
@@ -252,7 +252,7 @@ fn a_refused_list_says_it_was_refused_and_why() {
         done.unwrap().snapshot.releases().unwrap_err()
     };
     let silent = refused(&Hosts::default(), "silent");
-    assert!(silent.contains("haven't answered"), "{silent}");
+    assert!(silent.contains("could not be fetched: 404"), "{silent}");
     // One host has none (404), the other serves a list that is refused.
     let mut hosts = Hosts::default();
     hosts.put(

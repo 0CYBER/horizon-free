@@ -1367,7 +1367,8 @@ fn a_refusal_offers_the_way_on_its_text_promises() {
         assert_eq!(
             way(Refusal::Offline {
                 build: build(),
-                bytes
+                bytes,
+                why: None,
             }),
             Some(WayOn::Retry)
         );
@@ -1500,6 +1501,58 @@ fn unreachable_downloads_are_not_tools_that_are_not_ready() {
             assert!(said.contains(&format!("answered {status}")), "{said}");
             assert!(!said.contains("can't be reached"), "{said}");
         }
+    }
+}
+
+/// #32768: the saved registry list's own base has no releases list, and its 404 never stands in
+/// for what became of the main address.
+#[test]
+fn a_registry_bases_404_never_hides_why_the_releases_list_is_missing() {
+    use horizon_release_sign::dist_store::{refresh, Anchor};
+    let fixture = Fixture::new();
+    let keys = crate::dist::tests::Keys::new();
+    let roles = keys.roles(1);
+    let anchor = Anchor {
+        root: keys.root(),
+        chain: &[&roles],
+    };
+    let dir = fixture.scratch.path().join("dist");
+    let main = ["https://dl.example/{tag}/{file}".to_owned()];
+    let registry = keys.registry_at(1, 1, "https://dl.example/mods/{tag}/{file}");
+    let saved = refresh(&dir, &anchor, &main, |url, _| {
+        match url == "https://dl.example/dist/registry.json" {
+            true => Ok(registry.clone()),
+            false => Err(format!("{url} answered 404")),
+        }
+    });
+    assert!(saved.unwrap().snapshot.registry().is_ok());
+    for (why, way) in [
+        ("No connection: timed out", Some(WayOn::Retry)),
+        ("Download interrupted: timed out", Some(WayOn::Retry)),
+        ("https://dl.example/dist/releases.json answered 403", None),
+        ("https://dl.example/dist/releases.json answered 404", None),
+    ] {
+        let mut asked = Vec::new();
+        let refreshed = refresh(&dir, &anchor, &main, |url, _| {
+            asked.push(url.to_owned());
+            Err(match url.contains("/mods/") {
+                true => format!("{url} answered 404"),
+                false => why.to_owned(),
+            })
+        });
+        let lists = refreshed.unwrap().snapshot;
+        let mods = "https://dl.example/mods/dist/releases.json".to_owned();
+        assert!(asked.contains(&mods), "{asked:?}");
+        let said = lists.releases().unwrap_err();
+        assert!(said.contains(why) && !said.contains("/mods/"), "{said}");
+        let base = Base {
+            from: Source::of_lists(&Ok(lists)),
+            ..fixture.base()
+        };
+        let build = index_in(&fixture.kept(), &base, COMMIT).unwrap_err();
+        let said = build.to_string();
+        assert!(said.contains(why) && !said.contains("/mods/"), "{said}");
+        assert_eq!(way_on(&said), way, "{said}");
     }
 }
 

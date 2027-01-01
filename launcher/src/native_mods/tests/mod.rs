@@ -3632,6 +3632,7 @@ fn a_failed_index_request_while_stopping_ends_as_the_stop() {
     let offline = || sdk_cache::Refusal::Offline {
         build: "the Nov 13 update".into(),
         bytes: None,
+        why: None,
     };
     arm_cancel();
     assert_ne!(refused_unless_stopped(offline()), CANCELLED);
