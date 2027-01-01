@@ -304,6 +304,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             (Mode::Main, 7) | (Mode::Onboarding(_), onboarding::ACCESSIBILITY) => {
                 Some("options.accessibility.tooltip")
             }
+            // RecoverWorldDataScreen's NO_FALLBACK_TOOLTIP, on the disabled button.
+            (Mode::Recover { issues, .. }, 90) if issues[0].is_none() || issues[1].is_some() => {
+                Some("recover_world.no_fallback")
+            }
             _ => None,
         }
     }

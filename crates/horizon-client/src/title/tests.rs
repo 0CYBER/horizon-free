@@ -2246,6 +2246,10 @@ fn world_with_nothing_to_recover_from_is_listed_but_never_opened() {
         .find(|b| b.label == "Attempt to Restore")
         .unwrap();
     assert!(!restore.enabled);
+    assert_eq!(
+        f.title.button_tooltip(restore.id),
+        Some("recover_world.no_fallback")
+    );
     // Pressed anyway, attemptRestore fails without touching the files.
     f.title.attempt_restore(worlds[0].clone());
     assert!(matches!(
