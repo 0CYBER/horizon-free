@@ -11,8 +11,65 @@ fn attribute_translation_keys_drop_minecraft_and_dot_mod_namespaces() {
         "attribute.name.mymod.spell_power"
     );
 }
-use horizon_client::mobs::{MobEvent, Who};
+use horizon_client::mobs::{DamageKind, MobEvent, NamedDamage, Who};
 use horizon_gameplay::commands::sound::playsound_placement;
+
+fn damage_catalog(
+    types: &[&str],
+    tags: serde_json::Value,
+) -> horizon_world::damage_source::Catalog {
+    let types: Vec<_> = types
+        .iter()
+        .map(|id| {
+            serde_json::json!({
+                "id": id, "message_id": "generic", "exhaustion": "00000000", "scaling": "never",
+                "effects": "hurt", "death_message_type": "default",
+            })
+        })
+        .collect();
+    horizon_world::damage_source::Catalog::from_json(
+        &serde_json::json!({ "data_version": horizon_world::DATA_VERSION, "types": types }),
+        &tags,
+    )
+    .unwrap()
+}
+
+/// `DamageCommand` hands the source its own type: armor, Feather Falling
+/// and knockback read that type's tags.
+#[test]
+fn damage_types_with_their_own_kind_keep_their_type() {
+    let catalog = damage_catalog(&[], serde_json::json!({}));
+    for ty in [
+        "minecraft:fall",
+        "minecraft:fly_into_wall",
+        "minecraft:magic",
+        "minecraft:indirect_magic",
+        "minecraft:falling_block",
+    ] {
+        let kind = crate::game::Game::damage_kind(&catalog, ty);
+        assert_eq!(horizon_client::health::damage_type(kind, false), ty);
+    }
+}
+
+/// A stalactite keeps the tags the world's data packs give it, `#damages_helmet` among them.
+#[test]
+fn a_commands_stalactite_has_its_registered_tags() {
+    let stalactite = "minecraft:falling_stalactite";
+    let tag = format!(r#"{{"values":["{stalactite}"]}}"#);
+    let kind =
+        |tags| crate::game::Game::damage_kind(&damage_catalog(&[stalactite], tags), stalactite);
+    assert_eq!(
+        kind(serde_json::json!({ "minecraft:damages_helmet": tag })),
+        DamageKind::Named(NamedDamage::new(stalactite, NamedDamage::DAMAGES_HELMET))
+    );
+    assert_eq!(
+        kind(serde_json::json!({ "minecraft:damages_helmet": tag, "minecraft:is_fire": tag })),
+        DamageKind::Named(NamedDamage::new(
+            stalactite,
+            NamedDamage::DAMAGES_HELMET | NamedDamage::IS_FIRE
+        ))
+    );
+}
 
 #[test]
 fn command_reinforcements_leave_prior_requests_and_other_events_queued() {

@@ -42,6 +42,24 @@ fn named_fire_uses_normal_immunity_and_protection_without_becoming_on_fire() {
     assert!(still.damage(level, 2.0, fire(NamedDamage::NO_KNOCKBACK)));
     assert_eq!(still.velocity, Vec3::ZERO);
 }
+/// `LivingEntity.hurtServer`: a helmet takes a quarter of a `#damages_helmet` hit.
+#[test]
+fn a_helmet_softens_named_damage_that_damages_helmets() {
+    let mut test_level = crate::health::TestLevel::new(0);
+    let level = &mut test_level.level();
+    for (tags, helmet, health) in [
+        (NamedDamage::DAMAGES_HELMET, true, 7.0),
+        (NamedDamage::DAMAGES_HELMET, false, 6.0),
+        (0, true, 6.0),
+    ] {
+        let mut mob = pig();
+        let helmet = helmet.then(|| "minecraft:iron_helmet".into());
+        mob.extra
+            .set_slot_id(horizon_items::equipment::HEAD, helmet);
+        assert!(mob.damage(level, 4.0, fire(tags)));
+        assert_eq!(mob.health, health, "{tags}");
+    }
+}
 #[test]
 fn named_tags_control_resistance_and_specialist_enchantments() {
     let mut test_level = crate::health::TestLevel::new(0);

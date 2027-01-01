@@ -67,7 +67,7 @@ impl Mob {
             &mut passed_invulnerability,
         );
         if enderman && passed_invulnerability {
-            enderman::after_hurt(self, &source);
+            enderman::after_hurt(self, &source, level.attack());
         } else if self.species() == Species::Warden && !self.extra.client_side {
             // Warden.hurtServer reacts to the source even if the base
             // living hurt was rejected (for example during hurt cooldown).
@@ -162,12 +162,7 @@ impl Mob {
         self.apply_hit_writes(level);
         amount -= blocked;
         container.record_block(blocked);
-        // #damages_helmet: falling anvils, blocks and stalactites.
-        if matches!(
-            source.kind,
-            DamageKind::FallingBlock | DamageKind::FallingAnvil | DamageKind::FallingStalactite
-        ) && self.extra.head_id().is_some()
-        {
+        if source.kind.damages_helmet() && self.extra.head_id().is_some() {
             amount *= 0.75;
         }
         // LivingEntity.hurtServer: `#freeze_hurts_extra_types` take five times.

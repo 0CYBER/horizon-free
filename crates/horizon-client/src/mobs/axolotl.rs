@@ -216,6 +216,7 @@ mod axolotl_parity_tests {
             DamageKind::Drown,
             DamageKind::Generic,
             DamageKind::Magic,
+            DamageKind::IndirectMagic,
         ] {
             assert!(!Damage::of(kind).has_direct_entity(), "{kind:?}");
         }
@@ -223,6 +224,8 @@ mod axolotl_parity_tests {
         // bare kind) there is none.
         assert!(!Damage::of(DamageKind::MobAttack).has_direct_entity());
         assert!(Damage::mob(3, [0.0, 0.0, 0.0]).has_direct_entity());
+        // A potion is its own direct entity, a dispenser's too.
+        assert!(Damage::indirect_magic(None, [0.0; 3]).has_direct_entity());
     }
     /// An ownerless primed TNT's blast has the TNT itself as its direct
     /// entity and no causing entity (`DamageSources.explosion(tnt, null)`),

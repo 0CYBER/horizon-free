@@ -42,6 +42,7 @@ impl Game<'_> {
         ));
         attack.projectile_is_large_fireball =
             matches!(shot.kind, ProjectileKind::LargeFireball { .. });
+        attack.projectile_is_potion = matches!(shot.kind, ProjectileKind::Potion(..));
         attack.projectile_is_arrow = matches!(
             shot.kind,
             ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. }

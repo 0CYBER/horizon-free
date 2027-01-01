@@ -37,7 +37,8 @@ impl Game<'_> {
             "fireball" | "unattributed_fireball" => DamageKind::Fireball,
             "wither_skull" => DamageKind::WitherSkull,
             "explosion" | "player_explosion" | "bad_respawn_point" => DamageKind::Explosion,
-            "fall" | "ender_pearl" | "fly_into_wall" => DamageKind::Fall,
+            "fall" | "ender_pearl" => DamageKind::Fall,
+            "fly_into_wall" => DamageKind::FlyIntoWall,
             "on_fire" => DamageKind::OnFire,
             "in_fire" => DamageKind::InFire,
             "hot_floor" => DamageKind::HotFloor,
@@ -45,7 +46,8 @@ impl Game<'_> {
             "lava" => DamageKind::Lava,
             "drown" => DamageKind::Drown,
             "dry_out" => DamageKind::DryOut,
-            "magic" | "indirect_magic" => DamageKind::Magic,
+            "magic" => DamageKind::Magic,
+            "indirect_magic" => DamageKind::IndirectMagic,
             // `DamageCommand.damage`: keep `dragonBreath` and its `#no_knockback` tag.
             "dragon_breath" => DamageKind::Named(horizon_client::mobs::NamedDamage::new(
                 "minecraft:dragon_breath",

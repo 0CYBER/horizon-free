@@ -27,9 +27,10 @@ impl NamedDamage {
     pub const SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO: u32 = 1 << 11;
     pub const WITHER_IMMUNE_TO: u32 = 1 << 12;
     pub const BYPASSES_WOLF_ARMOR: u32 = 1 << 13;
+    pub const DAMAGES_HELMET: u32 = 1 << 14;
 
     /// Each flag with the damage tag it stands for.
-    const TAG_FLAGS: [(u32, &'static str); 14] = [
+    const TAG_FLAGS: [(u32, &'static str); 15] = [
         (Self::IS_FIRE, "minecraft:is_fire"),
         (Self::BYPASSES_ARMOR, "minecraft:bypasses_armor"),
         (Self::NO_KNOCKBACK, "minecraft:no_knockback"),
@@ -53,6 +54,7 @@ impl NamedDamage {
         ),
         (Self::WITHER_IMMUNE_TO, "minecraft:wither_immune_to"),
         (Self::BYPASSES_WOLF_ARMOR, "minecraft:bypasses_wolf_armor"),
+        (Self::DAMAGES_HELMET, "minecraft:damages_helmet"),
     ];
 
     pub const fn new(name: &'static str, tags: u32) -> Self {
@@ -242,6 +244,16 @@ impl DamageKind {
                 | DamageKind::Starve
                 | DamageKind::Thorns
                 | DamageKind::Wither
+        )
+    }
+    /// DamageTypeTags.DAMAGES_HELMET: falling anvils, blocks and stalactites.
+    pub fn damages_helmet(self) -> bool {
+        if let Self::Named(named) = self {
+            return named.has(NamedDamage::DAMAGES_HELMET);
+        }
+        matches!(
+            self,
+            DamageKind::FallingBlock | DamageKind::FallingAnvil | DamageKind::FallingStalactite
         )
     }
     /// DamageTypeTags.BYPASSES_ENCHANTMENTS: `sonic_boom` alone in vanilla.
@@ -477,13 +489,14 @@ impl Damage {
     /// has the exploding entity itself as its direct entity; kind and
     /// `attacker` alone cannot tell either from the same kind with neither,
     /// so those read [`Damage::direct`] alone (set by the falling-block
-    /// walk and the blast, and left false by `/damage` with no `by`/`cause`).
+    /// walk and the blast, and left false by `/damage` with no `by`/`cause`),
+    /// as `indirect_magic` does (set by [`Damage::indirect_magic`] and the fangs).
     pub fn has_direct_entity(&self) -> bool {
         if self.direct || self.is_projectile() {
             return true;
         }
         match self.kind {
-            DamageKind::Fireworks | DamageKind::IndirectMagic | DamageKind::Spit => true,
+            DamageKind::Fireworks | DamageKind::Spit => true,
             DamageKind::PlayerAttack
             | DamageKind::MaceSmash
             | DamageKind::Spear
