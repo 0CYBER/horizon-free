@@ -245,8 +245,9 @@ impl Game<'_> {
             chat.since = None;
         }
         let Some(since) = chat.since else {
-            // A turn in flight ends first: a player does not turn and type at once.
-            if self.agent.glide.is_none() {
+            // A turn in flight ends first: a player does not turn and type at once. So does the
+            // level loading screen, which takes the keys and closes by itself.
+            if self.agent.glide.is_none() && !(self.player.is_some() && self.loading_screen_up()) {
                 chat.since = Some(self.ticks);
                 chat.deadline = Instant::now() + TICK_WAIT;
                 if self.screen == Screen::Playing

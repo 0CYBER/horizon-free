@@ -534,6 +534,15 @@ impl Game<'_> {
         }
         Ok(())
     }
+    /// [`Self::require_playing_screen`] for a command that presses a key, which the level
+    /// loading screen would take.
+    fn require_key_press(&self) -> Result<()> {
+        self.require_playing_screen()?;
+        if self.loading_screen_up() {
+            return Err("the level loading screen is up; try wait-ready".into());
+        }
+        Ok(())
+    }
     pub(super) fn screen_label(&self) -> &'static str {
         if self.dialog_open() {
             return "dialog";
@@ -1330,14 +1339,14 @@ impl Game<'_> {
                 )
             }
             "drop" => {
-                self.require_playing_screen()?;
+                self.require_key_press()?;
                 let all = a.pos.first() == Some(&"all");
                 Ok(self
                     .agent_drop(all, reply, cancelled)?
                     .map_or(Handled::Deferred, Handled::Reply))
             }
             "open-inventory" => {
-                self.require_playing_screen()?;
+                self.require_key_press()?;
                 self.key_pressed(KeyCode::KeyE, KeyCode::KeyE)?;
                 agent_reply(json!({ "ok": true, "screen": self.screen_label() }))
             }
@@ -1370,7 +1379,7 @@ impl Game<'_> {
             "command" => self.agent_console_command(line, reply, cancelled),
             "respawn" if self.remote.is_none() => self.agent_respawn_command(event_loop),
             "pause" => {
-                self.require_playing_screen()?;
+                self.require_key_press()?;
                 self.key_pressed(KeyCode::Escape, KeyCode::Escape)?;
                 agent_reply(json!({ "ok": true, "screen": self.screen_label() }))
             }

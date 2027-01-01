@@ -233,7 +233,9 @@ impl Game<'_> {
                         .as_str()
                         .and_then(|path| horizon_client::nbt_path::NbtPath::parse_prefix(path).ok())
                         .zip(v["storage"].as_str())
-                        .and_then(|((path, _), id)| path.get(&self.score.storage.get(&full(id))).ok());
+                        .and_then(|((path, _), id)| {
+                            path.get(&self.score.storage.get(&full(id))).ok()
+                        });
                     return match stored.as_deref() {
                         Some([tag]) => boxed_number(tag, int),
                         _ => None,
