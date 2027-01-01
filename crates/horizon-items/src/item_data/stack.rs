@@ -51,6 +51,23 @@ impl ItemStack {
         }
         info.and_then(|info| info.tooltip_style.clone())
     }
+    /// `ItemStack.get(DataComponents.TOOLTIP_DISPLAY)`: the stack's own, else its item
+    /// definition's default; None when absent or removed (`!minecraft:tooltip_display`),
+    /// and for the ominous banner, whose own value is its `ominous_banner` flag.
+    pub fn tooltip_display<'a>(&'a self, info: Option<&'a ItemInfo>) -> Option<&'a Tag> {
+        if let Some(data) = self.data() {
+            if data.other("!minecraft:tooltip_display").is_some() {
+                return None;
+            }
+            if let Some(own) = data.other("minecraft:tooltip_display") {
+                return Some(own);
+            }
+            if data.ominous_banner {
+                return None;
+            }
+        }
+        info.and_then(|info| info.tooltip_display.as_ref())
+    }
     /// Whether the stack carries component `id`: its own data sets it, or its item has it by
     /// default and the stack's changes don't remove it (a `!id` entry). Reads the live
     /// components, so nothing is encoded.

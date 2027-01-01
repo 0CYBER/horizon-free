@@ -12,11 +12,10 @@ use horizon_world::attributes::{Display, Sentiment, Tooltip};
 use mod_api::TooltipPlacement;
 pub use mod_api::item::item_tooltip::TooltipDisplay;
 /// Borrow the engine's modelled visibility without allocating an API stack.
-pub fn tooltip_display(stack: &ItemStack) -> TooltipDisplay<'_> {
+/// `info` is the stack's item, whose default applies when the stack has none of its own.
+pub fn tooltip_display<'a>(stack: &'a ItemStack, info: Option<&'a ItemInfo>) -> TooltipDisplay<'a> {
     TooltipDisplay::from_component(
-        stack
-            .data()
-            .and_then(|data| data.other("minecraft:tooltip_display")),
+        stack.tooltip_display(info),
         stack.data().is_some_and(|data| data.ominous_banner),
     )
 }
@@ -223,7 +222,7 @@ pub fn add_appender_lines<'a, A: ?Sized + 'a>(
     registered: impl Iterator<Item = (&'a str, &'a TooltipPlacement, bool, &'a A)>,
 ) {
     let starts = marks.starts.as_deref().unwrap_or(&[]);
-    let display = tooltip_display(stack);
+    let display = tooltip_display(stack, info);
     let mut added = Vec::new();
     for (seq, (component, placement, enabled, appender)) in registered.enumerate() {
         if !enabled || !display.shows(component) || !stack.carries_component(info, component) {
@@ -333,12 +332,12 @@ pub fn detail_lines(
             .map(|l| l.0),
     );
     lines.extend(disc_fragment_line(stack, translate));
-    let display = tooltip_display(stack);
+    let display = tooltip_display(stack, info);
     lines.extend(bees_line(stack, &display, translate));
     lines.extend(honey_line(stack, &display, translate));
     let data = stack.data();
     lines.extend(pot_decoration_lines(stack, &display, translate));
-    lines.extend(firework_lines(stack, translate));
+    lines.extend(firework_lines(stack, info, translate));
     // PotionContents.addToTooltip: the effects, then their attribute modifiers.
     if is_potion_item(&stack.item) {
         let scale = match path {
@@ -405,6 +404,7 @@ pub fn detail_lines(
 /// the component has the item's default: flight duration 1, no explosions.
 pub fn firework_lines(
     stack: &ItemStack,
+    info: Option<&ItemInfo>,
     translate: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<String> {
     use crate::particles::FireworkExplosion;
@@ -453,7 +453,7 @@ pub fn firework_lines(
             ));
         }
     };
-    let display = tooltip_display(stack);
+    let display = tooltip_display(stack, info);
     let data = stack.data();
     let mut lines = Vec::new();
     let fireworks = match data.and_then(|d| d.fireworks.as_ref()) {
@@ -536,7 +536,7 @@ pub fn lines(
     style: &dyn Fn(&str) -> Option<AttributeStyle>,
 ) -> Vec<String> {
     let mut lines = vec![name_line(stack, translate)];
-    if tooltip_display(stack).shows("minecraft:lore") {
+    if tooltip_display(stack, info).shows("minecraft:lore") {
         lines.extend(lore_search_lines(stack));
     }
     lines.extend(detail_lines(

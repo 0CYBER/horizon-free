@@ -219,6 +219,8 @@ pub struct ItemInfo {
     pub model: String,
     /// `tooltip_style`: the default tooltip background and frame style identifier.
     pub tooltip_style: Option<String>,
+    /// `tooltip_display`: which tooltip lines the item hides by default.
+    pub tooltip_display: Option<horizon_core::nbt::Tag>,
     /// Main-hand `attack_damage` / `attack_speed` modifier amounts.
     pub attack_damage: f32,
     pub attack_speed: f32,

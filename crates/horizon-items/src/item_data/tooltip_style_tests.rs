@@ -51,3 +51,40 @@ fn tooltip_style_round_trips() {
     assert_eq!(stack.tooltip_style(None), None);
     assert_eq!(stack.tooltip_style(Some(&default_info)), None);
 }
+
+#[test]
+fn a_stack_without_a_tooltip_display_uses_its_items_default() {
+    let hides =
+        |id: &str| Tag::compound([("hidden_components", Tag::List(vec![Tag::String(id.into())]))]);
+    let info = ItemInfo {
+        id: Arc::from("minecraft:stone"),
+        tooltip_display: Some(hides("minecraft:container")),
+        components: vec!["minecraft:tooltip_display".into()],
+        ..ItemInfo::default()
+    };
+    let mut stack = ItemStack::new("minecraft:stone", 1);
+    assert_eq!(stack.tooltip_display(None), None);
+    assert_eq!(
+        stack.tooltip_display(Some(&info)),
+        Some(&hides("minecraft:container"))
+    );
+
+    // The stack's own value replaces the default, and a removal leaves none.
+    stack
+        .data_mut()
+        .set_other("minecraft:tooltip_display", Some(hides("minecraft:lore")));
+    assert_eq!(
+        stack.tooltip_display(Some(&info)),
+        Some(&hides("minecraft:lore"))
+    );
+    let mut removed = ItemStack::new("minecraft:stone", 1);
+    removed.data_mut().set_other(
+        "!minecraft:tooltip_display",
+        Some(Tag::Compound(Default::default())),
+    );
+    assert_eq!(removed.tooltip_display(Some(&info)), None);
+    // The ominous banner keeps its own value as a flag, so the default doesn't apply.
+    let mut ominous = ItemStack::new("minecraft:stone", 1);
+    ominous.data_mut().ominous_banner = true;
+    assert_eq!(ominous.tooltip_display(Some(&info)), None);
+}

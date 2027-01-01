@@ -595,7 +595,14 @@ fn a_spawn_egg_of_a_monster_says_so_in_peaceful() {
         |k: &str| (k == "item.spawn_egg.peaceful").then(|| "Disabled in Peaceful".to_owned());
     let monsters = |id: &str| !matches!(id, "minecraft:zombie" | "minecraft:creeper");
     let line = |s: &ItemStack, peaceful| {
-        spawn_egg_peaceful_line(s, None, peaceful, &tooltip_display(s), &monsters, &lang)
+        spawn_egg_peaceful_line(
+            s,
+            None,
+            peaceful,
+            &tooltip_display(s, None),
+            &monsters,
+            &lang,
+        )
     };
     let zombie = ItemStack::new("minecraft:zombie_spawn_egg", 1);
     assert_eq!(line(&zombie, true).as_deref(), Some("Disabled in Peaceful"));

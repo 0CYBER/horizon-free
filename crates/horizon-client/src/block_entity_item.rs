@@ -1171,7 +1171,7 @@ mod tests {
         let lang =
             |k: &str| (k == "item.spawn_egg.peaceful").then(|| "Disabled in Peaceful".into());
         let disallow_vulture = |id: &str| id != "bird:vulture";
-        let display = crate::item_tooltip::tooltip_display(&plain);
+        let display = crate::item_tooltip::tooltip_display(&plain, None);
         assert_eq!(
             crate::item_tooltip::spawn_egg_peaceful_line(
                 &plain,
@@ -1189,7 +1189,7 @@ mod tests {
                 &removed,
                 Some(&proto),
                 true,
-                &crate::item_tooltip::tooltip_display(&removed),
+                &crate::item_tooltip::tooltip_display(&removed, None),
                 &disallow_vulture,
                 &lang,
             ),

@@ -153,7 +153,7 @@ fn lore_keeps_component_colours_under_dark_purple_italic() {
         Some(crate::text::DARK_PURPLE)
     );
     assert!(lines[1].spans[0].style.is_italic());
-    assert!(tooltip_display(&stack).shows("minecraft:lore"));
+    assert!(tooltip_display(&stack, None).shows("minecraft:lore"));
     stack.data_mut().set_other(
         "minecraft:tooltip_display",
         Some(Tag::compound([(
@@ -161,13 +161,13 @@ fn lore_keeps_component_colours_under_dark_purple_italic() {
             Tag::List(vec![Tag::String("minecraft:lore".into())]),
         )])),
     );
-    assert!(!tooltip_display(&stack).shows("minecraft:lore"));
+    assert!(!tooltip_display(&stack, None).shows("minecraft:lore"));
 }
 
 #[test]
 fn tooltip_display_controls_name_and_component_visibility() {
     let mut stack = ItemStack::new("minecraft:diamond_sword", 1);
-    let display = tooltip_display(&stack);
+    let display = tooltip_display(&stack, None);
     assert!(display.name_visible(false));
     assert!(display.shows("minecraft:attribute_modifiers"));
 
@@ -178,7 +178,7 @@ fn tooltip_display_controls_name_and_component_visibility() {
             Tag::List(vec![Tag::String("minecraft:attribute_modifiers".into())]),
         )])),
     );
-    let display = tooltip_display(&stack);
+    let display = tooltip_display(&stack, None);
     assert!(display.name_visible(false));
     assert!(!display.shows("minecraft:attribute_modifiers"));
     assert!(display.shows("minecraft:enchantments"));
@@ -187,10 +187,35 @@ fn tooltip_display_controls_name_and_component_visibility() {
         "minecraft:tooltip_display",
         Some(Tag::compound([("hide_tooltip", Tag::Byte(1))])),
     );
-    let display = tooltip_display(&stack);
+    let display = tooltip_display(&stack, None);
     assert!(!display.name_visible(false));
     assert!(display.name_visible(true));
     assert!(!display.shows("minecraft:attribute_modifiers"));
+}
+
+/// An item that declares `minecraft:tooltip_display` hides those lines on every stack of it.
+#[test]
+fn an_items_default_tooltip_display_hides_its_lines() {
+    let root = std::env::temp_dir().join(format!("horizon-default-display-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("items.json"),
+        r#"{"test:bag":{"minecraft:tooltip_display":{"hidden_components":["minecraft:lore"]}},
+            "test:secret":{"minecraft:tooltip_display":{"hide_tooltip":true}}}"#,
+    )
+    .unwrap();
+    let defaults = horizon_world::item_defaults::read(&root).unwrap();
+    let items = Items::catalog(&root, &horizon_world::loot::PackOverlay::NONE, &defaults).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let bag = ItemStack::new("test:bag", 1);
+    let display = tooltip_display(&bag, items.get(&bag.item));
+    assert!(!display.shows("minecraft:lore"));
+    assert!(display.shows("minecraft:enchantments"));
+    assert!(display.name_visible(false));
+
+    let secret = ItemStack::new("test:secret", 1);
+    assert!(!tooltip_display(&secret, items.get(&secret.item)).name_visible(false));
 }
 
 /// `BundleItem.getTooltipImage` is a tooltip detail of
@@ -260,7 +285,13 @@ fn stew_effects_show_only_with_the_creative_flag() {
     };
     let (blue, red) = (rgba(85, 85, 255, 255), rgba(255, 85, 85, 255));
     let lines = |stack: &ItemStack, creative: bool| {
-        stew_lines(stack, creative, &tooltip_display(stack), 20.0, &translate)
+        stew_lines(
+            stack,
+            creative,
+            &tooltip_display(stack, None),
+            20.0,
+            &translate,
+        )
     };
     let mut stew = ItemStack::new("minecraft:suspicious_stew", 1);
     // The item's default, an empty list.
@@ -383,7 +414,7 @@ fn ominous_bottle_lists_bad_omen_at_its_amplifier_for_100_minutes() {
     let blue = rgba(85, 85, 255, 255);
     // The item's default amplifier, 0: no potency.
     let mut bottle = ItemStack::new("minecraft:ominous_bottle", 1);
-    let line = |s: &ItemStack| ominous_bottle_line(s, &tooltip_display(s), 20.0, &lang);
+    let line = |s: &ItemStack| ominous_bottle_line(s, &tooltip_display(s, None), 20.0, &lang);
     assert_eq!(
         line(&bottle),
         Some((format!("Bad Omen ({duration})"), blue))
@@ -419,7 +450,7 @@ fn ominous_bottle_lists_bad_omen_at_its_amplifier_for_100_minutes() {
         other => lang(other),
     };
     assert_eq!(
-        ominous_bottle_line(&bottle, &tooltip_display(&bottle), 20.0, &numbered).map(|l| l.0),
+        ominous_bottle_line(&bottle, &tooltip_display(&bottle, None), 20.0, &numbered).map(|l| l.0),
         Some(format!("{duration}: Bad Omen IV"))
     );
     bottle.data_mut().set_other(
@@ -438,14 +469,14 @@ fn ominous_bottle_lists_bad_omen_at_its_amplifier_for_100_minutes() {
 #[test]
 fn ominous_banner_keeps_its_default_hidden_pattern_tooltip() {
     let mut banner = crate::mobs::raider::ominous_banner();
-    let display = tooltip_display(&banner);
+    let display = tooltip_display(&banner, None);
     assert!(!display.shows("minecraft:banner_patterns"));
 
     banner.data_mut().set_other(
         "minecraft:tooltip_display",
         Some(Tag::Compound(Default::default())),
     );
-    let display = tooltip_display(&banner);
+    let display = tooltip_display(&banner, None);
     assert!(display.shows("minecraft:banner_patterns"));
 }
 
@@ -521,7 +552,7 @@ fn lore_texts_handles_compound_lists() {
     assert_eq!(lore[0].plain(), "Simple Custom Lore");
     assert_eq!(lore[0].spans[0].style.italic, Some(false));
     assert_eq!(lore[0].spans[0].style.color, Some(crate::text::DARK_PURPLE));
-    assert!(tooltip_display(&stack).shows("minecraft:lore"));
+    assert!(tooltip_display(&stack, None).shows("minecraft:lore"));
 }
 
 /// `PotionItem.getName`: the hotbar's and the tooltip's name of a potion
@@ -631,8 +662,9 @@ fn snbt(text: &str) -> Tag {
 
 #[test]
 fn pot_decorations_list_the_set_sides_front_left_right_back() {
-    let lines =
-        |stack: &ItemStack| pot_decoration_lines(stack, &tooltip_display(stack), &component_lang);
+    let lines = |stack: &ItemStack| {
+        pot_decoration_lines(stack, &tooltip_display(stack, None), &component_lang)
+    };
     // The item's default: four bricks.
     let plain = ItemStack::new("minecraft:decorated_pot", 1);
     assert_eq!(lines(&plain), ["", "Brick", "Brick", "Brick", "Brick"]);
@@ -664,12 +696,12 @@ fn pot_decorations_list_the_set_sides_front_left_right_back() {
 fn an_intangible_projectile_says_so() {
     let arrow = ItemStack::new("minecraft:arrow", 1);
     assert_eq!(
-        intangible_line(&arrow, &tooltip_display(&arrow), &component_lang),
+        intangible_line(&arrow, &tooltip_display(&arrow, None), &component_lang),
         None
     );
     let arrow = crate::arrows::drawn_ammo(&arrow, true);
     assert_eq!(
-        intangible_line(&arrow, &tooltip_display(&arrow), &component_lang).as_deref(),
+        intangible_line(&arrow, &tooltip_display(&arrow, None), &component_lang).as_deref(),
         Some("Intangible")
     );
 }
@@ -677,7 +709,7 @@ fn an_intangible_projectile_says_so() {
 #[test]
 fn a_seeded_container_loot_says_its_contents_are_unknown() {
     let line = |stack: &ItemStack, info: Option<&ItemInfo>| {
-        container_loot_line(stack, info, &tooltip_display(stack), &component_lang)
+        container_loot_line(stack, info, &tooltip_display(stack, None), &component_lang)
     };
     let plain = ItemStack::new("minecraft:chest", 1);
     assert_eq!(line(&plain, None), None);
@@ -695,7 +727,7 @@ fn a_seeded_container_loot_says_its_contents_are_unknown() {
         Some("item.container.loot_table.unknown")
     );
     assert_eq!(
-        container_loot_line(&seeded, None, &tooltip_display(&seeded), &|key| {
+        container_loot_line(&seeded, None, &tooltip_display(&seeded, None), &|key| {
             (key == "item.container.loot_table.unknown").then_some("Unknown".to_owned())
         })
         .as_deref(),
@@ -759,7 +791,7 @@ fn only_a_dynamic_profile_says_dynamic() {
         let mut head = ItemStack::new("minecraft:player_head", 1);
         head.data_mut()
             .set_other("minecraft:profile", Some(profile));
-        dynamic_profile_line(&head, &tooltip_display(&head), &component_lang)
+        dynamic_profile_line(&head, &tooltip_display(&head, None), &component_lang)
     };
     let dynamic = Some("Dynamic".to_owned());
     assert_eq!(line(Tag::String("Notch".into())), dynamic);
@@ -786,7 +818,7 @@ fn sign_text_lists_a_side_unless_it_is_empty() {
             &sign,
             "minecraft:sign_text_front",
             "sign.front_text",
-            &tooltip_display(&sign),
+            &tooltip_display(&sign, None),
             &component_lang,
         )
         .into_iter()
@@ -813,7 +845,7 @@ fn a_sulfur_cube_bucket_names_its_block() {
         "minecraft:sulfur_cube_content",
         Some(snbt(r#"{id:"minecraft:stone"}"#)),
     );
-    let line = sulfur_cube_line(&bucket, &tooltip_display(&bucket), &component_lang);
+    let line = sulfur_cube_line(&bucket, &tooltip_display(&bucket, None), &component_lang);
     assert_eq!(line.map(|t| t.plain()).as_deref(), Some("Contains: Stone"));
 }
 
@@ -921,7 +953,10 @@ fn fireworks_use_loaded_tooltip_translations() {
     std::fs::remove_dir_all(&root).unwrap();
     let translate = |key: &str| enchantments.translate(key).map(str::to_owned);
     let mut rocket = ItemStack::new("minecraft:firework_rocket", 1);
-    assert_eq!(firework_lines(&rocket, &translate), ["Flight Duration: 1"]);
+    assert_eq!(
+        firework_lines(&rocket, None, &translate),
+        ["Flight Duration: 1"]
+    );
     let explosion = crate::particles::FireworkExplosion {
         colors: vec![0xB3312C],
         fade: vec![0x123456],
@@ -931,7 +966,7 @@ fn fireworks_use_loaded_tooltip_translations() {
     };
     rocket.data_mut().fireworks = Some((3, vec![explosion.clone(), explosion.clone()]));
     assert_eq!(
-        firework_lines(&rocket, &translate),
+        firework_lines(&rocket, None, &translate),
         [
             "Flight Duration: 3",
             "2 x Small Ball",
@@ -944,7 +979,7 @@ fn fireworks_use_loaded_tooltip_translations() {
     let mut star = ItemStack::new("minecraft:firework_star", 1);
     star.data_mut().firework_explosion = Some(explosion);
     assert_eq!(
-        firework_lines(&star, &translate),
+        firework_lines(&star, None, &translate),
         ["Small Ball", "Red", "Fade to Custom", "Trail", "Twinkle"]
     );
 }

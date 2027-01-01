@@ -2,3 +2,4 @@
 horizon-client game::stations::tooltip::event_tests::item_tooltip_fires_when_another_component_is_hidden lib daily resources
 horizon-client game::stations::tooltip::event_tests::item_tooltip_fires_when_attribute_modifiers_are_hidden lib daily resources
 horizon-client game::stations::tooltip::event_tests::item_tooltip_stays_silent_for_a_nested_projectile lib daily resources
+horizon-client game::stations::tooltip::event_tests::item_tooltip_hears_what_the_items_default_hides lib daily resources

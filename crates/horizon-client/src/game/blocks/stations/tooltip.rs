@@ -207,7 +207,8 @@ impl Game<'_> {
     ) {
         let lines = self.stack_tooltip_lines(stack, false, false);
         if lines.is_empty()
-            && !horizon_client::item_tooltip::tooltip_display(stack).name_visible(false)
+            && !horizon_client::item_tooltip::tooltip_display(stack, self.items().get(&stack.item))
+                .name_visible(false)
         {
             return;
         }
@@ -227,7 +228,8 @@ impl Game<'_> {
     ) {
         let mut lines = self.stack_tooltip_lines(stack, false, creative);
         if lines.is_empty()
-            && !horizon_client::item_tooltip::tooltip_display(stack).name_visible(creative)
+            && !horizon_client::item_tooltip::tooltip_display(stack, self.items().get(&stack.item))
+                .name_visible(creative)
         {
             return;
         }
@@ -245,7 +247,9 @@ impl Game<'_> {
         (x, y): (f32, f32),
         split: bool,
     ) {
-        let split = split && horizon_client::item_tooltip::tooltip_display(stack).split_lines();
+        let split = split
+            && horizon_client::item_tooltip::tooltip_display(stack, self.items().get(&stack.item))
+                .split_lines();
         let mut component = None;
         self.native_tooltip_component(stack, &mut component);
         let images: Vec<TooltipImage> = tooltip_component_size(component)

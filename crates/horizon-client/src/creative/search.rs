@@ -95,7 +95,7 @@ impl Creative {
                         crate::item_tooltip::stew_lines(
                             s,
                             true,
-                            &crate::item_tooltip::tooltip_display(s),
+                            &crate::item_tooltip::tooltip_display(s, None),
                             20.0,
                             translate,
                         )

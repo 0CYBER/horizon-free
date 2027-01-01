@@ -406,7 +406,9 @@ fn a_network_disc_without_jukebox_playable_omits_the_song_tooltip() {
         let received = Slot::read(&mut Reader::new(&w.data)).unwrap().unwrap();
         let stack = from_network(&received, &builtin, &Dynamic::default());
         assert_eq!(name_line(&stack, &|_| None), "Test");
-        jukebox_line(&stack, Some(&disc), &tooltip_display(&stack), &|_| None)
+        jukebox_line(&stack, Some(&disc), &tooltip_display(&stack, None), &|_| {
+            None
+        })
     };
     let mut wire = Stack::new(1, 1);
     wire.added.push((

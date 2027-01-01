@@ -29,7 +29,7 @@ pub fn bundle_tooltip(
     box_width: f32,
     description_lines: usize,
 ) -> Option<TooltipLayout> {
-    tooltip_display(stack)
+    tooltip_display(stack, items.get(&stack.item))
         .shows("minecraft:bundle_contents")
         .then(|| crate::bundle::tooltip_layout(items, stack, x, y, box_width, description_lines))
         .flatten()

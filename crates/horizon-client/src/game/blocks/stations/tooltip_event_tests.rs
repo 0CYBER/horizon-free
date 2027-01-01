@@ -66,3 +66,45 @@ fn item_tooltip_stays_silent_for_a_nested_projectile() {
         0
     );
 }
+
+/// Whether the event said that lore shows.
+struct ShowsLore(Arc<std::sync::Mutex<Vec<bool>>>);
+#[mod_api::__subscriptions]
+impl Hooks for ShowsLore {
+    fn item_tooltip(&self, _: &dyn ClientHost, event: &mut mod_api::ItemTooltipEvent<'_>) {
+        self.0
+            .lock()
+            .unwrap()
+            .push(event.display.shows("minecraft:lore"));
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn item_tooltip_hears_what_the_items_default_hides() {
+    let shown = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mods: Mods = vec![ModEntry::new(
+        "default-display",
+        Box::new(ShowsLore(shown.clone())),
+    )]
+    .into();
+    crate::game::api_values::install_parts(&mods).unwrap();
+    mod_platform::testing::with_mods(mods, || {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let mut items = game.items().clone();
+            Arc::make_mut(&mut items.items)
+                .get_mut("minecraft:stick")
+                .unwrap()
+                .tooltip_display = Some(Tag::compound([(
+                "hidden_components",
+                Tag::List(vec![Tag::String("minecraft:lore".into())]),
+            )]));
+            game.server_items = Some(Arc::new(items));
+            for item in ["minecraft:stick", "minecraft:paper"] {
+                let stack = ItemStack::new(item, 1);
+                game.build_stack_tooltip_lines(&stack, false, false, false, true);
+            }
+        })
+    });
+    assert_eq!(*shown.lock().unwrap(), [false, true]);
+}

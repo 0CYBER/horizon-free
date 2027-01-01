@@ -243,6 +243,7 @@ impl Items {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
             Err(e) => return Err(format!("{}: {e}", path.display()).into()),
         };
+        let component_defaults = ingredient_defaults::component_defaults(defaults)?;
         let mut items = HashMap::new();
         let mut order = Vec::new();
         let mut mob_visibility = HashMap::new();
@@ -339,6 +340,10 @@ impl Items {
                         .unwrap_or(name)
                         .to_owned(),
                     tooltip_style: c["minecraft:tooltip_style"].as_str().map(str::to_owned),
+                    tooltip_display: component_defaults
+                        .get(name.as_str())
+                        .and_then(|c| c.get(&"minecraft:tooltip_display".into()))
+                        .cloned(),
                     glider: c["minecraft:glider"].is_object(),
                     swappable: c["minecraft:equippable"]["swappable"]
                         .as_bool()
@@ -492,7 +497,7 @@ impl Items {
                 &enchantments,
                 &entity_tags,
             )?,
-            component_defaults: ingredient_defaults::component_defaults(defaults)?,
+            component_defaults,
             mob_visibility,
             order,
             registry_order,

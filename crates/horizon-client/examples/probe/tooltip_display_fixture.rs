@@ -57,7 +57,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
         if let Some(snbt) = line.strip_prefix("jukebox\t") {
             let stack =
                 horizon_client::item_data::parse_stack(snbt)?.ok_or("empty jukebox test stack")?;
-            let display = tooltip_display(&stack);
+            let display = tooltip_display(&stack, None);
             let song = jukebox_line(&stack, Some(&disc), &display, &|_| None);
             writeln!(output, "jukebox\t{}", song.as_deref().unwrap_or_default())?;
             continue;
@@ -112,7 +112,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 .data_mut()
                 .set_other("minecraft:tooltip_display", Some(Tag::compound(component)));
         }
-        let display = tooltip_display(&stack);
+        let display = tooltip_display(&stack, None);
         writeln!(
             output,
             "{}\t{}",

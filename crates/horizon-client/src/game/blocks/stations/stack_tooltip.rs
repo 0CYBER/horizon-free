@@ -129,7 +129,8 @@ impl Game<'_> {
         let e: &Enchantments = self.active_enchantment_definitions();
         let color = self.rarity_color(stack);
         let advanced = !nested && advanced;
-        let display = horizon_client::item_tooltip::tooltip_display(stack);
+        let display =
+            horizon_client::item_tooltip::tooltip_display(stack, self.items().get(&stack.item));
         let mut lines = Vec::new();
         // `getTooltipLines`: outside a creative tab, a hidden tooltip returns before
         // `addDetailsToTooltip`, with only `OP_NBT_WARNING` when it applies. A crossbow's
@@ -319,7 +320,11 @@ impl Game<'_> {
         }
         details.start("minecraft:fireworks", lines.len());
         // Fireworks / FireworkExplosion.addToTooltip.
-        for text in horizon_client::item_tooltip::firework_lines(stack, &translate) {
+        for text in horizon_client::item_tooltip::firework_lines(
+            stack,
+            self.items().get(&stack.item),
+            &translate,
+        ) {
             push(&mut lines, text, rgba(170, 170, 170, 255));
         }
         details.start("minecraft:potion_contents", lines.len());
@@ -642,7 +647,6 @@ impl Game<'_> {
             && mod_api::__private::listened(mod_api::HookId::ItemTooltip)
             && let Ok(stack) = stack.try_into_api()
         {
-            let display = mod_api::item::item_tooltip::TooltipDisplay::for_stack(&stack);
             let Ok(mut api_lines) = lines.try_into_api() else {
                 return lines;
             };
@@ -954,7 +958,7 @@ impl Game<'_> {
     /// a bundle's contents do (`ClientBundleTooltip`).
     pub(super) fn tooltip_with_carried(&self, stack: &ItemStack) -> bool {
         self.carried.is_none()
-            || (horizon_client::item_tooltip::tooltip_display(stack)
+            || (horizon_client::item_tooltip::tooltip_display(stack, self.items().get(&stack.item))
                 .shows("minecraft:bundle_contents")
                 && horizon_client::bundle::Contents::of(self.items(), stack).is_some())
     }
@@ -989,7 +993,11 @@ impl Game<'_> {
             }
             let lines = self.hovered_slot_lines(&stack);
             if !lines.is_empty()
-                || horizon_client::item_tooltip::tooltip_display(&stack).name_visible(false)
+                || horizon_client::item_tooltip::tooltip_display(
+                    &stack,
+                    self.items().get(&stack.item),
+                )
+                .name_visible(false)
             {
                 self.draw_item_tooltip(batch, &stack, lines, cursor, true);
             }
