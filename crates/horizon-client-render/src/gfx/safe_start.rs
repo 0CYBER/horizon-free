@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 /// Written beside [`FILE`] when the window's graphics device is lost.
 pub const MARKER: &str = "horizon-device-lost";
-/// Written beside [`FILE`] when [`super::device::arm_search_watchdog`] times out (#19573).
+/// Written beside [`FILE`] when [`super::device::arm_search_watchdog`] times out (#19573), and by
+/// the launcher after Vulkan's driver crashed the game there (`skip_vulkan_next_start`, #32817).
 pub const WATCHDOG_MARKER: &str = "horizon-gpu-watchdog-hung";
 
 static WATCHDOG_DIR: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
@@ -129,7 +130,7 @@ fn take_watchdog_with_env(
         return None;
     }
     log::warn!(
-        "Horizon renderer: the last start hung while picking a GPU with {}; holding graphics backend at {} for this driver",
+        "Horizon renderer: the last start hung or crashed while picking a GPU with {}; holding graphics backend at {} for this driver",
         hung.name(),
         next.name()
     );
@@ -174,9 +175,8 @@ pub fn parse_marker(text: &str) -> Option<Loss> {
 /// Take the last launch's loss after Settings::load resolved both graphics files. Only a
 /// second failed launch can change Auto's search. A durable HDR hold is not a failure count.
 pub fn take(dir: &std::path::Path, g: &mut Graphics) -> Proof {
-    let auto = g.effective_api() == GraphicsApi::Auto
-        && GraphicsApi::from_env().is_none()
-        && std::env::var_os("WGPU_BACKEND").is_none();
+    let no_env = GraphicsApi::from_env().is_none() && std::env::var_os("WGPU_BACKEND").is_none();
+    let auto = no_env && g.effective_api() == GraphicsApi::Auto;
     let proof = consume(dir, g, auto);
     *SEARCH.lock().unwrap_or_else(|e| e.into_inner()) = Search {
         avoid: if auto {
@@ -185,8 +185,14 @@ pub fn take(dir: &std::path::Path, g: &mut Graphics) -> Proof {
             Vec::new()
         },
         skipped: Vec::new(),
+        held: if no_env { held_api(g) } else { None },
     };
     proof
+}
+
+/// The API the watchdog holds Auto on; `None` when the player chose one.
+fn held_api(g: &Graphics) -> Option<GraphicsApi> {
+    g.watchdog_api.filter(|_| g.api == GraphicsApi::Auto)
 }
 
 fn consume(dir: &std::path::Path, g: &mut Graphics, auto: bool) -> Proof {
@@ -239,10 +245,13 @@ fn consume(dir: &std::path::Path, g: &mut Graphics, auto: bool) -> Proof {
 struct Search {
     avoid: Vec<String>,
     skipped: Vec<String>,
+    /// The watchdog's hold on Auto at the start.
+    held: Option<GraphicsApi>,
 }
 static SEARCH: std::sync::Mutex<Search> = std::sync::Mutex::new(Search {
     avoid: Vec::new(),
     skipped: Vec::new(),
+    held: None,
 });
 
 impl Search {
@@ -267,6 +276,11 @@ impl Search {
     }
 }
 
+/// Whether the search starts with `api` because of the watchdog's hold, not the player's choice.
+pub(super) fn holds(api: GraphicsApi) -> bool {
+    SEARCH.lock().unwrap_or_else(|e| e.into_inner()).held == Some(api)
+}
+
 pub(super) fn skip_after_loss(info: &wgpu::AdapterInfo) -> bool {
     let mut search = SEARCH.lock().unwrap_or_else(|e| e.into_inner());
     !search.avoid.is_empty() && search.skip(&super::output::window_driver(info))
@@ -277,6 +291,7 @@ impl Graphics {
     pub fn clear_api_holds(&mut self) {
         self.watchdog_api = None;
         self.watchdog_driver = None;
+        SEARCH.lock().unwrap_or_else(|e| e.into_inner()).held = None;
         if !self.lost_drivers.is_empty() {
             self.lost_drivers.clear();
             *SEARCH.lock().unwrap_or_else(|e| e.into_inner()) = Search::default();
@@ -458,7 +473,7 @@ mod tests {
         assert_eq!(saved.effective_api(), GraphicsApi::Auto);
         let mut search = Search {
             avoid: saved.lost_drivers,
-            skipped: Vec::new(),
+            ..Default::default()
         };
         assert!(!search.skip(NV));
         assert!(search.skip(NV_NEW));
@@ -592,6 +607,34 @@ mod tests {
 
         own.lost();
         assert!(own.exit());
+    }
+
+    /// #32817: the launcher's note after a Vulkan crash leads the next start's search to OpenGL
+    /// before software rendering; DirectX 12 the player chose stays alone.
+    #[test]
+    fn a_note_about_vulkan_opens_the_search_to_opengl() {
+        use super::super::device::device_search;
+        use wgpu::Backends;
+        let dir = scratch("note");
+        let search = |settings: &str| {
+            std::fs::write(dir.join(FILE), settings).unwrap();
+            std::fs::write(dir.join(WATCHDOG_MARKER), "api:vulkan\n").unwrap();
+            take_watchdog_with_env(&dir, "windows", false);
+            let g = Graphics::load(&dir);
+            let api = g.effective_api();
+            let held = held_api(&g) == Some(api);
+            device_search(api, "windows", "x86_64", false, false, held)
+        };
+        let (dx12, gl) = (vec![Backends::DX12], vec![Backends::GL]);
+        assert_eq!(
+            search("graphicsApi:auto\n")[..3],
+            [(dx12.clone(), false), (gl, false), (dx12.clone(), true)]
+        );
+        assert_eq!(
+            search("graphicsApi:dx12\n"),
+            [(dx12.clone(), false), (dx12, true)]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

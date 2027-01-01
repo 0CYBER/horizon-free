@@ -5,7 +5,8 @@ impl Launcher {
     /// After a native crash with no report (`backend::native_crash_exit`): when the game's output
     /// ends while its Vulkan or OpenGL renderer started, a crash in the graphics driver
     /// (arismoko/horizon#746, #18291), switches the game to `backend::start_crash_fallback`
-    /// when on Auto, or reports [`backend::StartCrashAction::Manual`] when the player chose the
+    /// when on Auto (or has the next start skip Vulkan, when it crashed while asked for a GPU), or
+    /// reports [`backend::StartCrashAction::Manual`] when the player chose the
     /// crashed API explicitly.
     pub(crate) fn start_crash_action(&self) -> Option<backend::StartCrashAction> {
         let game_home = backend::game_home();
