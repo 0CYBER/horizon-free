@@ -227,15 +227,6 @@ impl Goal for CatTempt {
         self.0.every_tick()
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
-        // Cat.tick: a wild cat being tempted begs every 100 ticks, through
-        // `playSound`: nothing from a silent cat.
-        if m.age.is_multiple_of(100) {
-            let sound = super::finalize::variant_sound(m, "beg_for_food")
-                .unwrap_or("entity.cat.beg_for_food");
-            if !m.silent {
-                cx.events.push(MobEvent::Sound(sound, m.center(), 1.0, 1.0));
-            }
-        }
         self.0.tick(m, cx);
         // CatTemptGoal.tick: pick the tempting player with a 1 in 600 chance a
         // tick while none is picked, else drop the pick with a 1 in 500 chance.
@@ -631,17 +622,22 @@ impl Goal for OcelotAttack {
         }
     }
 }
-/// `Cat.tick`: lying and relaxing amounts and the purr.
+/// `Cat.tick`: begging, the lying and relaxing amounts and the purr.
 pub fn cat_ai_step(m: &mut Mob, events: &mut Vec<MobEvent>) {
+    // A wild cat being tempted begs every 100 ticks. Its goal ticks only every
+    // other tick, so it could miss them all.
+    if !m.extra.tame && m.age.is_multiple_of(100) && m.ai.goals.is_running("CatTempt") {
+        let sound =
+            super::finalize::variant_sound(m, "beg_for_food").unwrap_or("entity.cat.beg_for_food");
+        m.sound(sound, events);
+    }
     cat_amounts(m);
     if (m.extra.flag || m.extra.relax_one) && m.age.is_multiple_of(5) {
         let volume = 0.6 + 0.4 * (m.random.next_float() - m.random.next_float());
         let sound = super::finalize::variant_sound(m, "purr").unwrap_or("entity.cat.purr");
         // `Cat.handleLieDown`: `playSound(purr, volume, 1)`, drawn volume and
         // all, but nothing from a silent cat.
-        if !m.silent {
-            events.push(MobEvent::Sound(sound, m.center(), volume, 1.0));
-        }
+        events.extend(m.play_sound(sound, volume, 1.0));
     }
 }
 /// The lying and relaxing amounts of `Cat.tick` (also a client's, from the

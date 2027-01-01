@@ -6,6 +6,7 @@ use super::level_sounds::LevelSound;
 use horizon_client::actions::Action;
 use horizon_client::mobs::{Mob, Species, happy_ghast};
 use horizon_core::geometry::{Aabb, Vec3};
+use horizon_core::random::RandomSource;
 use horizon_world::registry::BlockStateId;
 use mod_api::SoundSource;
 
@@ -250,7 +251,6 @@ impl Game<'_> {
             // Animal.mobInteract: food grows it up.
             return false;
         }
-        let at = m.center();
         let sneaking = self.keys.held(Action::Sneak);
         let harnessed = m.extra.body_id().is_some();
         // Equippable.equipOnInteract: a harness goes on a bare adult.
@@ -264,12 +264,22 @@ impl Game<'_> {
                 &mut self.mobs[index],
                 horizon_items::equipment::BODY,
             );
-            self.audio
-                .play("minecraft:entity.happy_ghast.equip", Some(at), 1.0, 1.0);
+            let m = &mut self.mobs[index];
+            let (id, feet) = (m.id, [m.position.x, m.position.y, m.position.z]);
+            // LivingEntity.onEquipItem: a silent mob draws no seed.
+            if !m.silent {
+                let (seed, source) = (m.random.next_long(), m.sound_source().index());
+                self.audio.play_seeded(
+                    "minecraft:entity.happy_ghast.equip",
+                    Some(feet),
+                    1.0,
+                    1.0,
+                    seed,
+                    Some(source),
+                );
+            }
             self.consume_held_for_transfer();
-            let id = self.mobs[index].id;
-            let pos = self.mobs[index].position;
-            self.mob_equip_event(id, [pos.x, pos.y, pos.z], true);
+            self.mob_equip_event(id, feet, true);
             return true;
         }
         // Entity.interact: shears take the harness off again

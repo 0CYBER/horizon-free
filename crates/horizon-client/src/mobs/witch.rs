@@ -383,14 +383,14 @@ fn drink(m: &mut Mob, context: &LoopContext, cx_events: &mut Vec<MobEvent>, targ
         witch_sound(m, cx_events, "entity.witch.drink");
     }
 }
-/// `Witch` drink and throw sounds: volume 1, pitch `0.8 + nextFloat * 0.4`,
+/// `Witch` drink and throw sounds: at its feet, volume 1, pitch `0.8 + nextFloat * 0.4`,
 /// skipped entirely (including the pitch draw) when `isSilent()`.
 fn witch_sound(m: &mut Mob, events: &mut Vec<MobEvent>, name: &'static str) {
     if m.silent {
         return;
     }
     let pitch = 0.8 + m.random.next_float() * 0.4;
-    events.push(MobEvent::Sound(name, m.center(), 1.0, pitch));
+    events.extend(m.play_sound(name, 1.0, pitch));
 }
 /// `WitchRenderer.extractRenderState`'s `isHoldingPotion`: the main hand holds
 /// a potion item (`drink` puts one there), or the potion's name an older

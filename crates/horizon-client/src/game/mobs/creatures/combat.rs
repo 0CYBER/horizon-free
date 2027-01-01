@@ -294,12 +294,13 @@ impl Game<'_> {
         for (at, velocities) in infested {
             self.spawn_infested(at, velocities);
         }
+        // Axolotl.playAttackSound: playSound(AXOLOTL_ATTACK), once the bite hurt.
         if hurt
             && let Some(Who::Mob(attacker)) = source.attacker
             && let Some(m) = self
                 .mobs
                 .iter()
-                .find(|m| m.id == attacker && m.species() == Species::Axolotl)
+                .find(|m| m.id == attacker && m.species() == Species::Axolotl && !m.silent)
         {
             self.audio.play(
                 "minecraft:entity.axolotl.attack",

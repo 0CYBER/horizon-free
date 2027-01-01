@@ -1,0 +1,7 @@
+# Where a mob's own sounds are heard, at what pitch, and that a silent one is not: these tests read the prepared vanilla data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::creatures::entity_sound_source_tests::a_cats_hiss_is_heard_at_its_feet_unless_silent lib daily resources
+horizon-client game::horse_jump_sound_tests::a_guests_camel_dash_is_heard_at_its_feet lib daily resources
+horizon-client-lib mobs::phantom::dive_tests::a_swoop_is_heard_at_the_phantoms_feet_unless_it_is_silent lib daily resources
+horizon-client-lib mobs::piglin::hoglin_hurt_target_tests::a_hoglins_attack_is_heard_at_its_feet_before_the_blow lib daily resources
+horizon-client-lib mobs::undead::trident_continue_tests::a_stray_conversion_is_heard_at_the_centre_of_its_block lib daily resources

@@ -1,5 +1,5 @@
 //! Mob sounds and particles, and the game events they broadcast.
-use super::super::{Game, LevelSound, RandomSource, Species, Vec3, Who, full_id};
+use super::super::{Game, LevelSound, RandomSource, Result, Species, Vec3, Who, full_id};
 use horizon_world::registry::BlockStateId;
 
 impl Game<'_> {
@@ -132,13 +132,15 @@ impl Game<'_> {
         self.post_game_event(event, at, ctx);
     }
 
-    pub(super) fn play_cat_hiss(&mut self, mob: u32) {
-        if let Some(m) = self.mobs.iter().find(|m| m.id == mob) {
-            let at = m.center();
+    /// `Cat.hiss`: `makeSound`.
+    pub(super) fn play_cat_hiss(&mut self, mob: u32) -> Result<()> {
+        let mut events = Vec::new();
+        if let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) {
             let sound = horizon_client::mobs::finalize::variant_sound(m, "hiss")
                 .unwrap_or("entity.cat.hiss");
-            self.audio.play(&full_id(sound), Some(at), 1.0, 1.0);
+            m.voice(sound, &mut events);
         }
+        self.handle_mob_events(events)
     }
 
     pub(super) fn mob_particle_burst(&mut self, kind: &'static str, at: [f64; 3], count: u32) {

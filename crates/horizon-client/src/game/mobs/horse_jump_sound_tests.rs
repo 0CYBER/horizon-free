@@ -19,11 +19,12 @@ const GUEST: &str = "JumpGuest";
 const JUMP: &str = "minecraft:entity.horse.jump";
 
 /// A host on a stone floor with one placed guest (conn 2) riding a saddled,
-/// tamed horse beside it. The horse is not silent: `Entity.playSound` plays
+/// tamed `mount` beside it. The horse is not silent: `Entity.playSound` plays
 /// nothing for a silent mob, so a silent horse would make no jump sound at
 /// all (`AbstractHorse.playJumpSound`).
 fn game<'a>(
     resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>,
+    mount: &str,
 ) -> (Game<'a>, mpsc::Receiver<Out>) {
     let root = std::path::PathBuf::from(
         std::env::var_os("HORIZON_TEST_RESOURCES")
@@ -71,7 +72,7 @@ fn game<'a>(
     }
     assert!(game.run_command("fill 0 99 0 31 99 15 stone"));
     game.player = Some(PlayerMotion::new(game.motion, Vec3::new(4.5, 100.0, 6.5)).unwrap());
-    assert!(game.run_command("summon minecraft:horse 4.5 100 4.5 {Tame:1b}"));
+    assert!(game.run_command(&format!("summon {mount} 4.5 100 4.5 {{Tame:1b}}")));
     let horse = game.mobs[0].id;
     game.mobs[0].extra.set_saddled(true);
     game.lan_host(
@@ -140,9 +141,9 @@ fn tick_guest(game: &mut Game<'_>, flags: u8) {
     game.lan_broadcast_effects();
 }
 
-/// The volume and pitch of each `entity.horse.jump` the guest's client was
-/// told to play.
-fn jump_sounds(game: &Game<'_>, rx: &mpsc::Receiver<Out>) -> Vec<(f32, f32)> {
+/// The height, volume and pitch of each `sound` the guest's client was told to
+/// play.
+fn heard(game: &Game<'_>, rx: &mpsc::Receiver<Out>, sound: &str) -> Vec<(f64, f32, f32)> {
     let host = game.lan.as_ref().unwrap();
     rx.try_iter()
         .flat_map(|out| match out {
@@ -155,9 +156,10 @@ fn jump_sounds(game: &Game<'_>, rx: &mpsc::Receiver<Out>) -> Vec<(f32, f32)> {
             let id = r.varint().ok()?;
             match play::Clientbound::decode(id, r.rest()).ok()? {
                 play::Clientbound::Sound(s)
-                    if host.hub.registry_name("minecraft:sound_event", s.sound.0) == Some(JUMP) =>
+                    if host.hub.registry_name("minecraft:sound_event", s.sound.0)
+                        == Some(sound) =>
                 {
-                    Some((s.volume, s.pitch))
+                    Some((f64::from(s.y) / 8.0, s.volume, s.pitch))
                 }
                 _ => None,
             }
@@ -171,7 +173,7 @@ fn jump_sounds(game: &Game<'_>, rx: &mpsc::Receiver<Out>) -> Vec<(f32, f32)> {
 #[ignore = "daily"]
 fn a_guests_riding_jump_plays_the_jump_sound_once() {
     let mut resources = None;
-    let (mut game, rx) = game(&mut resources);
+    let (mut game, rx) = game(&mut resources, "minecraft:horse");
     for _ in 0..10 {
         tick_guest(&mut game, 16);
     }
@@ -186,8 +188,35 @@ fn a_guests_riding_jump_plays_the_jump_sound_once() {
         }),
     );
     assert_eq!(
-        jump_sounds(&game, &rx),
-        [(0.4, 1.0)],
+        heard(&game, &rx, JUMP),
+        [(100.0, 0.4, 1.0)],
         "one jump, one playJumpSound at 0.4 and 1.0"
+    );
+}
+
+/// `Camel.handleStartJump`: `makeSound(getDashingSound())`, at the camel's feet
+/// at an `AbstractHorse`'s volume with the voice's pitch.
+#[test]
+#[ignore = "daily"]
+fn a_guests_camel_dash_is_heard_at_its_feet() {
+    use horizon_core::random::RandomSource;
+    let mut resources = None;
+    let (mut game, rx) = game(&mut resources, "minecraft:camel");
+    tick_guest(&mut game, 0);
+    // A camel that has only just stood up cannot dash.
+    game.mobs[0].age = 1000;
+    let mut random = game.mobs[0].random.clone();
+    let pitch = (random.next_float() - random.next_float()) * 0.2 + 1.0;
+    game.lan_guest_packet(
+        2,
+        S::PlayerCommand(play::PlayerCommand {
+            id: 2,
+            action: 3,
+            data: 100,
+        }),
+    );
+    assert_eq!(
+        heard(&game, &rx, "minecraft:entity.camel.dash"),
+        [(100.0, 0.8, pitch)]
     );
 }

@@ -55,6 +55,33 @@ fn heard(game: &mut Game<'_>, event: &str) -> Vec<(usize, [f64; 3])> {
         .collect()
 }
 
+/// `Cat.hiss`: `makeSound`, so the voice's pitch, at the cat's feet, and
+/// nothing from a silent one.
+#[test]
+#[ignore = "daily"]
+fn a_cats_hiss_is_heard_at_its_feet_unless_silent() {
+    use horizon_core::random::RandomSource;
+    fixture(|game| {
+        for silent in [false, true] {
+            game.mobs.clear();
+            let cat = spawn(game, "minecraft:cat", 7);
+            game.mobs[cat].silent = silent;
+            let mut random = game.mobs[cat].random.clone();
+            let pitch = (random.next_float() - random.next_float()) * 0.2 + 1.0;
+            game.audio.capture = Some(Vec::new());
+            game.handle_mob_events(vec![horizon_client::mobs::MobEvent::Hiss { mob: 7 }])
+                .unwrap();
+            let sounds = game.audio.capture.take().unwrap();
+            let heard: Vec<_> = sounds
+                .iter()
+                .map(|s| (s.source, s.position, s.volume, s.pitch))
+                .collect();
+            let expected = [(NEUTRAL, [2.5, 64.0, 2.5], 1.0, pitch)];
+            assert_eq!(heard, expected[usize::from(silent)..], "silent: {silent}");
+        }
+    });
+}
+
 /// `Bucketable.bucketMobPickup`: `pickupEntity.playSound(getPickupSound())`,
 /// on the fish's NEUTRAL source at its feet, and nothing from a silent one.
 #[test]

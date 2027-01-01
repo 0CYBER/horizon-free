@@ -1877,8 +1877,8 @@ fn strider_dismount_location(
 /// vehicle `m` after the caller found the player controls it: a scale above zero and
 /// then the vehicle's own `handleStartJump`. Returns the sound the server has
 /// to play, with its volume — `AbstractHorse.playJumpSound` at 0.4, `Camel`'s
-/// dash at 1.0 — or None when the mount takes no such jump or plays its own
-/// dash sound (the nautilus does).
+/// dash at its sound volume, 0.8 — or None when the mount takes no such jump
+/// or plays its own dash sound (the nautilus does).
 ///
 /// Nothing here moves the mount on its own: what a horse, camel or nautilus
 /// does with the jump is its `handleStartJump`, and the travel that follows
@@ -1898,7 +1898,8 @@ pub(super) fn start_riding_jump(
         }
         // Camel.handleStartJump: the dash sound, the entity action and DASH.
         crate::mobs::camel::set_dashing(m, true);
-        Some((crate::mobs::camel::voice(m, 3), 1.0))
+        let volume = horizon_client::mobs::ai::sound_volume(m);
+        Some((crate::mobs::camel::voice(m, 3), volume))
     } else if crate::mobs::nautilus::is_nautilus(m.species()) {
         // AbstractNautilus.handleStartJump: DASH, and the dash sound it makes
         // itself when the dash runs. The momentum is `onPlayerJump`'s pending
@@ -2118,7 +2119,7 @@ mod tests {
         )));
         assert_eq!(
             start_riding_jump(&mut camel, 100),
-            Some(("entity.camel.dash", 1.0))
+            Some(("entity.camel.dash", 0.8))
         );
         assert!(camel.extra.flag2, "Camel.setDashing(true)");
         assert_eq!(

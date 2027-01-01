@@ -1,5 +1,5 @@
 use super::*;
-use crate::mobs::world::{test_player, with_test_world};
+use crate::mobs::world::{test_player, with_built_test_world, with_test_world};
 use std::sync::Arc;
 
 /// `DrownedTridentAttackGoal` overrides `canUse` with the trident test and
@@ -95,6 +95,58 @@ fn drowned_and_husk_conversion_starts_at_301_ticks_and_converts_on_tick_301() {
                 .any(|e| matches!(e, MobEvent::Convert { .. })),
             "conversion should trigger on tick 301"
         );
+    });
+    assert!(ran, "vanilla data is missing");
+}
+
+/// `ConversionTracker.doConversion`: a skeleton that becomes a stray is level
+/// event 1048 at its block, unless it is silent.
+#[test]
+#[ignore = "daily"]
+fn a_stray_conversion_is_heard_at_the_centre_of_its_block() {
+    let snow = |world: &mut crate::world::World,
+                blocks: &horizon_world::registry::BlockRegistry| {
+        let id = blocks.default_state("minecraft:powder_snow").unwrap();
+        world
+            .chunks
+            .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+        world.set(0, 64, 0, id).unwrap();
+    };
+    let ran = with_built_test_world(&[], snow, |w, types| {
+        for silent in [false, true] {
+            let kind = Arc::new(types.types["minecraft:skeleton"].clone());
+            let mut m = Mob::new(1, kind, Vec3::new(0.3, 64.0, 0.6), 0.0);
+            m.silent = silent;
+            m.extra.counter2 = 1;
+            let mut lr = crate::health::TestLevel::new(0);
+            let mut events = Vec::new();
+            let mut cx = Cx {
+                w,
+                level: &mut lr.level(),
+                events: &mut events,
+            };
+            custom_server_ai_step(&mut m, &mut cx);
+            assert!(m.removed, "it converts");
+            let heard: Vec<_> = events
+                .iter()
+                .filter_map(|e| match e {
+                    MobEvent::LevelEventSound {
+                        sound,
+                        at,
+                        volume,
+                        spread,
+                    } => Some((*sound, *at, *volume, *spread)),
+                    _ => None,
+                })
+                .collect();
+            let expected = [(
+                "entity.skeleton.converted_to_stray",
+                [0.5, 64.5, 0.5],
+                2.0,
+                0.2,
+            )];
+            assert_eq!(heard, expected[usize::from(silent)..], "silent: {silent}");
+        }
     });
     assert!(ran, "vanilla data is missing");
 }

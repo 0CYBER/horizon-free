@@ -673,13 +673,8 @@ impl B {
                     mem(m).path.set_opt(path.clone());
                     m.nav_move_to_path(cx.w, path.clone(), f64::from(*speed));
                     if *slide {
-                        // SlideToTargetSink.start: `body.playSound(BREEZE_SLIDE)`,
-                        // nothing from a silent breeze.
-                        if !m.silent {
-                            let at = m.center();
-                            cx.events
-                                .push(MobEvent::Sound("entity.breeze.slide", at, 1.0, 1.0));
-                        }
+                        // SlideToTargetSink.start: `body.playSound(BREEZE_SLIDE)`.
+                        m.sound("entity.breeze.slide", cx.events);
                         super::breeze::set_pose(m, super::breeze::SLIDING);
                     }
                     return true;

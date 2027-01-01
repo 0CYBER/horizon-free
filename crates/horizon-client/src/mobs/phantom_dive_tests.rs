@@ -141,3 +141,42 @@ fn a_bite_is_level_event_1039_at_the_phantoms_block_unless_it_is_silent() {
         "a silent phantom's bite makes no sound: {quiet:?}"
     );
 }
+
+/// `PhantomAttackStrategyGoal.tick`: `playSound(PHANTOM_SWOOP, 10, pitch)`, at
+/// the phantom's feet, and nothing from a silent one.
+#[test]
+#[ignore = "daily"]
+fn a_swoop_is_heard_at_the_phantoms_feet_unless_it_is_silent() {
+    let ran = with_built_test_world(
+        &[],
+        |_, _| {},
+        |w, types| {
+            for silent in [false, true] {
+                let kind = Arc::new(types.types["minecraft:phantom"].clone());
+                let mut m = Mob::new(1, kind, Vec3::new(0.5, 74.0, 0.5), 0.0);
+                m.silent = silent;
+                let mut test_level = TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                AttackStrategy { next_sweep: 1 }.tick(&mut m, &mut cx);
+                assert!(m.extra.flag, "it swoops");
+                let heard: Vec<_> = events
+                    .iter()
+                    .filter_map(|e| match e {
+                        MobEvent::Sound("entity.phantom.swoop", at, volume, _) => {
+                            Some((*at, *volume))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let expected = [([0.5, 74.0, 0.5], 10.0)];
+                assert_eq!(heard, expected[usize::from(silent)..], "silent: {silent}");
+            }
+        },
+    );
+    assert!(ran, "vanilla data is missing");
+}

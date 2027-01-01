@@ -160,14 +160,8 @@ impl Goal for AttackStrategy {
                 let pitch = 0.95 + m.random.next_float() * 0.1;
                 // `Phantom.this.playSound(PHANTOM_SWOOP, 10, pitch)`: the pitch
                 // draw happens, then nothing from a silent phantom.
-                if !m.silent {
-                    cx.events.push(MobEvent::Sound(
-                        "entity.phantom.swoop",
-                        m.center(),
-                        10.0,
-                        pitch,
-                    ));
-                }
+                cx.events
+                    .extend(m.play_sound("entity.phantom.swoop", 10.0, pitch));
             }
         }
     }

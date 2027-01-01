@@ -17,14 +17,23 @@ impl Game<'_> {
         let Some((sound, volume)) = crate::game::mounts::start_riding_jump(m, data) else {
             return;
         };
-        let at = m.center();
+        let at = [m.position.x, m.position.y, m.position.z];
+        // Camel.handleStartJump is `makeSound`, AbstractHorse.playJumpSound
+        // `playSound` at pitch 1. A silent camel draws its pitch too.
+        let pitch = if camel.is_some() {
+            m.voice_pitch()
+        } else {
+            1.0
+        };
         // LivingEntity.getSoundSource: a mob's sounds are in the neutral source.
-        // `Entity.playSound`: at the mount's position, not bound to it.
-        let name = format!("minecraft:{sound}");
-        self.send_level_sound(
-            LevelSound::new(&name, at, volume, 1.0).in_source(SoundSource::Neutral),
-            None,
-        );
+        // `Entity.playSound`: at the mount's feet, not bound to it.
+        if !m.silent {
+            let name = format!("minecraft:{sound}");
+            self.send_level_sound(
+                LevelSound::new(&name, at, volume, pitch).in_source(SoundSource::Neutral),
+                None,
+            );
+        }
         if let Some(id) = camel {
             self.post_entity_event(
                 "minecraft:entity_action",

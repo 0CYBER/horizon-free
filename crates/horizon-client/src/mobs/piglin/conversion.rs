@@ -338,6 +338,13 @@ pub fn hoglin_hurt_target(m: &mut Mob, who: Who, cx: &mut Cx) {
         event: 4,
         at: [m.position.x, m.position.y, m.position.z],
     });
+    // `Hoglin.doHurtTarget` and `Zoglin.doHurtTarget`: `makeSound` before the blow.
+    let sound = if m.species() == Species::Zoglin {
+        "entity.zoglin.attack"
+    } else {
+        "entity.hoglin.attack"
+    };
+    m.voice(sound, cx.events);
     if m.species() == Species::Hoglin {
         on_hit_target(m, who, cx);
     }
@@ -372,15 +379,5 @@ pub fn hoglin_hurt_target(m: &mut Mob, who: Who, cx: &mut Cx) {
     }
     if !m.is_baby() {
         throw_target(m, who, cx);
-    }
-    let sound = if m.species() == Species::Zoglin {
-        "entity.zoglin.attack"
-    } else {
-        "entity.hoglin.attack"
-    };
-    // `Hoglin.doHurtTarget`: `makeSound(HOGLIN_ATTACK)`, which a silent
-    // hoglin (or zoglin) does not play.
-    if !m.silent {
-        cx.events.push(MobEvent::Sound(sound, m.center(), 1.0, 1.0));
     }
 }

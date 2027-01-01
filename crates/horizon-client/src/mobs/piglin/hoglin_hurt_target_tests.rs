@@ -132,3 +132,29 @@ fn a_hit_broadcasts_the_target_to_the_adult_hoglins() {
         );
     });
 }
+/// `Hoglin.doHurtTarget`: `makeSound(HOGLIN_ATTACK)` before the blow, at its
+/// feet with the voice's pitch.
+#[test]
+#[ignore = "daily"]
+fn a_hoglins_attack_is_heard_at_its_feet_before_the_blow() {
+    blow_on_player(0.0, None, |_, events| {
+        let attack_at = events
+            .iter()
+            .position(|e| matches!(e, MobEvent::AttackPlayer(..)))
+            .expect("the attack itself");
+        let heard: Vec<_> = events[..attack_at]
+            .iter()
+            .filter_map(|e| match e {
+                MobEvent::Sound("entity.hoglin.attack", at, volume, pitch) => {
+                    Some((*at, *volume, *pitch))
+                }
+                _ => None,
+            })
+            .collect();
+        let [(at, volume, pitch)] = heard[..] else {
+            panic!("one sound before the blow: {events:?}");
+        };
+        assert_eq!((at, volume), ([0.5, 0.0, 0.5], 1.0));
+        assert!(pitch != 1.0 && (0.8..=1.2).contains(&pitch), "{pitch}");
+    });
+}

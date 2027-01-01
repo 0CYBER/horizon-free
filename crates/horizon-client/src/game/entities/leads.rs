@@ -562,9 +562,22 @@ impl Game<'_> {
             self.lead_sound("untied", at);
         }
     }
+    /// The lead sounds of a boat, a knot and a lead that snaps are on NEUTRAL.
     pub(super) fn lead_sound(&mut self, sound: &str, at: [f64; 3]) {
-        self.audio
-            .play(&format!("minecraft:item.lead.{sound}"), Some(at), 1.0, 1.0);
+        let source = mod_api::SoundSource::Neutral.index();
+        let sound = format!("minecraft:item.lead.{sound}");
+        self.audio.play_on(source, &sound, Some(at), 1.0, 1.0);
+    }
+    /// `Entity.playSound(LEAD_TIED)` and `LEAD_UNTIED` of the mob at `index`:
+    /// at its feet on its own source, nothing from a silent one.
+    fn mob_lead_sound(&mut self, index: usize, sound: &str) {
+        let m = &self.mobs[index];
+        if !m.silent {
+            let feet = [m.position.x, m.position.y, m.position.z];
+            let source = m.sound_source().index();
+            let sound = format!("minecraft:item.lead.{sound}");
+            self.audio.play_on(source, &sound, Some(feet), 1.0, 1.0);
+        }
     }
     /// `Leashable.canHaveALeashAttachedTo` for the mob at `index` and a
     /// holder whose box centre is `center`: within the species' snapping
@@ -957,7 +970,10 @@ impl Game<'_> {
     ) -> Option<LeashInteraction> {
         let sneaking = self.keys.held(Action::Sneak);
         let id = self.mobs[index].id;
-        let at = self.mobs[index].center();
+        let p = self.mobs[index].position;
+        let at = [p.x, p.y, p.z];
+        // `Vec3.atCenterOf(blockPosition())`.
+        let block = at.map(|v| v.floor() + 0.5);
         if !self.mobs[index].alive() {
             return None;
         }
@@ -975,8 +991,8 @@ impl Game<'_> {
                 (lo.z + hi.z) / 2.0,
             );
             if self.tie_player_leads(center, Holder::Mob(id), Some(index)) {
-                self.lead_game_event("minecraft:entity_action", at);
-                self.lead_sound("tied", at);
+                self.lead_game_event("minecraft:entity_action", block);
+                self.mob_lead_sound(index, "tied");
                 return Some(LeashInteraction::WithoutItem);
             }
         }
@@ -1002,7 +1018,7 @@ impl Game<'_> {
             if dropped {
                 self.lead_game_event("minecraft:shear", at);
                 self.audio
-                    .play("minecraft:item.shears.snip", Some(at), 1.0, 1.0);
+                    .play("minecraft:item.shears.snip", Some(block), 1.0, 1.0);
                 self.damage_held_tool();
                 return Some(LeashInteraction::WithItem);
             }
@@ -1018,7 +1034,7 @@ impl Game<'_> {
             let creative = self.creative;
             self.break_leash_used(id, !creative);
             self.lead_game_event("minecraft:entity_interact", at);
-            self.lead_sound("untied", at);
+            self.mob_lead_sound(index, "untied");
             return Some(LeashInteraction::WithoutItem);
         }
         if item == "minecraft:lead" && !taken_by_player {
@@ -1040,7 +1056,7 @@ impl Game<'_> {
                 let hand = self.held_slot();
                 // `Leashable.setLeashedTo`: a passenger mob gets off its vehicle.
                 self.dismount_mob(id);
-                self.lead_sound("tied", at);
+                self.mob_lead_sound(index, "tied");
                 // `Player.interactOn` restores the count of a player with
                 // infinite materials (creative); others spend the lead.
                 if !self.creative
