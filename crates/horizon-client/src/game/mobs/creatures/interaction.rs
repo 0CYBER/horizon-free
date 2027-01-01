@@ -313,7 +313,9 @@ impl Game<'_> {
             && m.extra.tame
             && m.extra.owner == Some(acting)
             && collar_dye_color.is_none_or(|c| c == m.extra.color);
-        let is_food = m.kind.food.contains(&item);
+        // `interact_nautilus` already took a wild nautilus's taming items.
+        let is_food = m.kind.food.contains(&item)
+            && !horizon_client::mobs::nautilus::eats_only_taming_items(m);
         let baby_turtle = species == Species::Turtle && m.is_baby();
         // MushroomCow.getEffectsFromItemStack: the item's block supplies them.
         let flower = if species == Species::Mooshroom {

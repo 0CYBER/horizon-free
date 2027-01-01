@@ -101,9 +101,13 @@ pub fn finalize(m: &mut Mob, warm_ocean: bool, r: &mut impl RandomSource) {
 pub fn controlled(m: &Mob) -> bool {
     m.rider.is_some() && m.extra.saddled()
 }
+/// A nautilus whose `AbstractNautilus.isFood` asks for taming items: an untamed adult.
+pub fn eats_only_taming_items(m: &Mob) -> bool {
+    is_nautilus(m.species()) && !m.extra.tame && !m.is_baby()
+}
 /// `AbstractNautilus.isFood`: taming items while wild, food otherwise.
 pub fn is_food(m: &Mob, item: &str, taming: &[String]) -> bool {
-    if !m.extra.tame && !m.is_baby() {
+    if eats_only_taming_items(m) {
         taming.iter().any(|t| t == item)
     } else {
         m.kind.food.iter().any(|t| t == item)

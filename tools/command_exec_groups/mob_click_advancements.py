@@ -61,6 +61,8 @@ CLICKS = [
     ('cow', '', 'bucket', True),
     ('cow', '', 'cow_spawn_egg', True),
     ('cow', '', 'stick', False),
+    ('nautilus', '', 'cod', False),  # a wild one takes only its taming items
+    ('zombie_nautilus', '', 'cod', False),
 ]
 ITEMS = sorted({item for _, _, item, _ in CLICKS if item})
 SPACE = 'mob_clicks'
