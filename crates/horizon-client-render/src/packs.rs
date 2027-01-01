@@ -589,6 +589,75 @@ pub(crate) fn detected_pack_path(
         .filter(|(_, kind)| !kind.is_symlink())
         .map(|(target, _)| target))
 }
+/// [`detected_pack_path`] for a pack that is copied. Vanilla's check never looks behind a link that
+/// is allowed, but a copy follows it, so here every link behind one has to be allowed too. `None` is
+/// an entry that is refused or was never a pack. `Err` is one that couldn't be looked through: it
+/// may be a selected pack, so the caller mustn't go on without it.
+pub(crate) fn copied_pack_path(
+    path: &Path,
+    validator: &DirectoryValidator,
+) -> io::Result<Option<PathBuf>> {
+    // An allowed link that leads nowhere, read as the pack list reads it.
+    if let Ok(target) = fs::read_link(path)
+        && validator.allows(&target)
+        && let Err(err) = fs::symlink_metadata(&target)
+        && matches!(
+            err.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        )
+    {
+        log::warn!(
+            "Failed to read properties of '{}', ignoring: {err}",
+            path.display()
+        );
+        return Ok(None);
+    }
+    let Some(pack) = detected_pack_path(path, validator)? else {
+        return Ok(None);
+    };
+    let mut issues = Vec::new();
+    if fs::symlink_metadata(&pack)?.is_dir() {
+        let mut seen = std::collections::HashSet::new();
+        forbidden_links_behind(&pack, validator, &mut seen, &mut issues)?;
+    }
+    if issues.is_empty() {
+        return Ok(Some(pack));
+    }
+    refused(path, &issues);
+    Ok(None)
+}
+/// [`forbidden_links`], also in the folders that allowed links lead to. A link's target can be a
+/// link again, so each one on the way is looked at. A folder in `seen` was, which ends circles.
+fn forbidden_links_behind(
+    dir: &Path,
+    validator: &DirectoryValidator,
+    seen: &mut std::collections::HashSet<PathBuf>,
+    issues: &mut Vec<(PathBuf, PathBuf)>,
+) -> io::Result<()> {
+    if !seen.insert(fs::canonicalize(dir)?) {
+        return Ok(());
+    }
+    'entries: for entry in fs::read_dir(dir)? {
+        let mut path = entry?.path();
+        let mut kind = fs::symlink_metadata(&path)?.file_type();
+        while kind.is_symlink() {
+            let target = fs::read_link(&path)?;
+            if !validator.allows(&target) {
+                issues.push((path, target));
+                continue 'entries;
+            }
+            // As the system reads it: relative to the link's own folder. A circle of links alone
+            // is an error here.
+            fs::metadata(&path)?;
+            path = path.parent().unwrap_or(dir).join(target);
+            kind = fs::symlink_metadata(&path)?.file_type();
+        }
+        if kind.is_dir() {
+            forbidden_links_behind(&path, validator, seen, issues)?;
+        }
+    }
+    Ok(())
+}
 
 include!("packs/overlay.rs");
 include!("packs/merge.rs");

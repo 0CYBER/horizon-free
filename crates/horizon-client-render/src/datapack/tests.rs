@@ -741,6 +741,198 @@ fn a_game_folder_s_new_world_packs_go_into_new_worlds_only() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A folder of packs is copied with a new world, and a Realm's is uploaded.
+#[cfg(unix)]
+#[test]
+fn a_link_that_is_not_allowed_is_not_copied_with_the_packs() {
+    use crate::packs::DirectoryValidator;
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let (packs, outside) = (root.path().join("packs"), root.path().join("outside"));
+    for dir in [&packs.join("good/data"), &packs.join("bad"), &outside] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for pack in ["good", "bad"] {
+        std::fs::write(packs.join(pack).join("pack.mcmeta"), "{}").unwrap();
+    }
+    std::fs::write(outside.join("secret.txt"), "secret").unwrap();
+    symlink(outside.join("secret.txt"), packs.join("bad/leaked.txt")).unwrap();
+    symlink("..", packs.join("bad/loop")).unwrap();
+    symlink(&outside, packs.join("elsewhere")).unwrap();
+    symlink(outside.join("secret.txt"), packs.join("notes.txt")).unwrap();
+    let names = |dir: &Path| {
+        let entries = std::fs::read_dir(dir).unwrap();
+        let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let copied = |to: &str, validator: &DirectoryValidator| {
+        let to = root.path().join(to);
+        copy_packs_with(&packs, &to, validator).map(|()| to)
+    };
+    let none = DirectoryValidator::default();
+    let world = copied("none", &none).unwrap();
+    assert_eq!(names(&world), ["good"]);
+    assert_eq!(names(&world.join("good")), ["data", "pack.mcmeta"]);
+    // Allowed links are followed, but not in circles.
+    let list = root.path().join(crate::packs::ALLOWED_SYMLINKS_CONFIG_NAME);
+    std::fs::write(&list, format!("{}\n", outside.display())).unwrap();
+    let world = copied("allowed", &DirectoryValidator::parse(&list)).unwrap();
+    assert_eq!(names(&world), ["elsewhere", "good", "notes.txt"]);
+    assert!(world.join("elsewhere/secret.txt").is_file());
+    assert!(!world.join("elsewhere").is_symlink());
+    std::fs::write(&list, format!("{}\n..\n", outside.display())).unwrap();
+    let circle = copied("circle", &DirectoryValidator::parse(&list)).unwrap_err();
+    assert!(circle.contains("a link to a folder it is in"), "{circle}");
+    // A world's own `datapacks` that leads elsewhere is not written through.
+    symlink(&outside, root.path().join("linked")).unwrap();
+    assert!(copied("linked", &none).is_err());
+    assert_eq!(names(&outside), ["secret.txt"]);
+    // Nor read through when that world is recreated.
+    std::fs::create_dir_all(root.path().join("saved")).unwrap();
+    symlink(&packs, root.path().join("saved/datapacks")).unwrap();
+    assert_eq!(for_recreate(&root.path().join("saved"), None).0, None);
+    // Nor through a link deeper in the world.
+    for (world, at) in [("folder", "good"), ("file", "good/pack.mcmeta")] {
+        let at = root.path().join(world).join(at);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        symlink(outside.join("made"), &at).unwrap();
+        assert!(copied(world, &none).is_err());
+    }
+    assert_eq!(names(&outside), ["secret.txt"]);
+    // An allowed link that leads nowhere is left out, as in the pack list, and the rest copied.
+    symlink("../outside/gone", packs.join("relative")).unwrap();
+    std::fs::write(&list, "../outside\n").unwrap();
+    let world = copied("relative", &DirectoryValidator::parse(&list)).unwrap();
+    assert_eq!(names(&world), ["good"]);
+    // Behind an allowed link, too, every link has to be allowed: in its folder, and when it
+    // leads to another link.
+    let (shared, chain) = (root.path().join("shared"), root.path().join("shared-chain"));
+    for (pack, target) in [("inner", &shared), ("chained", &chain)] {
+        std::fs::create_dir_all(shared.join("deeper")).unwrap();
+        std::fs::create_dir_all(packs.join(pack)).unwrap();
+        symlink(target, packs.join(pack).join("data")).unwrap();
+    }
+    symlink(&outside, &chain).unwrap();
+    std::fs::write(&list, format!("{}\n", shared.display())).unwrap();
+    let validator = DirectoryValidator::parse(&list);
+    std::fs::remove_file(packs.join("relative")).unwrap();
+    let world = copied("clean", &validator).unwrap();
+    assert_eq!(names(&world), ["good", "inner"]);
+    symlink(outside.join("secret.txt"), shared.join("deeper/leaked")).unwrap();
+    let world = copied("behind", &validator).unwrap();
+    assert_eq!(names(&world), ["good"]);
+    std::fs::remove_file(shared.join("deeper/leaked")).unwrap();
+    // A circle behind one ends the check, and the copy refuses it.
+    symlink(&shared, shared.join("deeper/around")).unwrap();
+    assert!(copied("around", &validator).is_err());
+    std::fs::remove_file(shared.join("deeper/around")).unwrap();
+    // Nor into a folder that the copy itself is in.
+    let root = tempfile::tempdir().unwrap();
+    let packs = root.path().join("packs");
+    std::fs::create_dir(&packs).unwrap();
+    symlink(root.path(), packs.join("around")).unwrap();
+    let list = root.path().join(crate::packs::ALLOWED_SYMLINKS_CONFIG_NAME);
+    std::fs::write(&list, root.path().display().to_string()).unwrap();
+    let validator = DirectoryValidator::parse(&list);
+    assert!(copy_packs_with(&packs, &root.path().join("world"), &validator).is_err());
+}
+/// Two packs with an allowed link to one folder both come with a new world and a recreated one.
+#[cfg(unix)]
+#[test]
+fn packs_that_share_an_allowed_folder_both_go_into_a_new_world() {
+    use crate::packs::DirectoryValidator;
+    let root = tempfile::tempdir().unwrap();
+    let (game, shared) = (root.path().join("game"), root.path().join("shared"));
+    std::fs::create_dir_all(shared.join("v/function")).unwrap();
+    std::fs::write(shared.join("v/function/a.mcfunction"), "say a").unwrap();
+    let packs = game.join(NEW_WORLD_PACKS);
+    for pack in ["islands", "void"] {
+        std::fs::create_dir_all(packs.join(pack)).unwrap();
+        let meta = r#"{"pack":{"description":""}}"#;
+        std::fs::write(packs.join(pack).join("pack.mcmeta"), meta).unwrap();
+        std::os::unix::fs::symlink(&shared, packs.join(pack).join("data")).unwrap();
+    }
+    let list = root.path().join(crate::packs::ALLOWED_SYMLINKS_CONFIG_NAME);
+    std::fs::write(&list, shared.display().to_string()).unwrap();
+    let validator = DirectoryValidator::parse(&list);
+    let both = ["file/islands", "file/void"];
+    let whole = |dir: &Path| {
+        let file = |pack: &str| dir.join(pack).join("data/v/function/a.mcfunction");
+        assert!(file("islands").is_file() && file("void").is_file());
+    };
+    // Create World: its folder and selection, then the world itself.
+    let (temp, ids) = seed_create_world_with(&game, &validator).unwrap();
+    assert_eq!(ids, both);
+    let world = root.path().join("world");
+    install(&temp, &world).unwrap();
+    std::fs::remove_dir_all(&temp).unwrap();
+    whole(&world.join("datapacks"));
+    let found: Vec<String> = discover(&world).into_iter().map(|p| p.id).collect();
+    assert_eq!(found, both);
+    // Re-Create, from a world that holds the links themselves.
+    let saved = root.path().join("saved");
+    std::fs::create_dir(&saved).unwrap();
+    std::fs::rename(&packs, saved.join("datapacks")).unwrap();
+    let (temp, selected) = for_recreate_with(&saved, None, &validator);
+    let temp = temp.unwrap();
+    whole(&temp);
+    std::fs::remove_dir_all(&temp).unwrap();
+    assert!(
+        both.iter().all(|id| selected.iter().any(|s| s == id)),
+        "{selected:?}"
+    );
+    // One pack still visits a folder once only.
+    let twice = saved.join("datapacks/void/again");
+    std::os::unix::fs::symlink(&shared, twice).unwrap();
+    assert!(
+        copy_packs_with(
+            &saved.join("datapacks"),
+            &root.path().join("twice"),
+            &validator
+        )
+        .is_err()
+    );
+}
+/// A pack without its files must stop the world from being made; a refused one must not.
+#[cfg(unix)]
+#[test]
+fn a_pack_that_cannot_be_read_stops_the_copy() {
+    use crate::packs::DirectoryValidator;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::tempdir().unwrap();
+    let (packs, outside) = (root.path().join("packs"), root.path().join("outside"));
+    let data = packs.join("selected/data");
+    for dir in [&data, &packs.join("refused"), &outside] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    symlink(&outside, packs.join("refused/data")).unwrap();
+    let copied = |to: &str, validator: &DirectoryValidator| {
+        let to = root.path().join(to);
+        copy_packs_with(&packs, &to, validator).map(|()| to)
+    };
+    let none = DirectoryValidator::default();
+    let world = copied("refused", &none).unwrap();
+    assert!(world.join("selected/data").is_dir());
+    assert!(!world.join("refused").exists());
+    let mode = |mode| std::fs::set_permissions(&data, PermissionsExt::from_mode(mode)).unwrap();
+    mode(0o000);
+    // Root reads it all the same.
+    let unreadable = std::fs::read_dir(&data).is_err();
+    let result = copied("unreadable", &none);
+    mode(0o755);
+    assert_eq!(result.is_err(), unreadable, "{result:?}");
+    // Neither does a pack go missing for an allowed link in it that can't be followed.
+    let list = root.path().join(crate::packs::ALLOWED_SYMLINKS_CONFIG_NAME);
+    for target in ["gone", "link"] {
+        std::fs::write(&list, target).unwrap();
+        symlink(target, data.join("link")).unwrap();
+        let result = copied(target, &DirectoryValidator::parse(&list));
+        assert!(result.is_err_and(|e| e.contains("selected")), "{target}");
+        std::fs::remove_file(data.join("link")).unwrap();
+    }
+}
+
 #[test]
 fn initial_selection_saves_only_available_packs_as_disabled() {
     let dir = std::env::temp_dir().join(format!("hz-datapack-initial-{}", std::process::id()));

@@ -5,7 +5,7 @@ use crate::resource_source::ResourceSource;
 mod slot_sources;
 use crate::zip::Zip;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -439,14 +439,28 @@ pub const NEW_WORLD_PACKS: &str = "new-world-datapacks";
 /// Create World's temporary pack folder holding `game_dir`'s [`NEW_WORLD_PACKS`], and their ids,
 /// to show them selected in the Data Packs screen. `None` when there are none.
 pub fn seed_create_world(game_dir: &Path) -> Option<(PathBuf, Vec<String>)> {
+    seed_create_world_with(game_dir, &crate::packs::DirectoryValidator::game())
+}
+fn seed_create_world_with(
+    game_dir: &Path,
+    validator: &crate::packs::DirectoryValidator,
+) -> Option<(PathBuf, Vec<String>)> {
     let from = game_dir.join(NEW_WORLD_PACKS);
-    let ids: Vec<String> = discover_folder(&from).into_iter().map(|p| p.id).collect();
+    if from.is_symlink() {
+        return None;
+    }
+    let packs = discover_folder_with(&from, validator);
+    let ids: Vec<String> = packs.into_iter().map(|p| p.id).collect();
     if ids.is_empty() {
         return None;
     }
-    let seeded = temp_folder()
-        .map_err(|e| e.to_string())
-        .and_then(|dir| copy(&from, &dir).map(|()| dir));
+    let seeded = temp_folder().map_err(|e| e.to_string()).and_then(|dir| {
+        let copied = copy_packs_with(&from, &dir, validator);
+        if copied.is_err() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        copied.map(|()| dir)
+    });
     match seeded {
         Ok(dir) => Some((dir, ids)),
         Err(e) => {
@@ -464,7 +478,7 @@ pub fn install_new_world_packs(game_dir: &Path, world: &Path) -> Result<(), Stri
     if !from.is_dir() || exists("level.dat") || exists("level.dat_old") {
         return Ok(());
     }
-    copy(&from, &world.join("datapacks"))
+    copy_packs(&from, &world.join("datapacks"))
 }
 
 /// A new empty folder for Create World's packs
@@ -498,7 +512,7 @@ pub fn folder_stamp(dir: &Path) -> Vec<(String, Option<std::time::SystemTime>)> 
 /// `<world>/datapacks`. Which of them are on is the world's level.dat
 /// `DataPacks` (`WorldDataConfiguration.dataPacks`), written with the level.
 pub fn install(dir: &Path, world: &Path) -> Result<(), String> {
-    copy(dir, &world.join("datapacks"))
+    copy_packs(dir, &world.join("datapacks"))
 }
 /// A world's data pack selection, `DataPackConfig`: the enabled pack ids,
 /// lowest priority first, and the disabled ones.
@@ -562,7 +576,20 @@ pub fn write_selection(
 /// priority first (`WorldOpenFlows.recreateWorldData` keeps the world's `DataConfiguration`).
 /// The built-in pack is selected unless the world turned it off.
 pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>, Vec<String>) {
-    let packs = discover(world);
+    for_recreate_with(world, saved, &crate::packs::DirectoryValidator::game())
+}
+fn for_recreate_with(
+    world: &Path,
+    saved: Option<&Selection>,
+    validator: &crate::packs::DirectoryValidator,
+) -> (Option<PathBuf>, Vec<String>) {
+    let from = world.join("datapacks");
+    // Vanilla doesn't open a world with a link in it to recreate it either.
+    let packs = if from.is_symlink() {
+        Vec::new()
+    } else {
+        discover_folder_with(&from, validator)
+    };
     // No flags here: the recreated world keeps the original's
     // `enabled_features`, and the flag-aware load re-adds the feature packs
     // it asks for (`for_recreate`'s selection only seeds the new world's
@@ -575,7 +602,7 @@ pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>
         return (None, selected);
     }
     let dir = temp_folder().ok().and_then(|dir| {
-        if copy(&world.join("datapacks"), &dir).is_ok() {
+        if copy_packs_with(&from, &dir, validator).is_ok() {
             Some(dir)
         } else {
             let _ = std::fs::remove_dir_all(&dir);
@@ -584,16 +611,70 @@ pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>
     });
     (dir, selected)
 }
-/// A file, or a folder and everything in it.
-fn copy(from: &Path, to: &Path) -> Result<(), String> {
+/// What is in a folder of packs, into another. A link in it, or in one of its packs, that
+/// `allowed_symlinks.txt` doesn't allow leaves that pack out, as [`discover_folder`] does: it could
+/// bring any file of this computer into a world, which Realms then uploads. A pack that can't be
+/// read is an error, so that no world is made without it.
+fn copy_packs(from: &Path, to: &Path) -> Result<(), String> {
+    copy_packs_with(from, to, &crate::packs::DirectoryValidator::game())
+}
+fn copy_packs_with(
+    from: &Path,
+    to: &Path,
+    validator: &crate::packs::DirectoryValidator,
+) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{} -> {}: {e}", from.display(), to.display());
-    if !from.is_dir() {
-        return std::fs::copy(from, to).map(drop).map_err(err);
-    }
+    not_a_link(from)?;
+    let root = std::fs::canonicalize(from).map_err(err)?;
+    not_a_link(to)?;
     std::fs::create_dir_all(to).map_err(err)?;
     for e in std::fs::read_dir(from).map_err(err)? {
         let e = e.map_err(err)?;
-        copy(&e.path(), &to.join(e.file_name()))?;
+        let pack = crate::packs::copied_pack_path(&e.path(), validator)
+            .map_err(|err| format!("{}: {err}", e.path().display()))?;
+        if let Some(pack) = pack {
+            // Each pack starts anew: two of them may link to the same folder, and both need it.
+            let mut seen = HashSet::from([root.clone()]);
+            copy(&pack, &to.join(e.file_name()), &mut seen)?;
+        }
+    }
+    Ok(())
+}
+/// Reject links at the source root and at each destination path.
+fn not_a_link(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_symlink() => {
+            Err(format!("{} is a link to another place", path.display()))
+        }
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("{}: {err}", path.display())),
+    }
+}
+/// Follow allowed links while copying each canonical folder at most once for each pack.
+fn copy(from: &Path, to: &Path, seen: &mut HashSet<PathBuf>) -> Result<(), String> {
+    let fail = |e: &dyn std::fmt::Display| format!("{} -> {}: {e}", from.display(), to.display());
+    let err = |e: std::io::Error| fail(&e);
+    not_a_link(to)?;
+    let kind = std::fs::metadata(from).map_err(err)?;
+    if kind.is_file() {
+        return std::fs::copy(from, to).map(drop).map_err(err);
+    }
+    if !kind.is_dir() {
+        return Err(fail(&"neither a file nor a folder"));
+    }
+    let folder = std::fs::canonicalize(from).map_err(err)?;
+    if !seen.insert(folder.clone()) {
+        return Err(fail(&"a link to a folder it is in or one already visited"));
+    }
+    std::fs::create_dir_all(to).map_err(err)?;
+    let copy_of = std::fs::canonicalize(to).map_err(err)?;
+    if copy_of.starts_with(&folder) {
+        return Err(fail(&"a link to a folder it is in"));
+    }
+    for e in std::fs::read_dir(from).map_err(err)? {
+        let e = e.map_err(err)?;
+        copy(&e.path(), &to.join(e.file_name()), seen)?;
     }
     Ok(())
 }
