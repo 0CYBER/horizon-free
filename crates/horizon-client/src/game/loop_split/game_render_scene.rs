@@ -1063,7 +1063,7 @@ impl Game<'_> {
         );
         let frame = overlay.frame(Instant::now(), actual, self.frame_ticks);
         let gui = Self::gui_metrics(size, self.settings.gui_scale_inputs());
-        let (style, _) = Self::native_loading_overlay_brand(
+        let (style, logo) = Self::native_loading_overlay_brand(
             self.settings.file.bool("darkMojangStudiosBackground"),
             gui.width,
             gui.height,
@@ -1091,13 +1091,13 @@ impl Game<'_> {
             }
         } else {
             self.reload_overlay_v2_policy = None;
-            Self::draw_native_loading_overlay(
+            horizon_client::level_loading::draw_loading_overlay_with_style(
                 hud,
                 &self.gui.atlas,
                 &line,
                 frame.progress,
-                self.settings.file.bool("darkMojangStudiosBackground"),
-                mod_api::LoadingOverlayPhase::Startup,
+                &style,
+                &logo,
             );
         }
         self.session_joins.hidden();
