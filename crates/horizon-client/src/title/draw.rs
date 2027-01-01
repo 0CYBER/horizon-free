@@ -22,12 +22,15 @@ impl Title {
         wrapped(atlas, &message, w - 50.0)
     }
 
-    fn optimize_lines(&self, atlas: &HudAtlas, w: f32) -> Vec<String> {
-        let description = lang::get_or(
+    pub(super) fn optimize_text() -> String {
+        lang::get_or(
             "optimizeWorld.confirm.description",
             "This will attempt to optimize your world by making sure all data is stored in the most recent game format. This can take a very long time, depending on your world. Once done, your world may play faster but will no longer be compatible with older versions of the game. Are you sure you wish to proceed?",
-        );
-        wrapped(atlas, &description, w - 50.0)
+        )
+    }
+
+    fn optimize_lines(&self, atlas: &HudAtlas, w: f32) -> Vec<String> {
+        wrapped(atlas, &Self::optimize_text(), w - 50.0)
     }
 
     fn low_disk_lines(&self, atlas: &HudAtlas, w: f32) -> Vec<String> {
@@ -64,7 +67,17 @@ impl Title {
         downgrade: &Option<String>,
         stem: &Option<StemIssue>,
     ) -> (String, Vec<String>, u32) {
-        let (question, warning, color) = match (downgrade, stem) {
+        let (question, warning, color) = Self::backup_text(downgrade, stem);
+        let lines = wrapped(atlas, &warning, w - 50.0);
+        (question, lines, color)
+    }
+
+    /// The `BackupConfirmScreen`'s title, description and title colour.
+    pub(super) fn backup_text(
+        downgrade: &Option<String>,
+        stem: &Option<StemIssue>,
+    ) -> (String, String, u32) {
+        match (downgrade, stem) {
             (None, Some(StemIssue::Customized)) => (
                 lang::get_or(
                     "selectWorld.backupQuestion.customized",
@@ -110,9 +123,7 @@ impl Title {
                 ),
                 u32::MAX,
             ),
-        };
-        let lines = wrapped(atlas, &warning, w - 50.0);
-        (question, lines, color)
+        }
     }
 
     fn recovery_lines(

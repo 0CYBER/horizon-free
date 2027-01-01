@@ -2478,6 +2478,10 @@ fn a_customized_world_asks_for_a_backup_before_it_opens() {
             ..
         }
     ));
+    // The narrator reads the question on the screen, then its warning.
+    let narrated = f.title.narration().unwrap().title;
+    assert!(narrated.starts_with("Customized worlds are no longer supported"));
+    assert!(narrated.ends_with("We're sorry for the inconvenience!"));
     // BackupConfirmScreen: Create Backup and Load, I Know What I'm Doing!, Cancel.
     assert_eq!(
         f.click("I Know What I'm Doing!"),

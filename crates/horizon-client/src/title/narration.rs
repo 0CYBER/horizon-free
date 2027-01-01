@@ -60,25 +60,20 @@ impl Title {
                     ),
                 ]),
             ),
-            // BackupConfirmScreen narrates its title, the question.
-            Mode::BackupBeforeUpgrade { downgrade, .. } => {
-                let question = match downgrade {
-                    Some(_) => get(
-                        "selectWorld.backupQuestion.downgrade",
-                        "Downgrading a world is not supported",
-                    ),
-                    None => get(
-                        "selectWorld.backupQuestion.file_fixing_required",
-                        "Create a backup before upgrading this world?",
-                    ),
-                };
-                ScreenInfo::new("backup_confirm", question)
+            // BackupConfirmScreen narrates its title and its description.
+            Mode::BackupBeforeUpgrade {
+                downgrade, stem, ..
+            } => {
+                let (question, warning, _) = Self::backup_text(downgrade, stem);
+                ScreenInfo::new("backup_confirm", join(&[&question, &warning]))
             }
-            // EditWorldScreen's Optimize World: a BackupConfirmScreen, which
-            // narrates its title.
+            // EditWorldScreen's Optimize World: a BackupConfirmScreen too.
             Mode::OptimizeConfirm { .. } => ScreenInfo::new(
                 "optimize_confirm",
-                get("optimizeWorld.confirm.title", "Optimize World"),
+                join(&[
+                    &get("optimizeWorld.confirm.title", "Optimize World"),
+                    &Self::optimize_text(),
+                ]),
             ),
             Mode::Optimize { world } => ScreenInfo::new(
                 "optimize_world",
