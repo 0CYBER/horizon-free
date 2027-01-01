@@ -649,6 +649,7 @@ impl<'a> Game<'a> {
             loop_states: Default::default(),
             creative_screen: prepared.creative_screen,
             creative_narration: Default::default(),
+            slot_rules: Default::default(),
             creative_features: Arc::default(),
             creative_ignore_text: false,
             control: None,

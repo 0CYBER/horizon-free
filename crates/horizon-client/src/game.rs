@@ -2255,6 +2255,7 @@ struct Game<'a> {
     loop_states: published_loops::LoopStates,
     creative_screen: resource_loader::GameCreative,
     creative_narration: creative_screen::CreativeNarration,
+    slot_rules: slot_narration::SlotRules,
     creative_features: Arc<[String]>,
     /// `CreativeModeInventoryScreen.ignoreTextInput`: the chat key opened the
     /// search tab, so the letter it carries is not typed into the box.

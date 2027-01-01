@@ -847,11 +847,9 @@ pub enum What {
         /// Its column and row (1-based) in the grid, when narrated.
         grid: Option<(usize, usize)>,
     },
-    /// `RecipeBookComponent`: one narratable, HOVERED whenever `visible`
-    /// (whatever the mouse and the focus), that narrates the widget
-    /// `findNarratableWidget` picks among its own one level in, with no
-    /// position of its own. Its widgets are the narratables recorded with it
-    /// as their parent (row 0).
+    /// `RecipeBookComponent`: while `visible`, `getNarratables` gives its
+    /// widgets in its place. They are the narratables recorded with it as
+    /// their parent (row 0).
     Group { visible: bool },
 }
 
@@ -1020,8 +1018,8 @@ impl Narratable {
             rect,
         )
     }
-    /// A `RecipeBookComponent`-like group over `rect`, narrated while
-    /// `visible`; its widgets are recorded with [`Self::in_group`].
+    /// A `RecipeBookComponent`-like group over `rect`: while it is `visible`
+    /// its widgets, recorded with [`Self::in_group`], are the screen's.
     pub fn group(visible: bool, rect: [f32; 4]) -> Self {
         Self::new(What::Group { visible }, rect)
     }

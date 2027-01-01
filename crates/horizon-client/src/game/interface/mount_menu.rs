@@ -138,6 +138,11 @@ impl Game<'_> {
     pub(super) fn mount_active(&self) -> bool {
         self.screen == Screen::Inventory && self.mount_menu.open.is_some()
     }
+    /// Whether the open mount menu's body slot is a llama's, for its carpet.
+    pub(super) fn mount_wears_carpet(&self) -> bool {
+        let open = self.mount_menu.open.as_ref();
+        open.is_some_and(|open| llama::is_llama(open.species))
+    }
     /// Whether mob `id` is a mount with a horse inventory (`HasCustomInventoryScreen`).
     pub(in crate::game) fn mob_has_mount_menu(&self, id: u32) -> bool {
         self.mount_mob_index(id)

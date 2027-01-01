@@ -648,7 +648,7 @@ fn a_panels_button_narrates_whether_it_is_open_and_what_a_press_does() {
 }
 
 #[test]
-fn the_recipe_book_narrates_its_hovered_widget_one_level_in() {
+fn the_recipe_books_widgets_are_narrated_among_the_screens() {
     let mut h = Harness::new();
     let screen = ScreenInfo::new("container", "Crafting");
     let book = widgets::key_of(&"recipe_book");
@@ -683,18 +683,18 @@ fn the_recipe_book_narrates_its_hovered_widget_one_level_in() {
             in_book(Narratable::button("", [10.0, 43.0, 35.0, 27.0], true), 4),
         ]
     };
-    // Visible, it is narrated at once, though nothing in it is hovered.
+    // Visible, it says nothing of its own.
     h.cursor = (80.0, 80.0);
     assert_eq!(
         h.draw(0, &screen, &items(true, false)),
-        ["Crafting. narrator.position.screen(2, 2)"]
+        ["Crafting. narrator.screen.usage"]
     );
-    // A hovered recipe: its result and usage, no tooltip, no position.
+    // A hovered recipe: its place on the screen, result and usage, no tooltip.
     h.at(3000).mouse_moved();
     assert_eq!(
         h.draw_with(3751, &screen, &items(true, false), Some("Torch")),
         [
-            "narration.recipe(Torch). narration.recipe.grid_position(2, 1). narration.button.usage.hovered. narration.recipe.usage.more"
+            "narration.recipe(Torch). narrator.position.screen(3, 6). narration.recipe.grid_position(2, 1). narration.button.usage.hovered. narration.recipe.usage.more"
         ]
     );
     // The filter reads its tooltip.
@@ -703,23 +703,25 @@ fn the_recipe_book_narrates_its_hovered_widget_one_level_in() {
     assert_eq!(
         h.draw(4751, &screen, &items(true, false)),
         [
-            "gui.narrate.button(: Showing All). Showing All. narration.cycle_button.usage.hovered(: Showing Craftable)"
+            "gui.narrate.button(: Showing All). narrator.position.screen(5, 6). Showing All. narration.cycle_button.usage.hovered(: Showing Craftable)"
         ]
     );
     // The focused search box wins over what the mouse is on.
     h.at(5000).mouse_moved();
     assert_eq!(
         h.draw(5751, &screen, &items(true, true)),
-        ["gui.narrate.editBox(Search Items, to)"]
+        [
+            "gui.narrate.editBox(Search Items, to). narrator.position.screen(4, 6). narration.component_list.usage"
+        ]
     );
     // The toggle button before it wins among the hovered.
     h.cursor = (15.0, 105.0);
     h.at(6000).mouse_moved();
     assert_eq!(
         h.draw(6751, &screen, &items(true, false)),
-        ["gui.narrate.button(). narrator.position.screen(1, 2). narration.button.usage.hovered"]
+        ["gui.narrate.button(). narrator.position.screen(1, 6). narration.button.usage.hovered"]
     );
-    // Hidden: never narrated, though still counted.
+    // Hidden: neither narrated nor counted.
     h.cursor = (80.0, 80.0);
     h.at(7000).mouse_moved();
     let hidden = &items(false, false)[..2];

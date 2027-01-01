@@ -579,6 +579,7 @@ impl Game<'_> {
         let cursor = self.cursor.pixel();
         screen_info::begin_container("container");
         if self.draw_station(batch) {
+            self.narrate_slots(batch);
             return;
         }
         let (ox, oy) = self.inventory_origin(batch);
@@ -769,6 +770,7 @@ impl Game<'_> {
         } else {
             None
         };
+        self.narrate_slots(batch);
         let browser_tip = self.draw_mod_browser(batch);
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
         match book_tip {
