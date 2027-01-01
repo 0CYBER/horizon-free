@@ -12,8 +12,9 @@ the numeric level events.
 The base corpus covers sand, red sand, gravel, suspicious sand and gravel,
 pointed dripstone, dragon eggs and sulfur spikes into air, stone, obsidian,
 water, lava, fire, plants, leaves, slabs, cobwebs and moving pistons.
-`--no-contact` leaves out concrete powder's water contact and the anvil
-landing event, reproducing the corpus before those families.
+`--no-contact` leaves out concrete powder's water contact, the anvil landing
+event and scaffolding landing in every water level, reproducing the corpus
+before those families.
 """
 import argparse
 import json
@@ -93,11 +94,26 @@ def contact_cases(facts):
         seed += 1
 
 
+def scaffolding_cases(facts):
+    """`FallingBlockEntity.tick`: only a water source in the landing cell waterlogs the block, not flowing water."""
+    states = d.States(facts)
+    cells = [[x, 63, z, states.get('stone')] for x in range(5, 12) for z in range(5, 12)]
+    seed = 0x53434146
+    destinations = [None, states.get('seagrass')]
+    destinations += [states.get('water', level=str(level)) for level in range(16)]
+    for destination in destinations:
+        world = [list(c) for c in cells]
+        if destination is not None:
+            world.append([8, 64, 8, destination])
+        yield dict(seed=seed, cells=world, state=states.get('scaffolding'), pos=[8, 64, 8], time=0, drop=True)
+        seed += 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prepare', action='store_true')
     parser.add_argument('--no-contact', action='store_true',
-                        help='leave out concrete powder water contact and anvil landings')
+                        help='leave out concrete powder water contact, anvil and scaffolding landings')
     args = parser.parse_args()
     build = lab.LOCAL / 'falling-block-parity'
     build.mkdir(parents=True, exist_ok=True)
@@ -111,6 +127,7 @@ def main():
     cases = list(base_cases(facts))
     if not args.no_contact:
         cases += list(contact_cases(facts))
+        cases += list(scaffolding_cases(facts))
     inputs = build / 'cases.jsonl'
     inputs.write_text(''.join(json.dumps(c) + '\n' for c in cases), encoding='utf-8')
     oracle = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaFallingBlockOracle.java'
@@ -118,7 +135,8 @@ def main():
                lab.ROOT / 'tools/block_update_harness.py', lab.ROOT / 'tools/test_dispenser_parity.py',
                lab.ROOT / 'crates/horizon-client/examples/probe/falling_block_fixture.rs',
                lab.ROOT / 'crates/horizon-client/src/falling_block.rs',
-               lab.ROOT / 'crates/horizon-world/src/level/falling.rs']
+               lab.ROOT / 'crates/horizon-world/src/level/falling.rs',
+               lab.ROOT / 'crates/horizon-world/src/level/place.rs']
     tested = base.source_hashes(sources)
     classes = build / 'classes'
     classes.mkdir(exist_ok=True)

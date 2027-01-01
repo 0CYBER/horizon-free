@@ -447,7 +447,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         default(self)
     }
 
-    fn fluid_is_water_source(&self, pos: BlockPos) -> bool {
+    pub(super) fn fluid_is_water_source(&self, pos: BlockPos) -> bool {
         self.fluid_at(pos) == FluidState::WATER || {
             let f = self.fluid_at(pos);
             f.kind() == crate::fluid::FluidKind::Water
