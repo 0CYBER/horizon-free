@@ -6,3 +6,4 @@ horizon-client game::creatures::entity_sound_source_tests::a_sheared_saddle_is_h
 horizon-client game::creatures::entity_sound_source_tests::horse_armor_put_on_in_the_mount_menu_is_heard_at_the_horses_feet_on_its_source lib daily resources
 horizon-client game::creatures::entity_sound_source_tests::placing_an_armor_stand_is_heard_on_blocks lib daily resources
 horizon-client game::creatures::entity_sound_source_tests::a_returning_trident_is_heard_on_neutral lib daily resources
+horizon-client game::creatures::entity_sound_source_tests::a_slimes_attack_is_heard_at_its_feet_unless_silent lib daily resources

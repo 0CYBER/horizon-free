@@ -263,13 +263,12 @@ impl Game<'_> {
             if hit {
                 killed = !t.alive();
                 // The hurt or death sound the mob raised.
-                let center = t.center();
                 for event in std::mem::take(&mut t.outbox) {
                     match event {
-                        MobEvent::Sound(s, _, volume, pitch) => {
-                            self.audio.play(&full_id(s), Some(center), volume, pitch);
-                        }
                         // Entity.playSound: where the event recorded it (the feet).
+                        MobEvent::Sound(s, at, volume, pitch) => {
+                            self.audio.play(&full_id(s), Some(at), volume, pitch);
+                        }
                         MobEvent::SourcedSound(s, sound_source, at, volume, pitch) => {
                             self.audio.play_on(
                                 sound_source.index(),

@@ -168,6 +168,8 @@ fn saddling_a_pig_posts_equip_from_the_pig() {
     let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
     game.mobs
         .push(Mob::new(42, kind, Vec3::new(2.5, 4.0, 3.5), 0.0));
+    // `LivingEntity.onEquipItem` posts nothing before the mob's first tick.
+    game.mobs[0].first_tick = false;
     *game.held_mut() = Some(ItemStack::new("minecraft:saddle", 1));
     super::sculk::TEST_POSTED_EVENTS.with(|events| *events.borrow_mut() = Some(Vec::new()));
     assert!(game.interact_mount(0, "minecraft:saddle"));

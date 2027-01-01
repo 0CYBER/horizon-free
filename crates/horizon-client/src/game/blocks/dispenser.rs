@@ -2309,8 +2309,10 @@ impl Game<'_> {
                 let ctx = self.who_context(Some(horizon_client::mobs::Who::Mob(id)), None);
                 self.post_game_event("minecraft:unequip", [at.x, at.y, at.z], ctx);
                 self.mobs[i].extra.ints[3] = sulfur_cube::PICKUP_TIMER;
-                self.audio
-                    .play("minecraft:entity.sulfur_cube.eject", sound_at, 1.0, 1.0);
+                if !self.mobs[i].silent {
+                    self.audio
+                        .play("minecraft:entity.sulfur_cube.eject", sound_at, 1.0, 1.0);
+                }
             }
             Species::Sheep if !m.extra.sheared && !m.is_baby() => {
                 let color = horizon_client::mobs::render::DYE_NAMES[m.extra.color as usize & 15];
@@ -2593,12 +2595,14 @@ impl Game<'_> {
             // dispenser parity oracle records it for an empty-bodied cube).
             let ctx = self.who_context(Some(horizon_client::mobs::Who::Mob(id)), None);
             self.post_game_event("minecraft:unequip", [at.x, at.y, at.z], ctx);
-            self.audio.play(
-                "minecraft:entity.sulfur_cube.absorb",
-                Some([at.x, at.y, at.z]),
-                1.0,
-                1.0,
-            );
+            if !self.mobs[i].silent {
+                self.audio.play(
+                    "minecraft:entity.sulfur_cube.absorb",
+                    Some([at.x, at.y, at.z]),
+                    1.0,
+                    1.0,
+                );
+            }
             return true;
         }
         false

@@ -247,3 +247,34 @@ fn a_returning_trident_is_heard_on_neutral() {
         assert_eq!(sources, [NEUTRAL]);
     });
 }
+
+/// `AbstractCubeMob.dealDamage`: `playSound(SLIME_ATTACK, 1, pitch)` once the
+/// hit lands, at the slime's feet on HOSTILE, and nothing from a silent one.
+#[test]
+#[ignore = "daily"]
+fn a_slimes_attack_is_heard_at_its_feet_unless_silent() {
+    use horizon_client::mobs::{Damage, MobEvent};
+    const HOSTILE: usize = SoundSource::Hostile as usize;
+    fixture(|game| {
+        for silent in [false, true] {
+            game.mobs.clear();
+            let slime = spawn(game, "minecraft:slime", 7);
+            game.mobs[slime].silent = silent;
+            spawn(game, "minecraft:iron_golem", 8);
+            game.audio.capture = Some(Vec::new());
+            let strike = MobEvent::CubeHurtMob {
+                cube: 7,
+                target: 8,
+                amount: 3.0,
+                source: Damage::mob(7, [2.5, 64.0, 2.5]),
+            };
+            game.handle_mob_events(vec![strike]).unwrap();
+            let expected = [(HOSTILE, [2.5, 64.0, 2.5])];
+            assert_eq!(
+                heard(game, "minecraft:entity.slime.attack"),
+                expected[usize::from(silent)..],
+                "silent: {silent}"
+            );
+        }
+    });
+}

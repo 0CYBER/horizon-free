@@ -2463,10 +2463,9 @@ mod tests {
 
     /// `ThrownTrident.onHitEntity` into `SulfurCube.hurtServer`: a burning
     /// player-thrown trident primes an explosive cube inside the hurt, so
-    /// `entity.tnt.primed` sounds before the trident's own hit sound, and
-    /// before the knockback's hit sound (still pending its mob tick, after
-    /// the priming). `tick_tridents` runs before the mobs tick, so the
-    /// hurt drains the cube's outbox itself instead of leaving the priming
+    /// `entity.tnt.primed` sounds before the knockback's hit sound, and both
+    /// before the trident's own. `tick_tridents` runs before the mobs tick,
+    /// so the hurt drains the cube's outbox itself instead of leaving them
     /// to the deferred mob-tick drain.
     #[test]
     #[ignore = "daily"]
@@ -2506,10 +2505,11 @@ mod tests {
             let at = |name: &str| heard.iter().position(|s| s.event.contains(name));
             let primed_at = at("entity.tnt.primed").expect("the primed sound plays in the hurt");
             let hit_at = at("item.trident.hit").expect("the trident's hit sound plays");
-            assert!(primed_at < hit_at, "primed before the hit sound: {heard:?}");
+            let knock_at =
+                at("sulfur_cube.explosive.hit").expect("the knockback's sound plays in the hurt");
             assert!(
-                at("sulfur_cube.explosive.hit").is_none() && cube.extra.scratch[1] & 2 == 2,
-                "the knockback hit sound waits for the mob tick, after the priming: {heard:?}"
+                primed_at < knock_at && knock_at < hit_at,
+                "primed, knocked, then the trident's hit sound: {heard:?}"
             );
         });
     }

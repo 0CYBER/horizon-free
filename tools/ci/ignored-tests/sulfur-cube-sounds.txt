@@ -1,0 +1,3 @@
+# A pushed sulfur cube sounds at its feet, unheard while silent: the test world reads the prepared vanilla data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client-lib mobs::sulfur_cube::body_sound_tests::a_pushed_cube_sounds_at_its_feet_unless_silent lib daily resources

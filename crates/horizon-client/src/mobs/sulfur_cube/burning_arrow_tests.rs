@@ -11,6 +11,13 @@ fn cube(head: Option<&str>) -> Mob {
     m
 }
 
+/// The cube's queued hit sounds of `knockback`.
+fn hit_sound_count(m: &Mob) -> usize {
+    m.outbox
+        .iter()
+        .filter(|e| matches!(e, MobEvent::Sound("entity.sulfur_cube.explosive.hit", ..)))
+        .count()
+}
 /// A hit by a burning projectile of `kind`: its damage type is the
 /// projectile's own, flagged on fire at the direct entity.
 fn burning_hit(kind: DamageKind) -> Damage {
@@ -79,8 +86,8 @@ fn a_burning_arrow_lights_only_an_explosive_block() {
 /// `SulfurCube.hurtServer` primes inside the hurt, before the immune
 /// knockback: a burning arrow and a burning thrown trident each light
 /// the long fuse with the primed sound queued at once and the hit
-/// sound still pending its tick, while a trident that is not on fire
-/// only knocks the cube about.
+/// sound after it, while a trident that is not on fire only knocks the
+/// cube about.
 #[test]
 fn a_burning_trident_or_arrow_primes_before_the_knock_and_a_cold_trident_does_not() {
     for (kind, on_fire, primed_expected) in [
@@ -102,9 +109,9 @@ fn a_burning_trident_or_arrow_primes_before_the_knock_and_a_cold_trident_does_no
             "{kind:?} on_fire={on_fire}: the primed sound is queued in the hurt"
         );
         assert_eq!(
-            m.extra.scratch[1] & 2,
-            2,
-            "{kind:?}: the hit sound waits for the next tick, after the priming"
+            hit_sound_count(&m),
+            1,
+            "{kind:?}: the hit sound is queued in the hurt"
         );
         assert!(
             m.velocity.length_squared() > 0.0,
@@ -114,10 +121,8 @@ fn a_burning_trident_or_arrow_primes_before_the_knock_and_a_cold_trident_does_no
 }
 
 /// `primeTime` plays `entity.tnt.primed` and fires `PRIME_FUSE` as the
-/// fuse lights; the arrow's knock hit sound is the one deferred to the
-/// next `ai_step`, so the primed sound comes first and only once. The
-/// burning hit primes inside `hurtServer`, before that knockback, so a
-/// single flagged hurt does both.
+/// fuse lights, and the arrow's knock plays its hit sound after it, both
+/// inside `hurtServer` and only once: the next `ai_step` plays neither.
 #[test]
 #[ignore = "daily"]
 fn a_knock_and_a_lit_fuse_both_sound() {
@@ -133,7 +138,7 @@ fn a_knock_and_a_lit_fuse_both_sound() {
         // before any `ai_step` runs.
         immediate = std::mem::take(&mut m.outbox);
         ai_step(&mut m, w, &mut events);
-        // `ai_step` does not repeat the primed sound.
+        // `ai_step` does not repeat either sound.
         assert!(m.outbox.is_empty(), "nothing deferred: {:?}", m.outbox);
     });
     if !ran {
@@ -146,10 +151,12 @@ fn a_knock_and_a_lit_fuse_both_sound() {
                 MobEvent::SourcedSound(id, ..) => Some(*id),
                 _ => None,
             })
-            .filter(|id| *id == "entity.tnt.primed")
             .collect()
     };
-    assert_eq!(sound_ids(&immediate), ["entity.tnt.primed"]);
+    assert_eq!(
+        sound_ids(&immediate),
+        ["entity.tnt.primed", "entity.sulfur_cube.explosive.hit"]
+    );
     assert_eq!(
         immediate
             .iter()
@@ -164,21 +171,16 @@ fn a_knock_and_a_lit_fuse_both_sound() {
         1,
         "one PRIME_FUSE as the fuse lights: {immediate:?}"
     );
-    let hit = archetype_of("minecraft:tnt").unwrap().hit_sound;
-    let sounds: Vec<&str> = events
-        .iter()
-        .filter_map(|e| match e {
-            MobEvent::Sound(id, ..) => Some(*id),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(sounds, [hit], "only the deferred hit sound remains");
+    assert!(
+        sound_ids(&events).is_empty(),
+        "nothing deferred: {events:?}"
+    );
 }
 
 /// `primeTime`'s sound and event go out at once, once: a silent cube
 /// plays nothing but still fires `PRIME_FUSE`, a second lighting is
-/// refused silently, and a knockback after the lighting keeps both its
-/// own pending hit sound and the priming already queued.
+/// refused silently, and a knockback after the lighting queues its own
+/// hit sound, unless silent, and keeps the priming already queued.
 #[test]
 fn priming_sounds_at_once_and_only_once() {
     fn primed_sounds(m: &Mob) -> usize {
@@ -213,12 +215,16 @@ fn priming_sounds_at_once_and_only_once() {
         assert_eq!(primed_sounds(&m), usize::from(!silent), "silent: {silent}");
         assert_eq!(prime_fuse_events(&m), 1, "silent: {silent}");
         // A knock after the lighting must not clobber the priming: the
-        // queued sound/event stand, and the hit sound joins them pending.
+        // queued sound/event stand, and the hit sound joins them.
         assert!(
             knockback(&mut m, (1.0, 0.0), Some([1.0, 0.0, 0.0]), 4.0, None),
             "silent: {silent}"
         );
-        assert_eq!(m.extra.scratch[1] & 2, 2, "hit pending, silent: {silent}");
+        assert_eq!(
+            hit_sound_count(&m),
+            usize::from(!silent),
+            "silent: {silent}"
+        );
         assert_eq!(primed_sounds(&m), usize::from(!silent), "silent: {silent}");
         assert_eq!(prime_fuse_events(&m), 1, "silent: {silent}");
         // Lit once: lighting again emits nothing more.

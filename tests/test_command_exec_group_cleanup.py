@@ -85,7 +85,8 @@ class GroupCleanupTests(unittest.TestCase):
         for name, operations in [g for g in corpus.groups() if g[0] not in corpus.ISOLATED_GROUPS]:
             if not any(cube.search(op.get('cmd', '')) for op in operations):
                 continue
-            last_tick = max([i for i, op in enumerate(operations) if op['op'] == 'tick'], default=-1)
+            last_tick = max([i for i, op in enumerate(operations) if op['op'] in ('tick', 'players_tick')],
+                            default=-1)
             tail = [op.get('cmd', '') for op in operations[last_tick + 1:]]
             kills = [i for i, text in enumerate(tail) if text.startswith('/kill ')]
             with self.subTest(group=name):

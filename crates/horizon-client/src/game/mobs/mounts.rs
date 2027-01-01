@@ -319,7 +319,6 @@ impl Game<'_> {
         if m.is_baby() || !m.alive() {
             return false;
         }
-        let at = m.center();
         if item == "minecraft:saddle" && !m.extra.saddled() {
             m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
             horizon_client::mobs::finalize::guarantee_equipped_drop(
@@ -331,14 +330,22 @@ impl Game<'_> {
             } else {
                 "minecraft:entity.pig.saddle"
             };
-            self.audio.play(sound, Some(at), 1.0, 1.0);
+            let id = m.id;
+            let feet = [m.position.x, m.position.y, m.position.z];
+            // LivingEntity.onEquipItem: nothing before the first tick, and a silent mob draws no seed.
+            let equips = !m.first_tick;
+            if equips && !m.silent {
+                let (seed, source) = (m.random.next_long(), m.sound_source().index());
+                self.audio
+                    .play_seeded(sound, Some(feet), 1.0, 1.0, seed, Some(source));
+            }
             self.consume_held_for_transfer();
-            let id = self.mobs[index].id;
-            let pos = self.mobs[index].position;
-            self.mob_equip_event(id, [pos.x, pos.y, pos.z], true);
+            if equips {
+                self.mob_equip_event(id, feet, true);
+            }
             self.world
                 .modified
-                .insert((at[0].floor() as i32 >> 4, at[2].floor() as i32 >> 4));
+                .insert((feet[0].floor() as i32 >> 4, feet[2].floor() as i32 >> 4));
             return true;
         }
         // Pig.mobInteract: held food goes to Animal.mobInteract, not a ride.

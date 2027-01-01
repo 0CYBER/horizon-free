@@ -21,10 +21,8 @@ pub use registry::Archetypes;
 // Sulfur cube state (on top of `cube`'s `size`, `counter` jump delay,
 // `flag` aggressive, `flag2` was on ground, `vector[0]` direction):
 // `head` the swallowed block, `counter2` the fuse plus one (0 unprimed),
-// `ints[3]` the pickup timer, `scratch[1]` the hit sound pending (2, played
-// by `ai_step`; the primed sound is queued in the outbox at once),
-// `scratch[2]` the push sound cooldown, `scratch[3]` from a bucket,
-// `point` the item it is after.
+// `ints[3]` the pickup timer, `scratch[2]` the push sound cooldown,
+// `scratch[3]` from a bucket, `point` the item it is after.
 pub const PICKUP_TIMER: i32 = 100;
 
 /// One `SulfurCubeArchetype` (the parts Horizon's physics can use).
@@ -455,6 +453,8 @@ pub fn removes_before_portal_tick(m: &Mob) -> bool {
     let next_fuse = if fuse > 0 { fuse - 1 } else { fuse };
     next_fuse == 0 && archetype(m).is_some_and(|a| a.explosion.is_some())
 }
+#[cfg(test)]
+mod body_sound_tests;
 #[cfg(test)]
 mod burning_arrow_tests;
 /// Client copy of `tickFuse`: count the fuse down for the renderer. The
@@ -910,9 +910,10 @@ pub fn knockback(
         m.velocity.y + delta[1],
         m.velocity.z + delta[2],
     );
-    // The hit sound plays on the next tick (no event queue here). OR the
-    // bit in: an assignment would drop any other pending sound.
-    m.extra.scratch[1] |= 2;
+    // `playSound(hitSound)`, where the cube stands as the blow lands.
+    if !m.silent {
+        m.outbox.push(m.played_sound(a.hit_sound, 1.0, 1.0));
+    }
     // needsSync: the push reaches the other players at once.
     m.needs_sync = true;
     true
@@ -962,15 +963,6 @@ pub fn tick_fuse(m: &mut Mob, events: &mut Vec<MobEvent>) {
 /// the timers, a swallowed block's stillness, buoyancy and
 /// facing, growing up, and players pushing it.
 pub fn ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
-    // Knockback's hit sound, deferred to this tick. The primed sound and
-    // `PRIME_FUSE` already went out when the fuse lit (`prime_with_fuse`).
-    if m.extra.scratch[1] & 2 != 0
-        && let Some(a) = archetype(m)
-        && !m.silent
-    {
-        events.push(MobEvent::Sound(a.hit_sound, m.center(), 1.0, 1.0));
-    }
-    m.extra.scratch[1] = 0;
     if m.extra.ints[3] > 0 {
         m.extra.ints[3] -= 1;
     }
@@ -1073,7 +1065,7 @@ fn player_push(m: &mut Mob, p: &super::PlayerView, w: &MobWorld, events: &mut Ve
         m.extra.scratch[2] = (cooldown * 20.0) as i32;
         // `SulfurCube`: `playSound(pushSound)`, with the cooldown set either way.
         if !m.silent {
-            events.push(MobEvent::Sound(sound, m.center(), 1.0, 1.0));
+            events.push(m.played_sound(sound, 1.0, 1.0));
         }
     }
     m.velocity = m.velocity.add_vector(push);

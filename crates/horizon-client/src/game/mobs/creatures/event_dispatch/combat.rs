@@ -420,14 +420,9 @@ impl Game<'_> {
         // that landed.
         if let Some(m) = self.mobs.iter_mut().find(|m| m.id == cube) {
             let pitch = (m.random.next_float() - m.random.next_float()) * 0.2 + 1.0;
-            let at = m.center();
             if !m.silent {
-                self.handle_mob_events(vec![MobEvent::Sound(
-                    "entity.slime.attack",
-                    at,
-                    1.0,
-                    pitch,
-                )])?;
+                let strike = m.played_sound("entity.slime.attack", 1.0, pitch);
+                self.handle_mob_events(vec![strike])?;
             }
         }
         Ok(())
