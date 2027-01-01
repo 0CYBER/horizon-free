@@ -33,15 +33,21 @@ Horizon filters no text itself. The `chat_guard` server mod (`native/chat-guard`
   `/tm`), signs, books and their titles, anvil names and player names;
 - spam (rate and repeats), advertising, capitals and a newcomer's first lines in chat and message commands.
 
-It works once installed, with no setup; `config/chat_guard.toml` changes or turns off any check. Its mutes and
-temporary bans are the `punishments` mod's when that is installed, else a temporary ban in
-`banned-players.json`. Until `chat_guard` is installed and running the server warns at each start that nothing is
-filtered; `enabled = false` under `[chat_filter]` silences that, and turns off the word list `text_allowed` answers
-from.
-It reads chat through the `server_chat` hook: a `server_chat` listener of another mod that hears cancelled lines
-(`receive_cancelled`) can let a line `chat_guard` refused through again, as any cancel hook allows.
+Use `config/chat_guard.toml` to configure the checks. Chat Guard uses the `punishments` mod for mutes and
+temporary bans when installed. Otherwise it can issue a temporary ban through `banned-players.json`.
+It reads chat through the `server_chat` hook. Another listener that receives cancelled lines
+(`receive_cancelled`) can let a refused line through again.
 
-`[chat_filter]` in `server.toml` keeps one job: its word list (the built-in slur list, or `words_file`) answers
-mods that ask `text_allowed`, such as a nickname mod built for an older SDK. It no longer filters chat, signs,
-books or anvil names, and `logs/chat-filter.log` is no longer written; `enabled = false` turns the list off. The
-list stays until the mod API has a filter query that `chat_guard` answers.
+### Upgrading a server with `[chat_filter]`
+
+Keep the section in `server.toml`. Horizon uses its built-in list or your `words_file` to answer
+`text_allowed` queries from mods. This lookup leaves the old mutes file and log alone. The server still
+validates the old settings and warns at startup if Chat Guard is missing.
+
+On startup and reload, [Chat Guard](https://github.com/horizon-rust/horizon-mods/tree/main/native/chat-guard)
+also inherits settings from that section, including the word list, mute and ban thresholds, and log path.
+Explicit settings in `config/chat_guard.toml` take precedence. Check the console for what carried over.
+
+**If you set `enabled = false` in `[chat_filter]`** to silence the startup warning, that also disables the
+`text_allowed` word list and can disable Chat Guard. Set `enabled = true` in `config/chat_guard.toml`
+to keep chat moderation on while leaving the legacy list off.

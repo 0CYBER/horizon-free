@@ -325,7 +325,7 @@ impl Game<'_> {
                     &format!("[Anticheat] a restart may use case numbers again: {error}"),
                 );
             }
-            host.hub.set_chat_filter(chat_filter);
+            host.hub.set_word_list(chat_filter);
             host.hub.set_provenance(provenance);
             warn_removed_filter();
             if let Some(warning) = removed_moderation_warning(

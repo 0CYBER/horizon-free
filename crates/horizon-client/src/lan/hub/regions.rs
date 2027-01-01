@@ -194,6 +194,7 @@ impl Hub {
         let view = self.config.view_distance;
         let simulation = self.config.simulation_distance;
         let chat_filter = self.chat_filter.clone();
+        let word_list = self.word_list.clone();
         let provenance = self.provenance.clone();
         let was_disguised = Arc::clone(&self.was_disguised);
         move |region| {
@@ -230,6 +231,7 @@ impl Hub {
             // Share the server's chat filter and item ledger. Terrain view assignments live in
             // `lan.shared.terrain`, and each hub keeps its own terrain encoder cache.
             region.chat_filter = chat_filter;
+            region.word_list = word_list;
             region.provenance = provenance;
             region.was_disguised = was_disguised;
         }
@@ -385,7 +387,7 @@ impl Hub {
     /// spectator's teleport: a player in another region or level is found in the shared roster, and the spectator
     /// is handed to where they stand. Chat is the region's: the line goes to its own players at once, and to the
     /// others through the server's thread ([`chat::RegionChat`]); the word list behind `text_allowed`
-    /// is the server's one ([`SharedChatGuard`]).
+    /// is shared with the server.
     pub fn region_handles(&self, _p: &S) -> bool {
         true
     }

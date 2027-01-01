@@ -270,8 +270,7 @@ fn a_line_said_in_a_region_stays_there_and_is_kept_for_the_others() {
     assert_eq!(other.guests[0].chat_index, 1);
     drop(other_out);
 
-    // The chat filter is the server's one: the region's hub holds the same, and a line it refuses is handled in
-    // the region too (the hit is counted in the shared filter, the sender told by their region).
+    // A region shares the host's legacy guard for text_allowed queries.
     struct Words;
     impl horizon_server_files::chat_guard::ChatGuard for Words {
         fn matches(&self, text: &str) -> bool {
@@ -319,6 +318,15 @@ fn a_line_said_in_a_region_stays_there_and_is_kept_for_the_others() {
         hub.chat_filter.as_ref().unwrap()
     ));
     assert!(region.chat_filter_matches("a badword here"));
+
+    // The dedicated matcher can replace the old guard, including on an existing region.
+    hub.set_word_list(Some(std::sync::Arc::new(|text| text.contains("otherword"))));
+    region.copy_region_settings(&hub);
+    assert!(!region.chat_filter_matches("a badword here"));
+    assert!(region.chat_filter_matches("otherword"));
+    hub.set_chat_filter(None);
+    region.copy_region_settings(&hub);
+    assert!(!region.chat_filter_matches("otherword"));
 
     // A command is the player's region's too: the server's hub holds it for the region.
     let (mut hub, _out) = hub_with_a_guest();

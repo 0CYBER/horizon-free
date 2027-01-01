@@ -1,7 +1,6 @@
-//! The hook a dedicated server's chat filter fills: the hub asks a [`ChatGuard`] about each text a player
-//! sends before it relays it, and carries out what it decides. The engine has no filter of its own; the
-//! platform's `horizon-chat-filter` ([docs/mutes.md]) installs one ([`install`]) and the dedicated
-//! server loads it from `server.toml` ([`load`]). Without one the hub relays every text, as vanilla's does.
+//! Compatibility hook for the dedicated server's legacy `text_allowed` word list.
+//! Server mods provide chat moderation. The remaining trait methods preserve the historical
+//! interface for callers that explicitly request a guard. The hub uses only the read-only list.
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -75,7 +74,7 @@ impl Mute {
     }
 }
 
-/// A server's chat filter: its word list, the players' hits and the mutes.
+/// Historical chat guard interface for callers that explicitly load a guard.
 pub trait ChatGuard: Send + Sync {
     /// Whether `text` holds a word of the list.
     fn matches(&self, text: &str) -> bool;
@@ -111,25 +110,59 @@ pub trait ChatGuard: Send + Sync {
 }
 
 /// What [`load`] gives: the filter (`None`: off) and the lines to log, as (level, line).
-#[derive(Default)]
-pub struct Loaded {
-    pub guard: Option<Box<dyn ChatGuard>>,
+pub struct Loaded<T = Box<dyn ChatGuard>> {
+    pub guard: Option<T>,
     pub log: Vec<(&'static str, String)>,
+}
+
+impl<T> Default for Loaded<T> {
+    fn default() -> Self {
+        Self {
+            guard: None,
+            log: Vec::new(),
+        }
+    }
+}
+
+/// The only filter operation the hub needs. Regions share one immutable list.
+pub type WordList = std::sync::Arc<dyn Fn(&str) -> bool + Send + Sync>;
+pub type WordLoader = fn(&str, &Path) -> Loaded<WordList>;
+
+/// Select both paths together. A previously installed third-party guard
+/// must keep providing the list even when the built-in registers later.
+pub fn install_with_words(loader: Loader, words: WordLoader) {
+    let _ = LOADER.set((loader, Some(words)));
+}
+
+/// Older executables may only install the historical guard.
+pub fn load_words(text: &str, dir: &Path) -> Loaded<WordList> {
+    if let Some((_, Some(loader))) = LOADER.get() {
+        return loader(text, dir);
+    }
+    let Loaded { guard, log } = load(text, dir);
+    Loaded {
+        guard: guard.map(word_list),
+        log,
+    }
+}
+
+fn word_list(guard: Box<dyn ChatGuard>) -> WordList {
+    std::sync::Arc::new(move |text| guard.matches(text))
 }
 
 /// Reads a filter's settings from `server.toml`'s text, its files from the server's folder `dir`.
 pub type Loader = fn(server_toml: &str, dir: &Path) -> Loaded;
 
-static LOADER: OnceLock<Loader> = OnceLock::new();
+static LOADER: OnceLock<(Loader, Option<WordLoader>)> = OnceLock::new();
 
 /// Gives the dedicated server its chat filter, once, before it starts; a second call is ignored.
 pub fn install(loader: Loader) {
-    let _ = LOADER.set(loader);
+    let _ = LOADER.set((loader, None));
 }
 
 /// The installed filter for this `server.toml`; none without one.
 pub fn load(server_toml: &str, dir: &Path) -> Loaded {
     LOADER
         .get()
-        .map_or_else(Loaded::default, |load| load(server_toml, dir))
+        .map_or_else(Loaded::default, |(load, _)| load(server_toml, dir))
 }

@@ -1,8 +1,5 @@
-//! The dedicated server's chat filter (docs/mutes.md), without the game: `server.toml`'s
-//! `[chat_filter]`, the matcher for the slur list (`data/slurs.txt`, or the owner's `words_file`), and
-//! the escalation (a refused message, then a mute, then a temporary ban), with the mutes kept in a file
-//! so that they outlive a restart. The server's hub (`horizon_client::lan`) asks it, through the engine's
-//! `horizon_server_files::chat_guard` hook, before it relays a player's text, and carries out what it decides.
+//! The dedicated server's legacy `text_allowed` word list (docs/mutes.md).
+//! Chat moderation is provided by server mods; the historical guard API remains available.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -10,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 mod normalise;
 
-use horizon_server_files::chat_guard::{self, ChatGuard, Loaded, Place};
+use horizon_server_files::chat_guard::{self, ChatGuard, Loaded, Place, WordList};
 pub use horizon_server_files::chat_guard::{Action, Mute};
 pub use horizon_server_files::duration::{duration_text, now_millis};
 pub use normalise::{Run, Text};
@@ -354,21 +351,7 @@ impl Guard {
     /// The server's guard: `words_file` or the built-in list, the mutes in `dir`. An unreadable
     /// `words_file` falls back to the built-in list, with why.
     pub fn load(config: Config, dir: &Path) -> (Self, Option<String>) {
-        let mut problem = None;
-        let filter = if config.words_file.is_empty() {
-            Filter::default_list()
-        } else {
-            match std::fs::read_to_string(dir.join(&config.words_file)) {
-                Ok(text) => Filter::new(&text),
-                Err(e) => {
-                    problem = Some(format!(
-                        "chat_filter.words_file {}: {e}; using the built-in list",
-                        config.words_file
-                    ));
-                    Filter::default_list()
-                }
-            }
-        };
+        let (filter, problem) = load_filter(&config, dir);
         (
             Self::new(config, filter, Some(dir.join(MUTES_FILE))),
             problem,
@@ -538,9 +521,45 @@ impl ChatGuard for Guard {
     }
 }
 
-/// `server.toml`'s `[chat_filter]` for the dedicated server ([`chat_guard::install`] it at startup): on
-/// by default, off (with an error logged) when the section is wrong. The mutes are kept in `dir`.
+fn load_filter(config: &Config, dir: &Path) -> (Filter, Option<String>) {
+    if config.words_file.is_empty() {
+        return (Filter::default_list(), None);
+    }
+    match std::fs::read_to_string(dir.join(&config.words_file)) {
+        Ok(text) => (Filter::new(&text), None),
+        Err(e) => (
+            Filter::default_list(),
+            Some(format!(
+                "chat_filter.words_file {}: {e}; using the built-in list",
+                config.words_file
+            )),
+        ),
+    }
+}
+
+/// Load the historical guard only for callers of the old interface.
 pub fn load(server_toml: &str, dir: &Path) -> Loaded {
+    load_with(
+        server_toml,
+        dir,
+        |config, filter| -> Box<dyn chat_guard::ChatGuard> {
+            Box::new(Guard::new(config, filter, Some(dir.join(MUTES_FILE))))
+        },
+    )
+}
+
+/// The hub receives only a matcher. No mute files, counters or logs are opened.
+fn load_words(text: &str, dir: &Path) -> Loaded<WordList> {
+    load_with(text, dir, |_, filter| -> WordList {
+        std::sync::Arc::new(move |s: &str| filter.matches(s))
+    })
+}
+
+fn load_with<T>(
+    server_toml: &str,
+    dir: &Path,
+    make: impl FnOnce(Config, Filter) -> T,
+) -> Loaded<T> {
     let mut loaded = Loaded::default();
     let config = match Config::from_server_toml(server_toml) {
         Ok(config) => config,
@@ -555,7 +574,7 @@ pub fn load(server_toml: &str, dir: &Path) -> Loaded {
     if !config.enabled {
         return loaded;
     }
-    let (guard, problem) = Guard::load(config, dir);
+    let (filter, problem) = load_filter(&config, dir);
     if let Some(problem) = problem {
         loaded.log.push(("WARN", problem));
     }
@@ -563,16 +582,16 @@ pub fn load(server_toml: &str, dir: &Path) -> Loaded {
         "INFO",
         format!(
             "Chat filter on: {} words (server.toml [chat_filter]; enabled = false turns it off)",
-            guard.filter.len()
+            filter.len()
         ),
     ));
-    loaded.guard = Some(Box::new(guard));
+    loaded.guard = Some(make(config, filter));
     loaded
 }
 
 /// Gives the dedicated server this chat filter.
 pub fn install() {
-    chat_guard::install(load);
+    chat_guard::install_with_words(load, load_words);
 }
 
 /// How much of a refused text the log keeps: a chat line (256) whole, with room for a sign (4 lines)

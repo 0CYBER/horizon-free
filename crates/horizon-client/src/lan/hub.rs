@@ -482,10 +482,10 @@ pub struct Hub {
     pub(super) provenance: Option<Arc<Mutex<super::provenance::ProvenanceHost>>>,
     /// The watchdog's mark of the region this hub is of; None for the server's.
     pub abandoned: Option<Arc<std::sync::atomic::AtomicBool>>,
-    /// The word list behind `text_allowed`, `server.toml`'s `[chat_filter]` (dedicated servers):
-    /// nothing else asks it; chat is the chat-guard mod's. One for the whole server: the server's hub
-    /// and every resident region's hold the same one ([`SharedChatGuard`]).
+    /// A legacy guard installed explicitly by a host. Native mods may declare its types.
     pub chat_filter: Option<SharedChatGuard>,
+    /// Dedicated servers and their regions share an immutable matcher for `text_allowed`.
+    word_list: Option<horizon_server_files::chat_guard::WordList>,
     /// The far ring, when `server.toml`'s `max_view_distance` turns it on (dedicated servers).
     pub far: Option<super::far::Far>,
     /// The `immediate_respawn` game rule, as the players were last told.
@@ -741,6 +741,7 @@ impl Hub {
             provenance: None,
             abandoned: None,
             chat_filter: None,
+            word_list: None,
             far: None,
             singleplayer_owner: None,
             split_players: Default::default(),

@@ -488,3 +488,55 @@ fn a_words_file_may_start_with_a_byte_order_mark() {
     let f = Filter::new("\u{feff}=ass\n");
     assert!(f.matches("ass") && !f.matches("a class"));
 }
+
+#[test]
+fn installed_word_list_preserves_moderation_files_and_explicit_guard_access() {
+    let dir = std::env::temp_dir().join(format!(
+        "horizon-word-list-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let mutes = dir.join(MUTES_FILE);
+    let original =
+        r#"{"mutes":[{"uuid":"00000000-0000-0000-0000-000000000001","name":"Ann","until":null}]}"#;
+    std::fs::write(&mutes, original).unwrap();
+    std::fs::write(dir.join("words.txt"), "badword\n").unwrap();
+    let log = dir.join("old.log");
+    std::fs::write(&log, "old log\n").unwrap();
+    let config = "[chat_filter]\nwords_file = \"words.txt\"\nlog = \"old.log\"\n";
+    install();
+    let matches = chat_guard::load_words(config, &dir).guard.unwrap();
+    assert!(matches("a badword here"));
+    assert!(!matches("hello"));
+    // The historical API remains available for an explicit caller.
+    let guard = load(config, &dir).guard.unwrap();
+    assert_eq!(guard.muted(1, NOW).unwrap().name, "Ann");
+    assert_eq!(std::fs::read_to_string(mutes).unwrap(), original);
+    assert_eq!(std::fs::read_to_string(log).unwrap(), "old log\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn installed_word_list_honours_disabled_and_invalid_config() {
+    let dir = Path::new("/nonexistent-horizon");
+    assert!(
+        load_words("[chat_filter]\nenabled = false\n", dir)
+            .guard
+            .is_none()
+    );
+    let invalid = load_words("[chat_filter]\nwindow_minutes = 0\n", dir);
+    assert!(invalid.guard.is_none());
+    assert!(invalid.log.iter().any(|(level, _)| *level == "ERROR"));
+    let missing = load_words("[chat_filter]\nwords_file = \"missing.txt\"\n", dir);
+    assert!(
+        missing
+            .log
+            .iter()
+            .any(|(level, line)| *level == "WARN" && line.contains("missing.txt"))
+    );
+    assert!(missing.guard.unwrap()("nigger"));
+}
