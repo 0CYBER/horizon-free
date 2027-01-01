@@ -254,7 +254,25 @@ struct CloudOut {
     @location(1) fog_dist: f32,
 }
 @vertex fn vs_cloud(@location(0) quad: u32, @builtin(vertex_index) corner: u32) -> CloudOut {
-    let at = cloud_quad(quad, corner);
+    let outside = cloud.offset.y > 0.0 || cloud.offset.y + 4.0 < 0.0;
+    // Only the small Classic near list flips the redundant sign bit of packed X.
+    let near = cloud.offset.w > 0.0 && ((quad >> 30u) ^ (quad >> 31u)) % 2u != 0u;
+    let packed = select(quad, quad ^ (1u << 30u), near);
+    if outside && !near {
+        let face = quad & 15u;
+        // Inward faces outside the slab otherwise follow the snapped origin. The near list,
+        // where present, also replaces the exterior faces of its camera-centred rings.
+        var skip = face >= 6u && face < 12u;
+        if cloud.offset.w > 0.0 {
+            let cell = vec2(f32(bitcast<i32>(quad) >> 18u), f32(bitcast<i32>(quad << 14u) >> 18u));
+            let rel = abs(cell - floor(-cloud.offset.xz / 12.0));
+            skip = skip || rel.x + rel.y <= cloud.offset.w;
+        }
+        if skip {
+            return CloudOut(vec4(0.0, 0.0, 0.0, 1.0), vec4(0.0), 0.0);
+        }
+    }
+    let at = cloud_quad(packed, corner);
     return CloudOut(globals.view_proj * vec4(world_warp_point(at.position), 1.0),
         cloud.colors[at.light], length(at.position));
 }

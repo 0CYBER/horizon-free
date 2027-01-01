@@ -25,6 +25,10 @@ enum Stream<'a> {
 
 impl Scene {
     fn new(device: &wgpu::Device) -> Self {
+        Self::with_reference(device, false)
+    }
+
+    fn with_reference(device: &wgpu::Device, reference: bool) -> Self {
         let indices = Renderer::quad_indices(device, 1).unwrap();
         let uniform = |size| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -63,9 +67,29 @@ impl Scene {
             bind_group_layouts: &[Some(&bindings), Some(&bindings)],
             ..Default::default()
         });
+        let mut source = entity_shader();
+        if reference {
+            // The real factory selects vs_cloud for the instanced cloud layout.
+            // Use the unfiltered vertex body for the independently ordered reference.
+            let start = source.find("@vertex fn vs_cloud(").expect("cloud vertex");
+            let end = start
+                + source[start..]
+                    .find("@fragment fn fs_cloud")
+                    .expect("cloud fragment");
+            source.replace_range(
+                start..end,
+                r#"
+@vertex fn vs_cloud(@location(0) quad: u32, @builtin(vertex_index) corner: u32) -> CloudOut {
+    let at = cloud_quad(quad, corner);
+    return CloudOut(globals.view_proj * vec4(world_warp_point(at.position), 1.0),
+        cloud.colors[at.light], length(at.position));
+}
+"#,
+            );
+        }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
-            source: wgpu::ShaderSource::Wgsl(entity_shader().into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let format = wgpu::TextureFormat::Rgba8Unorm;
         let pipeline = entity_pipeline_factory(
@@ -144,6 +168,17 @@ impl Scene {
         result: &wgpu::Buffer,
         offset: u64,
     ) {
+        self.draw_with_near(encoder, clouds, None, result, offset);
+    }
+
+    fn draw_with_near(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        clouds: Stream<'_>,
+        near: Option<&crate::clouds::near::Near>,
+        result: &wgpu::Buffer,
+        offset: u64,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &self.target,
@@ -168,6 +203,9 @@ impl Scene {
         pass.set_bind_group(0, &self.world, &[]);
         pass.set_bind_group(1, &self.cloud, &[]);
         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        if let Some(near) = near {
+            near.draw(&mut pass);
+        }
         match clouds {
             Stream::Direct(instances, count) => {
                 pass.set_vertex_buffer(0, instances.slice(..));
@@ -194,6 +232,15 @@ impl Scene {
 /// The instances of vanilla's faces (`face_mask`, which the cloud parity harness checks) for the
 /// camera's own cell, over the cells of a mesh whose origin is `offset` from the camera.
 fn vanilla_instances(input: &Input<'_>, offset: [f32; 3], radius: i32) -> Vec<u32> {
+    reference_instances(input, offset, radius, false)
+}
+
+fn reference_instances(
+    input: &Input<'_>,
+    offset: [f32; 3],
+    radius: i32,
+    camera_ring: bool,
+) -> Vec<u32> {
     let (w, h, filled) = input.texture;
     let camera = [offset[0], offset[2]].map(|o| (-o / 12.).floor() as i32);
     // The camera's drift and place put the origin at these cells of the texture.
@@ -208,13 +255,25 @@ fn vanilla_instances(input: &Input<'_>, offset: [f32; 3], radius: i32) -> Vec<u3
         filled[(z.rem_euclid(*h as i32) * *w as i32 + x.rem_euclid(*w as i32)) as usize]
     };
     let mut out = Vec::new();
-    for (x, z) in crate::clouds::cells(radius).filter(|&(x, z)| filled(x, z)) {
+    for (rx, rz) in crate::clouds::cells(radius) {
+        let (x, z) = if camera_ring {
+            (rx + camera[0], rz + camera[1])
+        } else {
+            (rx, rz)
+        };
+        if !filled(x, z) {
+            continue;
+        }
         let empty = [(0, -1), (0, 1), (-1, 0), (1, 0)].map(|(i, j)| !filled(x + i, z + j));
         // The outer faces for the camera's cell; the inward ones, which those hide, where the
         // mesh has them.
         let outer = crate::clouds::face_mask(x - camera[0], z - camera[1], offset[1], empty);
         let inward = crate::clouds::face_mask(x, z, offset[1], empty);
-        let mask = outer & 63 | inward & !63;
+        let mask = if camera_ring {
+            outer
+        } else {
+            outer & 63 | inward & !63
+        };
         for (direction, inward) in crate::clouds::faces(mask) {
             let face = match direction {
                 _ if inward => 6 + direction,
@@ -513,5 +572,189 @@ fn indirect_clouds_match_submitted_rings_and_pixels() {
         let (expected, actual) = pixels.split_at(PIXELS as usize);
         assert_eq!(expected.iter().any(|&v| v != 0), count != 0);
         assert!(expected == actual, "pixels differ at {x},{y}, fast={fast}");
+    }
+}
+
+/// Draw the real Classic pipeline with translucency, against independently ordered vanilla
+/// faces and a vertex entry that does not hide any inward faces.
+#[test]
+fn translucent_clouds_follow_the_camera_ring_inside_and_near_the_layer() {
+    let _gpu = test_gpu::lock();
+    let Some((adapter, device, queue)) = test_gpu::optional_device() else {
+        return;
+    };
+    let computes = test_gpu::require_support(
+        crate::clouds::gpu::supported(&adapter, &device),
+        "cloud compute and indirect drawing",
+    );
+    let queue = submit::Queue::new(queue, false);
+    let mut uploads = upload::Uploads::new(&device);
+    let scene = Scene::new(&device);
+    let reference_scene = Scene::with_reference(&device, true);
+    let random = (
+        16,
+        16,
+        (0..256).map(|i| (i * 7 + i / 16 * 3) % 5 < 3).collect(),
+    );
+    // Three filled cells ending immediately before the camera's cell, the reported
+    // above-layer case in #32783. Also check its reflection below the layer.
+    let line = (
+        16,
+        16,
+        (0..256)
+            .map(|i| i % 16 == 8 && (8..=10).contains(&(i / 16)))
+            .collect(),
+    );
+    let buffer = |size, usage| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    };
+    let result = buffer(2 * PIXELS, wgpu::BufferUsages::MAP_READ);
+    for gpu in [false, true] {
+        if gpu && !computes {
+            continue;
+        }
+        let range = if gpu { 64 } else { 4 };
+        let height = f64::from(CLOUD_HEIGHT);
+        for (texture, x, y, z, line_case) in [
+            (&random, 13., height + 2., 13., false),
+            (&random, 25., height + 2., 37., false),
+            (&random, 37., height + 1., 41., false),
+            (&random, 43., height + 3., 25., false),
+            (&random, 25., height + 4.01, 37., false),
+            (&random, 43., height - 0.01, 25., false),
+            (&line, 6., height + 4.1, 42., true),
+            (&line, 6., height - 0.1, 42., true),
+        ] {
+            let input = |x, z| Input {
+                texture,
+                uv: [0.5; 2],
+                camera: glam::DVec3::new(96. + x, y, 96. + z - 3.96),
+                height: CLOUD_HEIGHT,
+                time: 0,
+                partial_tick: 0.,
+                range,
+                fast: false,
+                color: [0.86, 0.72, 0.94, 0.6],
+            };
+            let camera = input(x, z);
+            let mut cpu = Rebuild::default();
+            let mut mesh = Mesh::default();
+            let mut vertices = None;
+            let mut instances = buffer(4, wgpu::BufferUsages::VERTEX);
+            let mut computed = Rebuild::new(&adapter, &device, None);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let (count, mut uniform, draw) = if gpu {
+                let (uniform, draw) = computed
+                    .gpu
+                    .prepare(&device, &mut encoder, &mut uploads, None, &camera)
+                    .expect("GPU build");
+                (0, uniform, Some(draw))
+            } else {
+                let mut prepare = |input: &Input<'_>| {
+                    cpu.prepare(
+                        Target {
+                            mesh: &mut mesh,
+                            instances: &mut instances,
+                            vertices: &mut vertices,
+                        },
+                        &device,
+                        &queue,
+                        input,
+                        false,
+                    )
+                    .unwrap()
+                };
+                prepare(&input(1., 1.));
+                let (count, uniform) = prepare(&camera);
+                (count, uniform, None)
+            };
+            let mut near = crate::clouds::near::Near::default();
+            near.prepare(
+                &device,
+                &mut encoder,
+                &mut uploads,
+                &camera,
+                &mut uniform,
+                true,
+            )
+            .expect("near cloud list");
+            let expected = reference_instances(
+                &camera,
+                uniform.offset(),
+                crate::clouds::radius_cells(range) + 6,
+                true,
+            );
+            let vanilla = buffer(expected.len() as u64 * 4, wgpu::BufferUsages::VERTEX);
+            uploads.buffer(&mut encoder, &vanilla, 0, bytemuck::cast_slice(&expected));
+            for target in [&scene, &reference_scene] {
+                uploads.buffer(&mut encoder, &target.info, 0, bytemuck::bytes_of(&uniform));
+            }
+            uploads.finish(&encoder);
+            queue.submit([encoder.finish()]);
+            let looks = if !line_case {
+                [
+                    [1., 0.],
+                    [-1., 0.],
+                    [0., 1.],
+                    [0., -1.],
+                    [1., 1.],
+                    [1., -1.],
+                    [-1., 1.],
+                    [-1., -1.],
+                ]
+                .map(|[x, z]| Vec3::new(x, if y > height + 4. { -0.04 } else { 0.04 }, z))
+                .to_vec()
+            } else {
+                let d = if y > height { -1. } else { 1. };
+                vec![
+                    Vec3::new(0., d * 0.04, -1.),
+                    Vec3::new(0.15, d * 0.05, -1.),
+                    Vec3::new(-0.15, d * 0.05, -1.),
+                    Vec3::new(0., d * 0.15, -1.),
+                ]
+            };
+            for look in looks {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                for target in [&scene, &reference_scene] {
+                    target.view(&mut uploads, &mut encoder, look, (16 * range) as f32);
+                }
+                let actual = match &draw {
+                    Some(draw) => Stream::Indirect(draw),
+                    None => Stream::Direct(&instances, count),
+                };
+                scene.draw_with_near(&mut encoder, actual, Some(&near), &result, 0);
+                reference_scene.draw(
+                    &mut encoder,
+                    Stream::Direct(&vanilla, expected.len() as u32),
+                    &result,
+                    PIXELS,
+                );
+                uploads.finish(&encoder);
+                queue.submit([encoder.finish()]);
+                result
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                {
+                    let data = result.slice(..).get_mapped_range().unwrap();
+                    let (actual, vanilla) = data.split_at(PIXELS as usize);
+                    let (actual, actual_tail) = actual.as_chunks::<4>();
+                    let (vanilla, vanilla_tail) = vanilla.as_chunks::<4>();
+                    assert!(actual_tail.is_empty() && vanilla_tail.is_empty());
+                    assert!(vanilla.iter().any(|p| p[3] != 0));
+                    let differing = actual.iter().zip(vanilla).filter(|(a, b)| a != b).count();
+                    assert_eq!(
+                        differing, 0,
+                        "camera ({x},{y},{z}), look {look}, compute {gpu}"
+                    );
+                }
+                result.unmap();
+            }
+        }
     }
 }

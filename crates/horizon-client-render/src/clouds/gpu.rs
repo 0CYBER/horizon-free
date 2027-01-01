@@ -276,8 +276,8 @@ impl Builder {
             |cell: i64, size| (cell - i64::from(key.radius)).rem_euclid(i64::from(size)) as u32;
         let [first, last] = key.wall_cells();
         let params = [
-            start(key.cell_x, mask.w),
-            start(key.cell_z, mask.h),
+            start(key.cell_x + i64::from(key.sub_x), mask.w),
+            start(key.cell_z + i64::from(key.sub_z), mask.h),
             mask.w,
             mask.h,
             key.sub_x as u32,

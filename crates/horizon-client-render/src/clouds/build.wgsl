@@ -46,7 +46,7 @@ fn faces(pos: vec2<i32>) -> u32 {
     let bits = (mask[at >> 2u] >> (8u * (at & 3u))) & 255u;
     if bits == 0u { return 0u; }
     if params.planes == 0u { return 0x3000u; }
-    let rel = pos - params.sub;
+    let rel = pos;
     let sides = (u32(rel.y > params.walls.x) << 2u) | (u32(rel.y < params.walls.y) << 3u)
               | (u32(rel.x > params.walls.x) << 4u) | (u32(rel.x < params.walls.y) << 5u);
     return params.planes | (bits & sides) | select(0u, 0xfc0u, all(abs(rel) <= vec2(1i)));
@@ -105,7 +105,7 @@ fn emit(@builtin(global_invocation_id) id: vec3<u32>) {
     let record = cells[id.x];
     var visible = record & 0xffffu;
     if visible == 0u { return; }
-    let pos = vec2<u32>(cell(id.x));
+    let pos = vec2<u32>(cell(id.x) + params.sub);
     let packed = (pos.x << 18u) | ((pos.y & 0x3fffu) << 4u);
     var offset = command.groups[id.x / 128u] + (record >> 16u);
     while visible != 0u {

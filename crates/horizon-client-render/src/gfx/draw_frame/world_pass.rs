@@ -1652,6 +1652,7 @@ impl Renderer {
                 // stage blends commutatively; here off-screen sectors are
                 // clipped by the rasterizer instead.
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                self.cloud_rebuild.near.draw(&mut pass);
                 if let Some(draw) = &cloud_draw {
                     draw.draw(&mut pass);
                 } else {

@@ -53,11 +53,27 @@ impl Renderer {
                         .prepare(target, &self.device, &self.queue, input, pack_draws_clouds)
                         .map(|(quads, uniform)| (quads, uniform, None))
                 });
-                let Some((quads, uniform, indirect)) = prepared else {
+                let Some((quads, mut uniform, indirect)) = prepared else {
                     // The mesh is built again once there is room.
                     self.cloud_rebuild.forget();
                     return None;
                 };
+                if self
+                    .cloud_rebuild
+                    .near
+                    .prepare(
+                        &self.device,
+                        encoder,
+                        &mut self.uploads,
+                        input,
+                        &mut uniform,
+                        !oit && !pack_draws_clouds,
+                    )
+                    .is_none()
+                {
+                    self.cloud_rebuild.forget();
+                    return None;
+                }
                 self.uploads.buffer(
                     encoder,
                     &self.cloud_uniform,
