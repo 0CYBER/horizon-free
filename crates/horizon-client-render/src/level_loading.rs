@@ -332,6 +332,47 @@ impl ProgressTracker {
     }
 }
 
+/// `LoggingLevelLoadListener.forSingleplayer`'s clock: the time the load
+/// began, and when its progress is next logged; `None` once it closed.
+#[derive(Debug, Default)]
+enum LoadLog {
+    #[default]
+    Waiting,
+    Open {
+        start: Instant,
+        next: Instant,
+    },
+    Closed,
+}
+impl LoadLog {
+    /// The first stage starts the clock.
+    fn start(&mut self, now: Instant) {
+        if matches!(self, Self::Waiting) {
+            *self = Self::Open {
+                start: now,
+                next: now,
+            };
+        }
+    }
+    /// Whether `update` logs the progress: every 500 ms.
+    fn due(&mut self, now: Instant) -> bool {
+        match self {
+            Self::Open { next, .. } if now > *next => {
+                *next += Duration::from_millis(500);
+                true
+            }
+            _ => false,
+        }
+    }
+    /// The last stage closes the log: how long the load took.
+    fn close(&mut self, now: Instant) -> Option<u128> {
+        match std::mem::replace(self, Self::Closed) {
+            Self::Open { start, .. } => Some(now.duration_since(start).as_millis()),
+            _ => None,
+        }
+    }
+}
+
 /// The integrated server's side of `LevelLoadTracker`: what its
 /// `LevelLoadListener` reported (`serverProgress`, `hasProgress`) and the
 /// chunk status map around the load focus (`ChunkLoadStatusView`), which the
@@ -339,6 +380,7 @@ impl ProgressTracker {
 #[derive(Debug, Default)]
 pub struct ServerLoadView {
     tracker: std::sync::Mutex<ProgressTracker>,
+    log: std::sync::Mutex<LoadLog>,
     /// `serverStage != null`.
     has_progress: std::sync::atomic::AtomicBool,
     /// `statusView.get(x, z)` for x and z in `0..=2 * STATUS_RADIUS`.
@@ -347,10 +389,16 @@ pub struct ServerLoadView {
 impl ServerLoadView {
     /// `LevelLoadListener.start`.
     pub fn start(&self, stage: Stage, total_chunks: usize) {
-        // `LoggingLevelLoadListener.start` announces the global-spawn stage
-        // in the log; the tracker ignores the stage, so progress is unmoved.
-        if stage == Stage::PrepareGlobalSpawn {
-            log::info!("Selecting global world spawn...");
+        // `LoggingLevelLoadListener.start` announces the stages in the log; the
+        // tracker ignores the global spawn's, so progress is unmoved. The
+        // persistent chunks aren't announced: no caller knows their count.
+        Self::lock(&self.log).start(Instant::now());
+        match stage {
+            Stage::PrepareGlobalSpawn => log::info!("Selecting global world spawn..."),
+            Stage::LoadPlayerChunks => {
+                log::info!("Loading {total_chunks} chunks for player spawn...");
+            }
+            _ => {}
         }
         Self::lock(&self.tracker).start(stage, total_chunks);
         // `serverStage = stage`, whatever the stage.
@@ -359,11 +407,26 @@ impl ServerLoadView {
     }
     /// `LevelLoadListener.update`.
     pub fn update(&self, stage: Stage, current: usize, total: usize) {
-        Self::lock(&self.tracker).update(stage, current, total);
+        let progress = {
+            let mut tracker = Self::lock(&self.tracker);
+            tracker.update(stage, current, total);
+            tracker.progress
+        };
+        if Self::lock(&self.log).due(Instant::now()) {
+            let percent = (progress * 100.0).floor() as i32;
+            let line =
+                Text::translate("menu.preparingSpawn", &[Text::literal(percent.to_string())]);
+            log::info!("{}", line.plain());
+        }
     }
     /// `LevelLoadListener.finish`.
     pub fn finish(&self, stage: Stage) {
         Self::lock(&self.tracker).finish(stage);
+        if stage == Stage::LoadPlayerChunks
+            && let Some(ms) = Self::lock(&self.log).close(Instant::now())
+        {
+            log::info!("Time elapsed: {ms} ms");
+        }
     }
     /// `LevelLoadTracker.hasProgress`.
     pub fn has_progress(&self) -> bool {
@@ -1830,6 +1893,33 @@ mod tracker_tests {
         );
         assert!(view.has_progress());
         assert_eq!(view.server_progress(), 0.0);
+    }
+
+    /// `LoggingLevelLoadListener`: the player's chunks are announced, the
+    /// progress is logged at most every 500 ms, and the time closes the log.
+    #[test]
+    fn a_world_load_logs_its_progress_and_its_time() {
+        let view = ServerLoadView::default();
+        let ((), logs) = crate::test_log::capture(|| {
+            view.start(Stage::LoadInitialChunks, 0);
+            view.start(Stage::LoadPlayerChunks, PLAYER_CHUNKS);
+            view.finish(Stage::LoadPlayerChunks);
+            view.finish(Stage::LoadPlayerChunks);
+        });
+        assert_eq!(logs[0], "Loading 49 chunks for player spawn...");
+        assert!(logs[1].starts_with("Time elapsed: "), "{logs:?}");
+        assert_eq!(logs.len(), 2, "{logs:?}");
+
+        let begin = Instant::now();
+        let at = |ms| begin + Duration::from_millis(ms);
+        let mut log = LoadLog::default();
+        assert!(!log.due(at(0)));
+        log.start(at(0));
+        log.start(at(300));
+        let due = [0, 1, 400, 501, 900, 1001].map(|ms| log.due(at(ms)));
+        assert_eq!(due, [false, true, false, true, false, true]);
+        assert_eq!(log.close(at(1200)), Some(1200));
+        assert!(!log.due(at(9000)));
     }
 
     #[test]
