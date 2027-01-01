@@ -2,10 +2,15 @@ use crate::game::commands::items::Slot;
 use crate::game::{Audio, Game, Options, Progress, Settings, load_resources};
 
 fn with_game(check: impl FnOnce(&mut Game<'_>)) {
+    with_float_providers(&[], check);
+}
+
+/// A game with these `context_float_provider`s in place of vanilla's.
+fn with_float_providers(floats: &[(&str, &str)], check: impl FnOnce(&mut Game<'_>)) {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
     let scratch = tempfile::tempdir().unwrap();
     let settings = Settings::default();
-    let loaded = load_resources(
+    let mut loaded = load_resources(
         horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
         Vec::new(),
         None,
@@ -18,6 +23,16 @@ fn with_game(check: impl FnOnce(&mut Game<'_>)) {
         &mut |_, _| unreachable!(),
     )
     .unwrap();
+    if !floats.is_empty() {
+        let dir = scratch.path().join("data/minecraft/context_float_provider");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, provider) in floats {
+            std::fs::write(dir.join(format!("{name}.json")), provider).unwrap();
+        }
+        let resources = std::sync::Arc::get_mut(&mut loaded.resources).unwrap();
+        resources.rest.get_mut().unwrap().providers =
+            horizon_client::providers::Providers::load(scratch.path());
+    }
     let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
     options.resources = root.clone();
     options.game_dir = Some(scratch.path().to_path_buf());
@@ -111,7 +126,8 @@ fn item_modify_reads_binomial_counts_and_types_without_a_namespace() {
 }
 
 /// `LimitCount` and `SetItemDamageFunction` take any number provider, and one that divides by zero
-/// reads as 0. A bound Horizon can't evaluate keeps the stack.
+/// reads as 0, as does a storage that holds none. `Mth.nextFloat` takes the minimum of a range that
+/// runs backwards.
 #[test]
 #[ignore = "daily"]
 fn item_modify_limits_and_damages_by_number_providers() {
@@ -125,7 +141,8 @@ fn item_modify_limits_and_damages_by_number_providers() {
     );
     let limit = |limit: &str| format!(r#"{{type:"minecraft:limit_count",limit:{limit}}}"#);
     let damage = |damage: &str| format!(r#"{{type:"minecraft:set_damage",damage:{damage}}}"#);
-    with_game(|game| {
+    let backwards = r#"{"type":"uniform","min":0.5,"max":-99.0}"#;
+    with_float_providers(&[("backwards", backwards)], |game| {
         assert!(game.run_command("setblock 4 200 4 chest"));
         for (item, modifier, expected) in [
             ("stone 10", limit("{max:3}"), (3, 0)),
@@ -141,7 +158,7 @@ fn item_modify_limits_and_damages_by_number_providers() {
                 (3, 0),
             ),
             ("stone 10", limit(&format!("{{max:{zero}}}")), (0, 0)),
-            ("stone 10", limit(&format!("{{max:{stored}}}")), (10, 0)),
+            ("stone 10", limit(&format!("{{max:{stored}}}")), (0, 0)),
             ("iron_sword", damage("0.5"), (1, 125)),
             ("iron_sword", damage(half), (1, 125)),
             (
@@ -149,6 +166,8 @@ fn item_modify_limits_and_damages_by_number_providers() {
                 damage(&format!(r#"{{type:"uniform",min:{half},max:{half}}}"#)),
                 (1, 125),
             ),
+            ("iron_sword", damage(backwards), (1, 125)),
+            ("iron_sword", damage(r#""backwards""#), (1, 125)),
             (
                 "iron_sword",
                 damage(r#"{type:"minecraft:mul",inputs:[0.5,1.0]}"#),
@@ -177,6 +196,76 @@ fn item_modify_limits_and_damages_by_number_providers() {
         assert!(!game.run_command(&format!("item modify block 4 200 4 container.0 {untyped}")));
         let kept = game.slot_get(&Slot::Block([4, 200, 4], 0)).unwrap();
         assert_eq!((kept.count, kept.damage), (1, 0));
+    });
+}
+
+/// `StoredNumberAccess.getNumericTag`: a path that finds one number reads it, through
+/// `Number.intValue` or `floatValue`; anything else is the fallback.
+#[test]
+#[ignore = "daily"]
+fn item_modify_reads_numbers_from_command_storage() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 4 200 4 chest"));
+        assert!(game.run_command(
+            r#"data merge storage test:numbers {a:4,d:3.9d,half:0.5f,text:"9",many:[1,2]}"#
+        ));
+        let stored = |path: &str| {
+            format!(r#"{{type:"storage",storage:"test:numbers",path:"{path}",fallback:6}}"#)
+        };
+        let count = |n: &str| format!(r#"{{type:"set_count",count:{n}}}"#);
+        for (item, modifier, expected) in [
+            ("stone", count(&stored("a")), (4, 0)),
+            ("stone", count(&stored("d")), (3, 0)),
+            ("stone", count(&stored("text")), (6, 0)),
+            ("stone", count(&stored("many[]")), (6, 0)),
+            ("stone", count(&stored("unset")), (6, 0)),
+            // `NbtPathArgument` reads up to a space.
+            ("stone", count(&stored("a b")), (4, 0)),
+            (
+                "stone 10",
+                format!(
+                    r#"{{type:"limit_count",limit:{{max:{{type:"add",inputs:[{},1]}}}}}}"#,
+                    stored("a")
+                ),
+                (5, 0),
+            ),
+            (
+                "iron_sword",
+                format!(r#"{{type:"set_damage",damage:{}}}"#, stored("half")),
+                (1, 125),
+            ),
+        ] {
+            assert!(game.run_command(&format!(
+                "item replace block 4 200 4 container.0 with minecraft:{item}"
+            )));
+            assert!(game.run_command(&format!("item modify block 4 200 4 container.0 {modifier}")));
+            let found = game
+                .slot_get(&Slot::Block([4, 200, 4], 0))
+                .map(|s| (s.count, s.damage));
+            assert_eq!(found, Some(expected), "{modifier}");
+        }
+        // `StoredNumberAccess.MAP_CODEC` needs both fields, and a path that parses.
+        for fields in [
+            r#"storage:"test:numbers""#,
+            r#"path:"a""#,
+            r#"storage:"test:numbers",path:"a..b""#,
+            r#"storage:"Not An Id",path:"a""#,
+        ] {
+            let modifier = count(&format!(r#"{{type:"storage",{fields}}}"#));
+            assert!(
+                !game.run_command(&format!("item modify block 4 200 4 container.0 {modifier}")),
+                "{modifier}"
+            );
+        }
+        assert!(game.run_command(&format!(
+            r#"item modify block 4 200 4 container.0 {{type:"set_enchantments",enchantments:{{"minecraft:unbreaking":{}}}}}"#,
+            stored("d")
+        )));
+        let sword = game.slot_get(&Slot::Block([4, 200, 4], 0)).unwrap();
+        assert_eq!(
+            sword.crafting_enchantments(),
+            [("minecraft:unbreaking".into(), 3)]
+        );
     });
 }
 

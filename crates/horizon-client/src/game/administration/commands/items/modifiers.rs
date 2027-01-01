@@ -211,6 +211,59 @@ impl Game<'_> {
             self.apply_item_modifier(modifier, Some(stack), rng, this, origin, 0)
         })
     }
+    /// A modifier's number provider with every `StorageValue` in it read from the
+    /// command storage (`StoredNumberAccess.getNumericTag`): the one number its path
+    /// finds, else its fallback, 0 without one.
+    fn read_stored_numbers(&self, v: &serde_json::Value, int: bool) -> serde_json::Value {
+        use horizon_core::identifier::full;
+        use serde_json::Value;
+        match v {
+            Value::String(id) => horizon_world::loot::number_math::named(id, int, |v| {
+                self.read_stored_numbers(v, int)
+            })
+            .unwrap_or_else(|| v.clone()),
+            Value::Array(list) => list
+                .iter()
+                .map(|v| self.read_stored_numbers(v, int))
+                .collect(),
+            Value::Object(o) => {
+                let kind = full(v["type"].as_str().unwrap_or(""));
+                if kind == "minecraft:storage" {
+                    let stored = v["path"]
+                        .as_str()
+                        .and_then(|path| horizon_client::nbt_path::NbtPath::parse_prefix(path).ok())
+                        .zip(v["storage"].as_str())
+                        .and_then(|((path, _), id)| path.get(&self.score.storage.get(&full(id))).ok());
+                    return match stored.as_deref() {
+                        Some([tag]) => boxed_number(tag, int),
+                        _ => None,
+                    }
+                    .or_else(|| Some(self.read_stored_numbers(o.get("fallback")?, int)))
+                    .unwrap_or(Value::from(0));
+                }
+                let child = |(key, v): (&String, &Value)| {
+                    let v = match (key.as_str(), &*kind) {
+                        ("input", "minecraft:from_float") | ("p", "minecraft:binomial") => {
+                            self.read_stored_numbers(v, false)
+                        }
+                        ("input", "minecraft:from_int") | ("n", "minecraft:binomial") => {
+                            self.read_stored_numbers(v, true)
+                        }
+                        (
+                            "input" | "inputs" | "left" | "right" | "base" | "exponent" | "min"
+                            | "max" | "on_true" | "on_false" | "cases" | "value" | "default"
+                            | "distribution" | "data" | "fallback",
+                            _,
+                        ) => self.read_stored_numbers(v, int),
+                        _ => v.clone(),
+                    };
+                    (key.clone(), v)
+                };
+                Value::Object(o.iter().map(child).collect())
+            }
+            _ => v.clone(),
+        }
+    }
     /// One item modifier (a typed object, a list or a datapack reference)
     /// applied to a stack; `None` when the stack ends up empty.
     fn apply_item_modifier(
@@ -273,7 +326,7 @@ impl Game<'_> {
                     }
                     "minecraft:set_count" => {
                         let Some(n) = horizon_items::items::int_provider_with(
-                            &m["count"],
+                            &self.read_stored_numbers(&m["count"], true),
                             rng,
                             |condition| self.conditions_hold(condition, this, origin),
                         ) else {
@@ -296,7 +349,7 @@ impl Game<'_> {
                     "minecraft:limit_count" => {
                         let mut known = true;
                         let count = horizon_world::loot::limited_count(
-                            &m["limit"],
+                            &self.read_stored_numbers(&m["limit"], true),
                             stack.count as i32,
                             |bound| {
                                 horizon_items::items::int_provider_with(bound, rng, |condition| {
@@ -321,11 +374,12 @@ impl Game<'_> {
                             .get(&stack.item)
                             .map_or(0, |i| i.max_damage);
                         if max > 0 {
-                            let damage = &m["damage"];
+                            let damage = &self.read_stored_numbers(&m["damage"], false);
                             let f = if let Some(f) = damage.as_f64() {
                                 f as f32
                             } else if let (Some(lo), Some(hi)) =
                                 (damage["min"].as_f64(), damage["max"].as_f64())
+                                && lo < hi
                             {
                                 lo as f32 + rng.next_float() * (hi as f32 - lo as f32)
                             } else {
@@ -385,7 +439,7 @@ impl Game<'_> {
                             .flatten()
                             .filter_map(|(id, provider)| {
                                 let provided = horizon_items::items::int_provider_with(
-                                    provider,
+                                    &self.read_stored_numbers(provider, true),
                                     rng,
                                     |condition| self.conditions_hold(condition, this, origin),
                                 )?;
@@ -600,6 +654,20 @@ impl Game<'_> {
                 )
             })
     }
+}
+
+/// `NumericTag.box`, then the `Number.intValue` or `Number.floatValue` a provider takes from it.
+fn boxed_number(tag: &Tag, int: bool) -> Option<serde_json::Value> {
+    let (whole, real) = match tag {
+        Tag::Byte(v) => (i32::from(*v), f32::from(*v)),
+        Tag::Short(v) => (i32::from(*v), f32::from(*v)),
+        Tag::Int(v) => (*v, *v as f32),
+        Tag::Long(v) => (*v as i32, *v as f32),
+        Tag::Float(v) => (f32::from_bits(*v) as i32, f32::from_bits(*v)),
+        Tag::Double(v) => (f64::from_bits(*v) as i32, f64::from_bits(*v) as f32),
+        _ => return None,
+    };
+    Some(if int { whole.into() } else { real.into() })
 }
 
 /// Edit a stack's components as their saved compound.

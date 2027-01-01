@@ -1,9 +1,10 @@
 //! Context number providers. Typed holders carry their own numeric type, so
 //! a float attribute inside `from_float` can supply an int, but a bare one
 //! inside an int sum cannot.
+use super::super::args::parse_nbt_path;
 use super::{
-    Compound, Registries, Tag, as_string, dispatched_type, either, get, identifier_read_error,
-    is_number, no_key, not_list, parse_identifier, require,
+    Compound, Reader, Registries, Tag, as_string, dispatched_type, either, get,
+    identifier_read_error, is_number, no_key, not_list, parse_identifier, require,
 };
 
 /// DataFixerUpper keeps partial results from lists and optional fields.
@@ -79,6 +80,23 @@ fn condition(t: Option<&Tag>, reg: &Registries) -> Result<(), String> {
         super::decode("minecraft:predicate", c, reg)?;
     }
     Ok(())
+}
+
+/// `NbtPath.CODEC`: the path up to a space, as the command argument reads it.
+fn stored_path(map: &Compound, t: &Tag) -> Result<(), String> {
+    let raw = get(map, "path").ok_or_else(|| no_key("path", t))?;
+    let path = as_string(raw).ok_or_else(|| "Not a string".to_owned())?;
+    parse_nbt_path(&mut Reader::new(&path))
+        .map_err(|e| format!("Failed to parse path {path}: {}", e.with_context().plain()))
+}
+
+/// `StoredNumberAccess`'s `storage`, an `Identifier.CODEC`.
+fn storage_id(map: &Compound, t: &Tag) -> Result<(), String> {
+    let raw = get(map, "storage").ok_or_else(|| no_key("storage", t))?;
+    let name = as_string(raw).ok_or_else(|| "Not a string".to_owned())?;
+    parse_identifier(&name)
+        .map(drop)
+        .ok_or_else(|| identifier_read_error(&name))
 }
 
 /// Required fields in DFU's error order (the reverse of the record's).
@@ -164,6 +182,14 @@ fn provider_fields(
         "score" | "storage" => {
             if kind == "score" {
                 require(map, t, &["score", "target"])?;
+            } else {
+                let errors: Vec<_> = [stored_path(map, t), storage_id(map, t)]
+                    .into_iter()
+                    .filter_map(Result::err)
+                    .collect();
+                if !errors.is_empty() {
+                    return Err(errors.join("; ").into());
+                }
             }
             child("fallback", int).map_err(Problem::partial)?;
         }

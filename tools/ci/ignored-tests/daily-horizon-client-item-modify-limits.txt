@@ -1,1 +1,2 @@
 horizon-client game::commands::terrain_cmds::loot_slot_tests::item_modify_limits_and_damages_by_number_providers lib daily resources
+horizon-client game::commands::terrain_cmds::loot_slot_tests::item_modify_reads_numbers_from_command_storage lib daily resources
