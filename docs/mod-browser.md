@@ -205,7 +205,7 @@ same name the player put there is never overwritten.
 From a terminal (or an agent):
 
 ```sh
-horizon-launcher mods search faithful                 # --kind mod|modpack|resource|shader, --everything, --source
+horizon-launcher mods search faithful                 # --kind mod|modpack|resource|shader|datapack, --everything, --source
 horizon-launcher mods check macaws-fences-and-walls   # a Java mod's verdict, what ports and what doesn't (--json)
 horizon-launcher mods install faithful-32x            # id or slug; a Java mod is ported, a modpack imported and ported
 horizon-launcher mods list                            # --json
