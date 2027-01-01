@@ -1,0 +1,3 @@
+horizon-client game::creatures::projectile_nbt_predicate_tests::wind_and_water_kills_keep_the_direct_projectiles_compound lib daily resources
+horizon-client game::potions::potion_contents_tests::water_teleports_an_invulnerable_enderman_only_for_a_creative_thrower lib daily resources
+horizon-client game::trident::tests::a_trident_only_bypasses_invulnerability_for_its_creative_owner lib daily resources

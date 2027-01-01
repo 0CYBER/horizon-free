@@ -272,15 +272,17 @@ impl Game<'_> {
             self.keys.held(Action::Sneak) || self.keys.raw(&winit::keyboard::KeyCode::ShiftRight);
         let held_damage = held.as_ref().map_or(0, |h| h.damage as i32);
         let held_extra = held.as_ref().and_then(|h| h.extra.clone());
-        let shear_place = (shears && self.mobs[index].species() == Species::Sheep).then(|| {
+        let species = self.mobs[index].species();
+        let shear_place = (shears && species == Species::Sheep).then(|| {
             let at = self.mobs[index].position;
             self.loot_place_at([at.x, at.y, at.z], None)
         });
+        let cookie_attack = (species == Species::Parrot && parrot_poisonous)
+            .then(|| self.attack_of_who(Some(horizon_client::mobs::Who::Player)));
         let m = &mut self.mobs[index];
         if !m.alive() {
             return Ok(false);
         }
-        let species = m.species();
         let center = m.center();
         let mut equipped = false;
         let mut consume = false;
@@ -628,20 +630,13 @@ impl Game<'_> {
             }
             // Parrot.mobInteract: #parrot_poisonous_food (a cookie) poisons the
             // parrot for 45 s and then hurts it with a player attack of
-            // Float.MAX_VALUE, which an invulnerable one shrugs off.
-            Species::Parrot
-                if self
-                    .res
-                    .items()
-                    .item_tags
-                    .get("minecraft:parrot_poisonous_food")
-                    .is_some_and(|t| t.contains(&*item)) =>
-            {
+            // Float.MAX_VALUE from the feeder.
+            Species::Parrot if let Some(attack) = &cookie_attack => {
                 fed = true;
                 m.add_effect("minecraft:poison", 900, 0);
                 let id = m.id;
                 let hurt = m.damage(
-                    crate::game::entity::damage_level_of!(self),
+                    crate::game::entity::damage_level_of!(self, attack),
                     f32::MAX,
                     horizon_client::mobs::Damage::player(player_at.unwrap_or(center)),
                 );

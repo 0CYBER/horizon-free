@@ -534,7 +534,7 @@ impl Game<'_> {
         conn: u32,
         damage: f32,
         owner: Option<Who>,
-        mut attack: horizon_client::health::Attack,
+        attack: horizon_client::health::Attack,
     ) {
         // `damageSources().trident(this, owner)`: a mob that threw it is the causing
         // entity; with no owner there is none, so the attack is nobody's.
@@ -542,12 +542,6 @@ impl Game<'_> {
             Some(Who::Mob(id)) if self.mobs.iter().any(|m| m.id == id) => Some(id),
             _ => None,
         };
-        if owner.is_none() {
-            attack.attacker = 0;
-            attack.living_cause = None;
-            attack.player_uuid = None;
-            attack.held = [None, None];
-        }
         let Some(host) = self.lan.as_ref() else {
             return;
         };
@@ -1309,7 +1303,15 @@ impl Game<'_> {
                         // damage and statistics still belong to that player.
                         let thrower = owner.map(|_| Who::Player).or(owner_who);
                         let aim = self.attacker_aim(thrower);
-                        let mut attack = self.attack_of(attacker as i32);
+                        // Resolve the owner after the impact hook. A dispenser's trident
+                        // has no living attacker, even when a creative player is in place.
+                        let mut attack = match owner_who {
+                            Some(_) => self.attack_of_who(owner_who),
+                            None => Default::default(),
+                        };
+                        if let Some(player) = owner {
+                            attack.creative_player = player.creative;
+                        }
                         attack.projectile = Some(t.id as i32);
                         attack.projectile_entity = Some((
                             "minecraft:trident",
@@ -2211,6 +2213,36 @@ mod tests {
             );
             assert_eq!(game.mobs[1].fire_ticks, 80, "4 seconds of fire");
             let _ = std::fs::remove_dir_all(root);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_trident_only_bypasses_invulnerability_for_its_creative_owner() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            let mut player = PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap();
+            player.entity_id = 41;
+            game.player = Some(player);
+            game.creative = true;
+            game.level.player_uuid = Some([0, 0, 0, 41]);
+            game.tickets.update(None);
+            let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            for (owner, health) in [(None, 10.0), (game.level.player_uuid, 2.0)] {
+                let mut pig = Mob::new(42, kind.clone(), Vec3::new(2.5, 64.0, 2.5), 0.0);
+                pig.invulnerable_flag = true;
+                game.mobs.push(pig);
+                let mut shot =
+                    super::ThrownTrident::remote(43, Vec3::new(1.5, 64.5, 2.5), 0.0, 0.0);
+                shot.velocity = Vec3::new(1.0, 0.0, 0.0);
+                shot.owner_uuid = owner;
+                game.tridents.push(shot);
+                game.tick_tridents();
+                assert!(game.tridents.pop().unwrap().dealt_damage, "the trident hit");
+                assert_eq!(game.mobs.pop().unwrap().health, health, "owner {owner:?}");
+            }
         });
     }
 

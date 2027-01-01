@@ -143,7 +143,13 @@ impl Game<'_> {
     /// (`Enderman.hurtServer`); one in `#extinguishes_entities` puts out
     /// those that burn; one in `#rehydrates_axolotls` refills the air of
     /// the axolotls in the box.
-    pub(super) fn affect_entities_around(&mut self, stack: &ItemStack, at: Vec3, by_player: bool) {
+    pub(super) fn affect_entities_around(
+        &mut self,
+        stack: &ItemStack,
+        at: Vec3,
+        by_player: bool,
+        attack: &horizon_client::health::Attack,
+    ) {
         let hurts = self.potion_in_tag(stack, "minecraft:hurts_water_sensitive_entities");
         let extinguishes = self.potion_in_tag(stack, "minecraft:extinguishes_entities");
         // The potion's box is 0.25 wide and high.
@@ -159,6 +165,13 @@ impl Game<'_> {
         if hurts || extinguishes {
             let source =
                 Damage::indirect_magic(by_player.then_some(Who::Player), [at.x, at.y, at.z]);
+            let direct = match attack.projectile_entity {
+                Some((kind, _)) => kind,
+                None if &*stack.item == "minecraft:lingering_potion" => {
+                    "minecraft:lingering_potion"
+                }
+                None => "minecraft:splash_potion",
+            };
             for m in self.mobs.iter_mut().filter(|m| !m.removed) {
                 // WATER_SENSITIVE_OR_ON_FIRE.
                 let sensitive = m.kind.flags.water_sensitive;
@@ -169,23 +182,23 @@ impl Game<'_> {
                     continue;
                 }
                 if hurts && sensitive {
-                    let invulnerable = m.invulnerable_flag;
-                    m.damage(
-                        crate::game::entity::damage_level_of!(self, scoped),
+                    let hurt = m.damage_by(
+                        crate::game::entity::damage_level_of!(self, attack),
                         1.0,
                         source,
+                        direct,
                     );
-                    // `Enderman.hurtServer` for a thrown potion: the hit is
-                    // `Enderman.hurtWithCleanWater`, then
-                    // `Enderman.repeatedlyTryToTeleport`, which does nothing
-                    // while it rides or once it is dead (`teleport` needs
-                    // `isAlive`) and which the AI step runs.
-                    if m.species() == Species::Enderman
-                        && !invulnerable
-                        && m.alive()
-                        && !m.extra.passenger
+                    if hurt
+                        && by_player
+                        && let Some(uuid) = attack.player_uuid
                     {
-                        m.extra.counter2 = 64;
+                        m.ai.name_player_hit(uuid);
+                        self.last_hurt_by_player.insert(
+                            m.id,
+                            super::combat::PlayerCredit(
+                                horizon_client::lan::playerdata::ints_uuid(uuid),
+                            ),
+                        );
                     }
                 }
                 if extinguishes && m.is_on_fire() && m.alive() {

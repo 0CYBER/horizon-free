@@ -358,10 +358,6 @@ pub struct Mob {
     /// direction and feet, which `SulfurCube.knockback` turns the launch by. Set by whoever deals
     /// the blow (`Game::attacker_aim`) and cleared once it is dealt.
     pub attacker_aim: Option<Aim>,
-    /// `DamageSource.isCreativePlayer()` of the blow being dealt: its causing entity is a
-    /// player in creative mode, whose hits `Entity.isInvulnerableToBase` lets through. Set by
-    /// whoever deals the blow (`Game::hurt_by_player`) and cleared once it is dealt.
-    pub creative_attacker: bool,
     /// The horizontal motion `(x, z)` of the projectile that is the direct entity of the blow
     /// being dealt (`Projectile.calculateHorizontalHurtKnockbackDirection`): the knock goes the
     /// way it was travelling. None for any other direct entity.
@@ -1018,7 +1014,6 @@ impl Mob {
             silent: false,
             invulnerable_flag: false,
             attacker_aim: None,
-            creative_attacker: false,
             projectile_motion: None,
             climbing: false,
             on_climbable: false,

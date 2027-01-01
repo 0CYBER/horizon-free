@@ -36,18 +36,20 @@ impl Mob {
         reflected: bool,
     ) -> bool {
         let bypasses = source.kind.bypasses_invulnerability();
-        let flagged = self.is_invulnerable_to(source);
+        let flagged = self.is_invulnerable_to(source, level.attack());
         let digging =
             self.species() == Species::Warden && warden::digging_or_emerging(self) && !bypasses;
+        // Ghasts check the raw flag even when a creative player caused the damage.
+        let ghast_flagged = self.is_invulnerable() && !bypasses;
         // Ghast's override can short-circuit the base predicate. Its final answer is still
         // the one observation for this attempt, including a reflected fireball.
         let vanilla = digging
-            || if self.species() == Species::Ghast && (flagged || reflected) {
-                self.removed || flagged
+            || if self.species() == Species::Ghast && (ghast_flagged || reflected) {
+                self.removed || ghast_flagged
             } else {
                 self.removed
                     || flagged
-                    || (source.is_fire() && self.kind.flags.fire_immune && !reflected)
+                    || self.immune_by_type(source, level.tags())
                     // LivingEntity.isInvulnerableTo: then EnchantmentHelper.isImmuneToDamage.
                     || level.tags().is_some_and(|items| {
                         let attack = level.attack();

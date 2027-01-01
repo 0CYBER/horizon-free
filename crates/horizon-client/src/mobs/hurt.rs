@@ -514,7 +514,7 @@ impl Mob {
         let cloud = self.species() == Species::Enderman
             && direct == "minecraft:area_effect_cloud"
             && !self.removed
-            && !self.is_invulnerable_to(&source);
+            && !self.is_invulnerable_to(&source, level.attack());
         let hurt = self.damage(level, amount, source);
         if cloud {
             enderman::teleport_chance(self, &source);

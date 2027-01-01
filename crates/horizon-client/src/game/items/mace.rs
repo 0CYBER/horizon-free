@@ -392,7 +392,6 @@ impl Game<'_> {
         let old_health = self.mobs[index].health;
         // The causing entity's aim, for what turns a blow by where it points
         // (`SulfurCube.knockback`).
-        self.mobs[index].creative_attacker = self.creative;
         self.mobs[index].attacker_aim = aim;
         let pending = swap_dealt_stats(&mut self.mobs[index], (0, 0));
         let id = self.mobs[index].id;
@@ -407,7 +406,6 @@ impl Game<'_> {
         let health_changed = self.mobs[index].health != old_health;
         let (resisted, absorbed) = swap_dealt_stats(&mut self.mobs[index], pending);
         self.mobs[index].attacker_aim = None;
-        self.mobs[index].creative_attacker = false;
         self.settle_creaking_hurt(id);
         // `Guardian.hurtServer`'s spikes answer the attacker inside the hurt,
         // before `super.hurtServer` returns: those hits land here, where

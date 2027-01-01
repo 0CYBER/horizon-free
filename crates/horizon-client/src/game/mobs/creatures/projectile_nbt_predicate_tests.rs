@@ -304,6 +304,47 @@ fn a_kill_by_arrow_tests_the_arrow_compound() {
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn wind_and_water_kills_keep_the_direct_projectiles_compound() {
+    let water = horizon_client::items::ItemStack::new("minecraft:splash_potion", 1)
+        .with_potion("minecraft:water");
+    for (shot, victim) in [
+        (ProjectileKind::WindCharge, "minecraft:pig"),
+        (ProjectileKind::potion(water), "minecraft:blaze"),
+    ] {
+        let criteria = r#"
+            "owned": {"trigger": "minecraft:player_killed_entity", "conditions": {"killing_blow":
+                {"direct_entity": {"minecraft:nbt": "{Owner:[I;0,0,0,1]}"}}}}"#;
+        with_criteria("splash-kill", criteria, |game| {
+            let at = Vec3::new(2.5, 64.0, 0.5);
+            let mut mob = Mob::new(
+                91,
+                game.res.mob_types().get(victim).unwrap().clone(),
+                at,
+                0.0,
+            );
+            mob.health = 1.0;
+            game.mobs.push(mob);
+            let mut p = Projectile::new(shot, at, Some(Who::Player));
+            p.id = 301;
+            p.owner_uuid = game.level.player_uuid;
+            game.projectile_hit(
+                &p,
+                Hit::Entity {
+                    who: Who::Mob(91),
+                    at,
+                },
+            )
+            .unwrap();
+            let dead = game.mobs.iter().find(|m| m.id == 91).unwrap().clone();
+            assert!(!dead.alive(), "{victim}");
+            game.mob_died(&dead);
+            assert!(game.adv.progress.has(ID, "owned"), "{victim}");
+        });
+    }
+}
+
 /// The compound belongs to the hit that is recorded: a crit arrow that only
 /// wounds, then a plain one that kills, and the killing blow is the plain one.
 #[test]

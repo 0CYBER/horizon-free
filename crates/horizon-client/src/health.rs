@@ -762,6 +762,9 @@ pub type Held = [Option<crate::items::ItemStack>; 2];
 pub struct Attack {
     /// The attacking entity's id, 0 for none.
     pub attacker: i32,
+    /// The attacker is a creative player (`DamageSource.isCreativePlayer`): its hits get past a
+    /// victim's `Invulnerable` flag.
+    pub creative_player: bool,
     /// The living cause resolved by the level for an explicit source.
     /// Unlike `player_uuid`, this also identifies guests and non-player mobs.
     pub living_cause: Option<crate::mobs::Who>,
@@ -800,6 +803,7 @@ pub struct Attack {
 /// The attack of a hit nobody started: environment damage, falls, a level built outside a hit.
 pub static NO_ATTACK: Attack = Attack {
     attacker: 0,
+    creative_player: false,
     living_cause: None,
     projectile: None,
     projectile_entity: None,

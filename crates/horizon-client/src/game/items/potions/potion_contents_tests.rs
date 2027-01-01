@@ -158,6 +158,62 @@ fn a_lingering_potion_of_custom_effects_makes_its_cloud() {
     );
 }
 
+#[test]
+#[ignore = "daily"]
+fn water_teleports_an_invulnerable_enderman_only_for_a_creative_thrower() {
+    let mut resources = None;
+    let mut game = player_game(&mut resources);
+    game.player.as_mut().unwrap().entity_id = 41;
+    let owner = PotionOwner {
+        player: true,
+        entity: 41,
+        ..Default::default()
+    };
+    let water = ItemStack::new("minecraft:splash_potion", 1).with_potion("minecraft:water");
+    let at = Vec3::new(0.0, 64.0, 0.0);
+    // Provide a landing surface below every possible teleport destination.
+    let stone = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:stone")
+        .unwrap();
+    for x in -2..2 {
+        for z in -2..2 {
+            game.world.chunks.insert(
+                (x, z),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(x, z)),
+            );
+        }
+    }
+    for x in -32..32 {
+        for z in -32..32 {
+            game.world.set(x, 30, z, stone).unwrap();
+        }
+    }
+    let kind = game
+        .res
+        .mob_types()
+        .get("minecraft:enderman")
+        .unwrap()
+        .clone();
+    for (creative, cooldown) in [(false, false), (true, false), (true, true)] {
+        game.creative = creative;
+        let mut mob = Mob::new(42, kind.clone(), at, 0.0);
+        mob.invulnerable_flag = true;
+        if cooldown {
+            mob.invulnerable = 20;
+            mob.last_hurt = 1.0;
+        }
+        game.mobs.push(mob);
+        game.splash(&water, at, Some(at), None, 3, &owner, true, Vec3::ZERO);
+        game.settle_hurt_teleports().unwrap();
+        let mob = game.mobs.pop().unwrap();
+        assert_eq!(mob.health, if creative && !cooldown { 39.0 } else { 40.0 });
+        assert_eq!(mob.position != at, creative, "cooldown {cooldown}");
+    }
+}
+
 /// `AbstractThrownPotion.affectEntitiesAround` with `Axolotl.rehydrate`:
 /// water refills an axolotl's air by 1800 once, not once per copy of the
 /// `#rehydrates_axolotls` check.

@@ -431,6 +431,14 @@ impl Damage {
                 | DamageKind::Wither
         )
     }
+    /// DamageTypeTags.IS_FALL
+    pub fn is_fall(&self) -> bool {
+        if let DamageKind::Named(named) = self.kind {
+            return named.has(NamedDamage::IS_FALL);
+        }
+        // `ender_pearl` is `DamageKind::Fall` too.
+        matches!(self.kind, DamageKind::Fall | DamageKind::Stalagmite)
+    }
     pub fn is_fire(&self) -> bool {
         if let DamageKind::Named(named) = self.kind {
             return named.has(NamedDamage::IS_FIRE);

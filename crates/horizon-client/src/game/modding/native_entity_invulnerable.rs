@@ -349,7 +349,7 @@ impl Game<'_> {
         ));
         // LivingEntity.isInvulnerableTo's EnchantmentHelper.isImmuneToDamage. A query only
         // reads the level, so a requirement's draw comes from a copy of its random.
-        let vanilla = mob.refuses_damage(&source)
+        let vanilla = mob.refuses_damage(&source, Some(world_items!(self)))
             || mob.immune_by_enchantment(
                 world_items!(self),
                 &source,

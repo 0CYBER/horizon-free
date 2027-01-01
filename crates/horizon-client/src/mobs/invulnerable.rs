@@ -2,7 +2,8 @@
 //! and the dead-or-removed guard every damage hook runs after (`LivingIncomingDamageEvent`);
 //! and what its enchantments make of a hit (`isImmuneToDamage`, `getDamageProtection`).
 use super::{Damage, Mob, Species, Who, gear};
-use crate::health::Attack;
+use crate::health::{Attack, NO_ATTACK};
+use crate::items::Items;
 use horizon_core::equipment_slot::EquipmentSlot;
 use horizon_items::equipment::SLOT_NAMES;
 
@@ -20,18 +21,23 @@ impl Mob {
     /// `Entity.isInvulnerableToBase`'s invulnerability term: `Invulnerable` or
     /// `invulnerable_time` left, which only #bypasses_invulnerability or a blow a creative
     /// player caused (`DamageSource.isCreativePlayer`) gets past.
-    pub fn is_invulnerable_to(&self, source: &Damage) -> bool {
-        self.is_invulnerable() && !self.creative_attacker && !source.kind.bypasses_invulnerability()
+    pub fn is_invulnerable_to(&self, source: &Damage, attack: &Attack) -> bool {
+        self.is_invulnerable() && !attack.creative_player && !source.kind.bypasses_invulnerability()
     }
-    /// `LivingEntity.isInvulnerableTo` and dead or removed: only #bypasses_invulnerability or a
-    /// creative player's blow gets past the flag. The guard every damage hook runs after
-    /// (`LivingIncomingDamageEvent`).
-    pub fn refuses_damage(&self, source: &Damage) -> bool {
+    /// `Entity.isInvulnerableToBase`'s type terms: fire for the fire immune, `#is_fall`
+    /// for `#fall_damage_immune`.
+    pub(super) fn immune_by_type(&self, source: &Damage, items: Option<&Items>) -> bool {
+        (source.is_fire() && self.kind.flags.fire_immune)
+            || (source.is_fall() && self.fall_immune(items))
+    }
+    /// `LivingEntity.isInvulnerableTo` and dead or removed, asked without an attacker. The
+    /// guard every damage hook runs after (`LivingIncomingDamageEvent`).
+    pub fn refuses_damage(&self, source: &Damage, items: Option<&Items>) -> bool {
         self.extra.client_side
             || !self.alive()
             || self.removed
-            || self.is_invulnerable_to(source)
-            || (source.is_fire() && self.kind.flags.fire_immune)
+            || self.is_invulnerable_to(source, &NO_ATTACK)
+            || self.immune_by_type(source, items)
     }
 }
 

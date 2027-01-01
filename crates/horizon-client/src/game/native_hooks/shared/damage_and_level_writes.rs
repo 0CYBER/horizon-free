@@ -259,6 +259,7 @@ impl Game<'_> {
         };
         Attack {
             attacker,
+            creative_player: self.creative_damage_source_id(attacker),
             held,
             player_uuid,
             ..Default::default()
@@ -270,6 +271,7 @@ impl Game<'_> {
         match attacker {
             Some(Who::Player) => {
                 let mut attack = self.attack_of(self.player.as_ref().map_or(0, |p| p.entity_id));
+                attack.creative_player = self.creative;
                 attack.player_uuid = self.acting_damage_uuid();
                 attack
             }
