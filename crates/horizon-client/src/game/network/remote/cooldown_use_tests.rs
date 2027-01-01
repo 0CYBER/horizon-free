@@ -203,3 +203,150 @@ fn a_nautilus_that_only_consumes_its_food_does_not_swing_the_hand() {
         }
     });
 }
+
+/// `Entity.interact` on a client's boat: a lead, or the player holding the boat's own lead, ends
+/// the click even for a player who sneaks, so the off hand doesn't untie what the main hand tied.
+#[test]
+#[ignore = "daily"]
+fn a_lead_on_a_boat_sneaked_at_gives_the_off_hand_no_turn() {
+    use horizon_client::mobs::leash::Holder;
+    let (main, item, off) = (
+        ("Interact", 0, Some(43)),
+        ("UseItem", 0, None),
+        ("Interact", 1, Some(43)),
+    );
+    with_client_game(|game| {
+        let (mut reader, _server) = scene(game);
+        game.pitch = 40.0;
+        let players = &mut game.remote.as_mut().unwrap().level_players;
+        players.insert(77, 77);
+        // (main hand, off hand, the lead's holder, the clicks sent, the hand swings)
+        for (held, other, leash, expected, swings) in [
+            ("lead", "", None, vec![main], false),
+            (
+                "lead",
+                "",
+                Some(Holder::Knot([3, 64, 3])),
+                vec![main],
+                false,
+            ),
+            (
+                "lead",
+                "",
+                Some(Holder::Mob(77)),
+                vec![main, item, off],
+                false,
+            ),
+            ("", "", Some(Holder::Player), vec![main], true),
+            (
+                "shears",
+                "",
+                Some(Holder::Knot([3, 64, 3])),
+                vec![main],
+                true,
+            ),
+            ("", "lead", None, vec![main, off], false),
+            ("stick", "", None, vec![main, item, off], false),
+        ] {
+            let at = Vec3::new(0.5, 64.0, 2.0);
+            let mut boat = crate::game::boats::Boat::new(43, Arc::from("oak"), at, 0.0);
+            boat.leash = leash;
+            game.boats.clear();
+            game.boats.push(boat);
+            game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+            game.forced_hit = None;
+            game.crosshair.invalidate_block();
+            game.remote.as_mut().unwrap().last_input = super::SHIFT_INPUT;
+            let stack =
+                |id: &str| (!id.is_empty()).then(|| ItemStack::new(&format!("minecraft:{id}"), 1));
+            game.inventory[game.selected] = stack(held);
+            game.offhand = stack(other);
+            let asked = game.swings_asked;
+            game.remote_use(mod_api::InteractionAttempt::Press);
+            let case = format!("{held} + {other} leash={leash:?}");
+            assert_eq!(clicks(&sent(&mut reader)), expected, "{case}");
+            assert_eq!(game.swings_asked - asked, u32::from(swings), "{case}");
+        }
+    });
+}
+
+/// `Leashable.getLeashHolder` looks a delayed holder up again: a cow's lead that the server linked
+/// before this client had the boat hangs on the boat, and shears on the boat cut it.
+#[test]
+#[ignore = "daily"]
+fn shears_on_a_boat_see_a_lead_linked_before_the_boat_came() {
+    use horizon_protocol::packets::play::{Clientbound, SetEntityLink};
+    with_client_game(|game| {
+        let (mut reader, _server) = scene(game);
+        game.pitch = 40.0;
+        let cow = cow(game, 42, Vec3::new(4.5, 64.0, 5.0));
+        game.mobs.push(cow);
+        let link = SetEntityLink {
+            source: 42,
+            dest: 43,
+        };
+        game.apply_packet_body(Clientbound::SetEntityLink(link))
+            .unwrap();
+        let at = [0.5, 64.0, 2.0];
+        assert!(game.spawn_remote_object(43, "minecraft:oak_boat", at, (0.0, 0.0, 0.0), 0));
+        game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+        game.forced_hit = None;
+        game.crosshair.invalidate_block();
+        game.remote.as_mut().unwrap().last_input = super::SHIFT_INPUT;
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:shears", 1));
+        game.offhand = None;
+        game.remote_use(mod_api::InteractionAttempt::Press);
+        assert_eq!(clicks(&sent(&mut reader)), [("Interact", 0, Some(43))]);
+    });
+}
+
+/// A mod that fails the main hand's click on an entity.
+struct FailsMainHand;
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for FailsMainHand {
+    fn entity_interact(
+        &self,
+        _: mod_api::HostSide<'_>,
+        event: &mut mod_api::EntityInteractEvent<'_>,
+    ) -> Option<mod_api::InteractionResult> {
+        (event.hand == Hand::Main).then_some(mod_api::InteractionResult::Fail)
+    }
+}
+
+/// `entity_interact` answered `Fail` skips only that hand: the off hand still clicks a boat whose
+/// own answer to the main hand would have ended the click.
+#[test]
+#[ignore = "daily"]
+fn a_main_hand_click_on_a_boat_that_a_mod_fails_goes_on_to_the_off_hand() {
+    use horizon_client::mobs::leash::Holder;
+    let mods = vec![mod_api::ModEntry::new(
+        "fails_main_hand",
+        Box::new(FailsMainHand),
+    )];
+    mod_platform::testing::with_mods(mods.into(), || {
+        with_client_game(|game| {
+            let (mut reader, _server) = scene(game);
+            game.pitch = 40.0;
+            let at = Vec3::new(0.5, 64.0, 2.0);
+            let mut boat = crate::game::boats::Boat::new(43, Arc::from("oak"), at, 0.0);
+            boat.leash = Some(Holder::Knot([3, 64, 3]));
+            game.boats.push(boat);
+            game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+            game.forced_hit = None;
+            game.crosshair.invalidate_block();
+            game.remote.as_mut().unwrap().last_input = super::SHIFT_INPUT;
+            game.inventory[game.selected] = Some(ItemStack::new("minecraft:lead", 1));
+            game.offhand = Some(ItemStack::new("minecraft:shears", 1));
+            game.remote_use(mod_api::InteractionAttempt::Press);
+            assert_eq!(
+                clicks(&sent(&mut reader)),
+                [
+                    ("Interact", 0, Some(43)),
+                    ("UseItem", 0, None),
+                    ("Interact", 1, Some(43))
+                ]
+            );
+        });
+    });
+}

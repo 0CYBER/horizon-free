@@ -3653,3 +3653,5 @@ horizon_client_render::mesher::merges_faces  #32531
 horizon_client_render::mesher::set_distant_merging  #32531
 # A vehicle waits for the riders of every open trip at once: vehicles_of_guests_on_trips.
 horizon_client::game::server_travel::Game<'_>::carries_guest_on_trip  #32608
+# What a client's boat answers a click now also depends on the held item and the lead: leash::BoatClick::client_answer.
+horizon_client::game::remote::boat_interact_passes  #32641

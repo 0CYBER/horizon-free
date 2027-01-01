@@ -27,6 +27,7 @@ mod block_entity_tickers_fixture;
 mod block_particles_fixture;
 mod block_tint_probe;
 mod block_transform_fixture;
+mod boat_click_fixture;
 mod breaking_fixture;
 mod brewing_fixture;
 mod camera_probe;
@@ -162,6 +163,7 @@ probes! {
     block_entity_tickers_fixture,
     block_particles_fixture,
     block_transform_fixture,
+    boat_click_fixture,
     furnace_fixture,
     brewing_fixture,
     breaking_fixture,

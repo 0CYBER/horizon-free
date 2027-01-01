@@ -1,7 +1,44 @@
 use super::*;
+use crate::game::item_abilities::ability;
 use crate::game::remote_vehicles::{EntityPick, PickKind};
+use horizon_client::mobs::leash::{BoatClick, BoatLeashHolder, ClickAnswer, Holder, LeashItem};
 
 impl Game<'_> {
+    /// What this client's copy of the boat at `i` answers a click with `hand`'s item.
+    pub(super) fn remote_boat_answer(&self, i: usize, hand: Hand, sneaking: bool) -> ClickAnswer {
+        let stack = match hand {
+            Hand::Main => self.stack_in(self.selected),
+            Hand::Off => self.offhand.as_ref(),
+        };
+        let item = match stack {
+            Some(s) if &*s.item == "minecraft:lead" => LeashItem::Lead,
+            Some(s) if self.stack_shears(s, ability::SHEARS_HARVEST) => LeashItem::Shears,
+            _ => LeashItem::Other,
+        };
+        let b = &self.boats[i];
+        let is_player = |id: u32| {
+            self.remote
+                .as_ref()
+                .is_some_and(|r| r.level_players.contains_key(&(id as i32)))
+        };
+        let on_boat = Some(Holder::Boat(b.id));
+        BoatClick {
+            chest: b.chest,
+            item,
+            holder: b.leash.map(|holder| match holder {
+                Holder::Player => BoatLeashHolder::Clicker,
+                Holder::Mob(id) if is_player(id) => BoatLeashHolder::OtherPlayer,
+                _ => BoatLeashHolder::NotPlayer,
+            }),
+            holds_leads: self.mobs.iter().any(|m| m.extra.leash == on_boat)
+                || self.boats.iter().any(|b| b.leash == on_boat),
+            sneaking,
+            out_of_control: b.out_of_control >= 60.0,
+            has_room: self.boat_has_room(i),
+        }
+        .client_answer()
+    }
+
     /// `Minecraft.startUseItem`'s entity turn for `hand`: Interact goes to
     /// the server, and whether the click ends there is what this client's
     /// copy of the entity answers (`MultiPlayerGameMode.interact`).
@@ -48,19 +85,8 @@ impl Game<'_> {
                 .iter()
                 .find(|f| f.id as i32 == hit.id)
                 .map(|f| item_frame_interact_passes(f.fixed, f.item.is_some(), held.is_some()));
-            let boat_passes = self
-                .boats
-                .iter()
-                .enumerate()
-                .find(|(_, b)| b.id as i32 == hit.id)
-                .is_some_and(|(i, b)| {
-                    boat_interact_passes(
-                        b.chest,
-                        sneaking,
-                        b.out_of_control >= 60.0,
-                        self.boat_has_room(i),
-                    )
-                });
+            let boat = self.boats.iter().position(|b| b.id as i32 == hit.id);
+            let boat_answer = boat.map(|i| self.remote_boat_answer(i, hand, sneaking));
             let (cart_passes, is_rideable_cart) = self
                 .carts
                 .iter()
@@ -90,13 +116,15 @@ impl Game<'_> {
                 || is_falling
                 || is_general
                 || frame_passes.unwrap_or(false)
-                || boat_passes
+                || boat_answer == Some(ClickAnswer::Pass)
                 || cart_passes
                 || cushion_passes;
-            // An empty frame can pass on the main hand and accept the off-hand item. So can any
-            // object while the main hand's item cools down.
+            // An empty frame can pass on the main hand and accept the off-hand item, and so can a
+            // boat (a lead). So can any object while the main hand's item cools down. A boat's
+            // off hand gets here only after the main hand's turn passed or a mod failed it.
             if response.is_none()
                 && frame_passes.is_none()
+                && boat.is_none()
                 && hand == Hand::Off
                 && !passes
                 && !self.with_hand(Hand::Main, |g| g.held_on_cooldown())
@@ -128,9 +156,11 @@ impl Game<'_> {
             }
             // Minecart.interact boards the cart and answers CONSUME on the client,
             // which ends the click without an arm swing. AbstractBoat.interact
-            // answers SUCCESS there, which swings. Cushion.interact answers
-            // CONSUME there too.
-            if remote_object_swings(response, is_rideable_cart || is_cushion) {
+            // answers SUCCESS there, which swings, but CONSUME when a lead ties
+            // it. Cushion.interact answers CONSUME there too.
+            let consumes =
+                is_rideable_cart || is_cushion || boat_answer == Some(ClickAnswer::Consume);
+            if remote_object_swings(response, consumes) {
                 self.with_hand(hand, Game::swing_arm);
             }
             return true;

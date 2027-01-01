@@ -1,0 +1,4 @@
+# A client's click on a boat with a lead gives the off hand no turn: prepared mob and item data.
+horizon-client game::remote::cooldown_use_tests::a_lead_on_a_boat_sneaked_at_gives_the_off_hand_no_turn lib daily resources
+horizon-client game::remote::cooldown_use_tests::shears_on_a_boat_see_a_lead_linked_before_the_boat_came lib daily resources
+horizon-client game::remote::cooldown_use_tests::a_main_hand_click_on_a_boat_that_a_mod_fails_goes_on_to_the_off_hand lib daily resources

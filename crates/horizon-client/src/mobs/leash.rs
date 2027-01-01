@@ -701,6 +701,67 @@ pub fn quad_leash_offsets(m: &Mob) -> [[f64; 3]; 4] {
     };
     create_quad_leash_offsets(m.width(), m.height(), front, front_back, left_right, up)
 }
+/// What a client's copy of an entity answers a right click (`InteractionResult`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickAnswer {
+    /// `PASS`: the hand's item is used, then the other hand gets its turn.
+    Pass,
+    /// `CONSUME`: the click ends here, and only the server swings the arm.
+    Consume,
+    /// `SUCCESS`: the click ends here, and the client swings the arm.
+    Success,
+}
+/// The item in the clicking hand, as far as `Entity.interact` tells them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeashItem {
+    Lead,
+    Shears,
+    Other,
+}
+/// Who holds a clicked boat's lead, from the clicking player's side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoatLeashHolder {
+    Clicker,
+    OtherPlayer,
+    /// A mob, a boat or a fence knot.
+    NotPlayer,
+}
+/// A right click on a boat or raft, as its client knows it.
+#[derive(Clone, Copy, Debug)]
+pub struct BoatClick {
+    pub chest: bool,
+    pub item: LeashItem,
+    pub holder: Option<BoatLeashHolder>,
+    /// Whether a lead of a mob or another boat hangs on this boat.
+    pub holds_leads: bool,
+    pub sneaking: bool,
+    /// Whether `outOfControlTicks` has reached 60.
+    pub out_of_control: bool,
+    pub has_room: bool,
+}
+impl BoatClick {
+    /// `AbstractBoat.interact` and `AbstractChestBoat.interact` on a client. `Entity.interact`
+    /// comes first: shears cut the leads, the holder unties the boat, and a lead ties one that no
+    /// player holds. Then a boat is boarded, room or not (only the server's `startRiding` asks),
+    /// and a chest boat also opens when sneaked at or full.
+    pub fn client_answer(self) -> ClickAnswer {
+        let leashed = self.holder.is_some();
+        if self.item == LeashItem::Shears && (leashed || self.holds_leads)
+            || self.holder == Some(BoatLeashHolder::Clicker)
+        {
+            return ClickAnswer::Success;
+        }
+        if self.item == LeashItem::Lead && self.holder != Some(BoatLeashHolder::OtherPlayer) {
+            return ClickAnswer::Consume;
+        }
+        let boards = !self.sneaking && !self.out_of_control;
+        if boards || self.chest && (self.sneaking || !self.has_room) {
+            ClickAnswer::Success
+        } else {
+            ClickAnswer::Pass
+        }
+    }
+}
 /// `AbstractBoat.getLeashOffset` for a boat or raft (1.375 by 0.5625).
 pub fn boat_leash_offset() -> [f64; 3] {
     let (width, height) = (1.375_f32, 0.5625_f32);
@@ -1162,6 +1223,33 @@ mod tests {
         assert!(!supports_quad_leash(Species::Llama));
         assert!(!supports_quad_leash(Species::TraderLlama));
         assert!(!supports_quad_leash(Species::Cow));
+    }
+    #[test]
+    fn a_boat_without_a_lead_is_boarded_opened_or_passed() {
+        let answer = |chest, sneaking, out_of_control, has_room| {
+            BoatClick {
+                chest,
+                item: LeashItem::Other,
+                holder: None,
+                holds_leads: false,
+                sneaking,
+                out_of_control,
+                has_room,
+            }
+            .client_answer()
+        };
+        use ClickAnswer::{Pass, Success};
+        assert_eq!(answer(false, true, false, true), Pass); // sneaking
+        assert_eq!(answer(false, false, true, true), Pass); // out of control
+        // The client answers SUCCESS, room or not (startRiding is the server's).
+        assert_eq!(answer(false, false, false, true), Success);
+        assert_eq!(answer(false, false, false, false), Success);
+
+        assert_eq!(answer(true, true, false, true), Success); // opens the chest
+        assert_eq!(answer(true, false, false, false), Success); // boards (client)
+        // Out of control: passes with room, else opens the chest.
+        assert_eq!(answer(true, false, true, true), Pass);
+        assert_eq!(answer(true, false, true, false), Success);
     }
     #[test]
     fn a_boats_lead_hangs_at_its_front_and_corners() {
