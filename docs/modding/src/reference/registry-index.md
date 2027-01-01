@@ -164,16 +164,20 @@ Unknown keys are refused. Under `overrides/` you can include:
   Only the exact mod id can name a directory under `config/`. Standalone files start with the id
   followed by a dot or hyphen. Names are case-sensitive. Use ASCII letters, digits, spaces and
   `._-+`. No links, leading dots, trailing dots or spaces, or Windows device names.
+- `horizon-mod-data/<listed mod>/...` for files the mod reads with
+  [`Host::data_files()`](../how-to/mod-settings.md#bulk-data), such as
+  `horizon-mod-data/coords_hud/tables.json`. The same name rules apply.
 
 Anything else refuses the pack. Overrides may expand to 64 MiB each and 256 MiB in total.
 Config defaults also have a 4 MiB limit per file and limits of 32 MiB and 4,096 entries per
 mod in the pack. Each file and directory counts once, including the mod's directory but excluding
-the shared `config/` root. Use consistent capitalization for each directory. A path cannot be
-both a file and a directory.
+the shared `config/` root. Mod data has its own limit of 4,096 entries per mod, counted the same way.
+Use consistent capitalization for each directory. A path cannot be both a file and a directory.
 
-On install and update the launcher adds missing config defaults, including files the player
-deleted. It keeps all existing config files, even unchanged defaults. Other overrides apply only
-on first install. Older launchers reject packs with config overrides and name the unsupported path.
+On install and update the launcher adds missing config and mod data files, including files the player
+deleted. It keeps all existing ones, even unchanged defaults. Other overrides apply only
+on first install. Older launchers reject packs with config or mod data overrides and name the
+unsupported path.
 
 ## Submitting a project
 

@@ -3,8 +3,8 @@
 //! was installed) and `home/`, the profile's game folder: its saves, its options, and the pack's
 //! mods in `home/horizon-mods/`, each downloaded and checked against the index like any
 //! registry mod, turned on or off as the pack says. The pack's overrides (settings, resource
-//! packs, a mod's saved settings) are copied in once. Missing config defaults
-//! are added on every install, including updates.
+//! packs, a mod's saved settings) are copied in once. Missing config and data
+//! file defaults are added on every install, including updates.
 use super::{fetch, install_staged, loaded, newest, Files, Index, StagedStep};
 use crate::browser::{java, FileRef};
 use crate::i18n::trf;
@@ -238,7 +238,7 @@ fn install_version_in(
             progress(&mp.name, completed.get() as f32 / total);
             Ok(Some(on && !held))
         },
-        || pack.check_config_destinations(&home),
+        || pack.check_default_destinations(&home),
         &|name, f| {
             // Reserve half of this step for validation. Jar preparation can
             // report more downloads after the last mod has been checked.
@@ -250,7 +250,7 @@ fn install_version_in(
     )?;
     // Updates add missing defaults, but never reapply other overrides.
     if work.join(RECORD).exists() {
-        pack.overrides.retain(|name| name.starts_with("config/"));
+        pack.overrides.retain(|name| Modpack::is_default(name));
     }
     let overrides = if pack.overrides.is_empty() {
         None
@@ -336,8 +336,8 @@ impl Overrides {
         let mut folders = Vec::new();
         for name in &pack.overrides {
             let dir = home.join(name).parent().unwrap_or(home).to_path_buf();
-            if let Some(relative) = name.strip_prefix("config/") {
-                Modpack::prepare_config_parent(home, relative)?;
+            if Modpack::is_default(name) {
+                Modpack::prepare_default_parent(home, name)?;
             } else {
                 fs::create_dir_all(&dir).map_err(|e| at(&dir, e))?;
             }
@@ -360,7 +360,7 @@ impl Overrides {
                         to.display()
                     ))
                 }
-                Ok(_) if name.starts_with("config/") => {
+                Ok(_) if Modpack::is_default(name) => {
                     self.skipped_configs = true;
                     continue;
                 }
@@ -375,7 +375,7 @@ impl Overrides {
             if !there {
                 fault("absent", &to).map_err(|e| at(&to, e))?;
             }
-            if name.starts_with("config/") {
+            if Modpack::is_default(name) {
                 // A player or running mod could create the file after the check.
                 let copy = copied_beside(&new.join(name), &to).map_err(|e| at(&to, e))?;
                 match copy.persist_noclobber(&to) {
@@ -770,6 +770,25 @@ mod tests {
     }
 
     #[test]
+    fn installs_and_updates_add_only_missing_mod_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = dir.path().join("horizon-packs");
+        let home = home(&packs.join("cozy"));
+        let tables = "horizon-mod-data/coords_hud/tables.json";
+        let server = "horizon-mod-data/coords_hud/server.toml";
+        let install = |version, files: &[(&str, &str)]| {
+            let index = registry_with(dir.path(), version, true, "", files);
+            install_in(&index, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap()
+        };
+        assert!(!install("1.0.0", &[(tables, "first")]).skipped_configs);
+        assert_eq!(fs::read_to_string(home.join(tables)).unwrap(), "first");
+        fs::write(home.join(tables), "mine").unwrap();
+        assert!(install("1.1.0", &[(tables, "second"), (server, "new")]).skipped_configs);
+        assert_eq!(fs::read_to_string(home.join(tables)).unwrap(), "mine");
+        assert_eq!(fs::read_to_string(home.join(server)).unwrap(), "new");
+    }
+
+    #[test]
     fn blocked_config_stops_an_update_before_mod_publication() {
         let dir = tempfile::tempdir().unwrap();
         let packs = dir.path().join("horizon-packs");
@@ -791,7 +810,7 @@ mod tests {
             ],
         );
         let error = install_in(&update, &Files::LOCAL, "cozy", &packs, &|_, _| {}).unwrap_err();
-        assert!(error.contains("expected a regular config file"), "{error}");
+        assert!(error.contains("expected a regular file"), "{error}");
         assert_eq!(read_record(&pack.work).unwrap(), pack);
         assert!(!module.exists());
         assert!(!home.join("config/coords_hud").exists());
@@ -1043,8 +1062,12 @@ mod tests {
         let packs = dir.join("horizon-packs");
         let home = home(&packs.join("cozy"));
         let config = "config/coords_hud.toml";
+        let data = "horizon-mod-data/coords_hud/tables.json";
+        let untouched = "horizon-mod-data/coords_hud/untouched.json";
         let files = [
             (config, "default"),
+            (data, "default"),
+            (untouched, "default"),
             OPTIONS[0],
             ("resourcepacks/late.zip", "zip"),
         ];
@@ -1053,6 +1076,7 @@ mod tests {
         on_move(move |step, path| {
             if step == "absent" && path.ends_with("late.zip") {
                 fs::write(edit.join(config), "my config")?;
+                fs::write(edit.join(data), "my data")?;
                 fs::write(edit.join("options.txt"), "my settings")?;
                 return Err(std::io::Error::other("late failure"));
             }
@@ -1068,6 +1092,8 @@ mod tests {
         );
         assert!(!error.contains(".overrides-"), "{error}");
         assert_eq!(fs::read_to_string(home.join(config)).unwrap(), "my config");
+        assert_eq!(fs::read_to_string(home.join(data)).unwrap(), "my data");
+        assert!(!home.join(untouched).exists(), "what it added went again");
         assert_eq!(
             fs::read_to_string(home.join("options.txt")).unwrap(),
             "my settings"

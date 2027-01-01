@@ -52,7 +52,7 @@ starts and writes them when the player changes a setting.
   existing `native_mod.rebuild` field describes the need to build mods, not to rebuild Horizon itself.
 - **A modpack** isn't copied into the game folder. A launcher reads its `horizon-modpack.toml`, installs each mod
   it lists from the index with the checks below, writes `mod.<id>:true` for those with `on` (the default), and
-  adds missing config defaults on install and update. Other overrides apply only on first install.
+  adds missing config and mod data files on install and update. Other overrides apply only on first install.
   `overrides/` may hold only what [registry-index.md](../modding/src/reference/registry-index.md#hpack)
   lists, within its size limits.
 

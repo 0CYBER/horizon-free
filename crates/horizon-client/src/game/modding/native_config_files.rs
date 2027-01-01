@@ -34,7 +34,7 @@ const CONFIG_QUOTA: Quota = Quota {
 };
 const BULK_QUOTA: Quota = Quota {
     bytes: 1 << 30,
-    entries: 4096,
+    entries: horizon_mod_package::DATA_ENTRIES_MAX,
 };
 // The shared config directory can also contain unowned entries. Bound the
 // work of finding the calling mod's top-level files even in a legacy tree.
