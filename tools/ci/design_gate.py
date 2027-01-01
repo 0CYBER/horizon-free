@@ -492,8 +492,13 @@ def pull_decision(pr, signals, comments, reviewers, issue_lookup):
     issue, discussion = issue_lookup(n)
     design = issue_decision(issue, discussion, reviewers, author)
     if design.blocked:
-        return Decision(design.label, f"Resolve the design on #{n} first. "
-                        "Its approval must be independent of the PR author.")
+        if "pull_request" in issue or issue.get("state") != "open":
+            return Decision(design.label, f"#{n} can't be used. {design.message}")
+        # Without a recognised title the issue itself may have no design note, so name what is missing here too.
+        title = (f" Start the title of #{n} with `Design:` so that the bot keeps a design note there."
+                 if design.label == "needs-design" and not proposal(issue) else "")
+        return Decision(design.label, f"Resolve the design on #{n} first, in that issue. {design.message}{title} "
+                        "The issue's approval must be independent of the PR author.")
     # A different proposal, a different PR or any push requires a new scope check.
     token = revision("pr", pr["number"], author, pr["head"]["sha"], n, design.token)
     return decide(command, token)
