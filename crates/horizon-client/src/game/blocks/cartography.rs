@@ -446,7 +446,10 @@ mod tests {
                 assert_eq!(output.data().and_then(|d| d.map_post_processing), None);
                 assert!((1..10).all(|i| menu.slot(i).is_none()));
                 game.register_made_maps(maps.finish());
-                assert_eq!(game.known_last_map_id(), source + 1);
+                // `Slot.onQuickCraft` runs the crafted hook a second time, on the copy `CraftingMenu.quickMoveStack`
+                // took of the result before its own, so a shift-click scales twice and uses up a second map id.
+                let scaled = if mode == Input::QuickMove { 2 } else { 1 };
+                assert_eq!(game.known_last_map_id(), source + scaled);
                 let original = game.map(source).unwrap();
                 assert_eq!((original.scale, original.center), (0, [0, 0]));
                 drop(original);
