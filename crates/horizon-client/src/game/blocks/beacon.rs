@@ -16,6 +16,7 @@ use horizon_client::{
     mobs::render::{DYE, DYE_NAMES},
     test_instance_block::Status,
     text::Text,
+    widgets::{Narratable, narratable},
 };
 use horizon_core::position::BlockPos;
 use horizon_protocol::packets::play::{self, Serverbound as S};
@@ -88,6 +89,22 @@ fn effect_tooltip(e: usize, upgraded: bool) -> Text {
     } else {
         effect
     }
+}
+/// `BeaconPowerButton` for the narrator: its effect alone, which its tooltip
+/// doesn't repeat (`Tooltip.create(description, null)`).
+fn power_button([x, y]: [f32; 2], e: usize, upgraded: bool, active: bool) -> Narratable {
+    let effect = effect_tooltip(e, upgraded).plain();
+    Narratable::named(effect, [x, y, 22.0, 22.0], active)
+        .without_tooltip()
+        .order(3)
+}
+/// `BeaconSpriteScreenButton` for the narrator: its label, and its tooltip,
+/// which is the label too.
+fn sprite_button([x, y]: [f32; 2], label: &str, active: bool) -> Narratable {
+    let label = Text::translate(label, &[]).plain();
+    Narratable::button(label.clone(), [x, y, 22.0, 22.0], active)
+        .hint(label)
+        .order(7)
 }
 /// `BeaconScreen`: every button's tooltip whichever one the cursor is over
 /// (`BeaconPowerButton`'s its effect, `BeaconSpriteScreenButton`'s its label),
@@ -654,11 +671,13 @@ impl Game<'_> {
             };
             let icon = format!("mob_effect/{}", EFFECTS[e].0);
             button(batch, x, y, active, selected, &icon);
+            narratable(|| power_button([bx + x, by + y], e, false, active));
         }
         if let Some(p) = sel[0] {
             let (x, y) = upgrade_button();
             let icon = format!("mob_effect/{}", EFFECTS[p].0);
             button(batch, x, y, levels >= 4, sel[1] == Some(p), &icon);
+            narratable(|| power_button([bx + x, by + y], p, true, levels >= 4));
         }
         button(
             batch,
@@ -668,6 +687,10 @@ impl Game<'_> {
             false,
             "gui/sprites/container/beacon/confirm",
         );
+        narratable(|| {
+            let active = paid && sel[0].is_some();
+            sprite_button([bx + 164.0, by + 107.0], "gui.done", active)
+        });
         button(
             batch,
             190.0,
@@ -676,6 +699,7 @@ impl Game<'_> {
             false,
             "gui/sprites/container/beacon/cancel",
         );
+        narratable(|| sprite_button([bx + 190.0, by + 107.0], "gui.cancel", true));
         let slots: Vec<usize> = (0..36)
             .chain([INPUT])
             .filter(|&i| !self.screen_slot_hidden(i))
@@ -970,6 +994,21 @@ mod tests {
             horizon_client::lang::get("gui.cancel")
         );
         assert!(hovered_tooltip((0.0, 0.0), Some(0), &buttons).is_none());
+    }
+    /// `createNarrationMessage`: a power is said by its name alone, and the
+    /// sprite buttons as buttons, with their label as the hint.
+    #[test]
+    fn beacon_buttons_are_narrated() {
+        use horizon_client::{lang::get, widgets::What};
+        let upgrade = power_button([0.0; 2], 0, true, false);
+        let title = format!("{} II", get("effect.minecraft.speed"));
+        let active = false;
+        assert_eq!(upgrade.what, What::Named { title, active });
+        assert_eq!(upgrade.hint.as_deref(), Some(""));
+        let confirm = sprite_button([0.0; 2], "gui.done", true);
+        let (message, active) = (get("gui.done"), true);
+        assert_eq!(confirm.hint.as_ref(), Some(&message));
+        assert_eq!(confirm.what, What::Button { message, active });
     }
     #[test]
     fn only_active_beacons_have_beams() {
