@@ -135,8 +135,9 @@ pub trait ClientRenderClientHost {
     /// filtering, repeat addressing, one mip). `DrawContext::sprite` and
     /// world draws via [`RenderAssets::entity_solid`] / [`RenderAssets::entity_cutout`] /
     /// [`RenderAssets::entity_translucent`] + [`BlockEntityDrawContext::textured_quad`] can draw
-    /// it immediately, and its pixels reach the GPU on the next frame. It survives resource
-    /// reloads until [`free_dynamic_texture`](Self::free_dynamic_texture) or the game's end.
+    /// it immediately, and the renderer applies its pixels before the next draw. A call from
+    /// `render_frame_pre` is visible in that same frame. It survives resource reloads until
+    /// [`free_dynamic_texture`](Self::free_dynamic_texture) or the game's end.
     ///
     /// Refused by name, with nothing changed and nothing allocated, as [`DynamicTextureError`]
     /// lists: `Unavailable` on a server, `NotOwned` for an id outside the mod's namespaces,
@@ -175,8 +176,9 @@ pub trait ClientRenderClientHost {
     ) -> Result<(), DynamicTextureError>;
     /// Side: client.
     /// Vanilla's `DynamicTexture.upload` of new pixels: the calling mod's image `id` takes
-    /// `rgba`, `width * height` pixels of four bytes, from the next frame on. Changing the size
-    /// reallocates the underlying GPU texture in place under the same id.
+    /// `rgba`, `width * height` pixels of four bytes, before the next draw. A call from
+    /// `render_frame_pre` is visible in that same frame. Changing the size reallocates the
+    /// underlying GPU texture in place under the same id.
     ///
     /// Refused by name, with nothing changed, as [`DynamicTextureError`] lists: `Unavailable`,
     /// `NotOwned`, `Unknown` for an id that names no live dynamic texture, `BadSize`, `TooLarge`,

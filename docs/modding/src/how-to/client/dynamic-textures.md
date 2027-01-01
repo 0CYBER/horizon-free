@@ -43,15 +43,17 @@ The calls are on the client host. Create, update and free mutate the dynamic-tex
 `&mut dyn ClientHost`: call them from a hook that has it, such as `client_tick_post`, not from inside a draw.
 
 - **`create_dynamic_texture(id, width, height, rgba)`** allocates a standalone GPU texture of `width` x `height`
-  pixels and uploads its initial pixels on the next frame, sampling nearest with repeat addressing.
+  pixels and applies its initial upload before the next draw, sampling nearest with repeat addressing.
+  When called from `render_frame_pre`, the texture is visible in that same frame.
 - **`create_dynamic_texture_with(id, width, height, rgba, sampler)`** does the same with explicit filtering and
   addressing from a `DynamicTextureSampler`. Build one with `DynamicTextureSampler::new(filter, address)` or start
   from `DynamicTextureSampler::default()` (nearest + repeat, matching `create_dynamic_texture`) and assign its
   fields. Set `filter` to `DynamicTextureFilter::Linear` for smooth scaling, and `address` to
   `DynamicTextureAddress::ClampToEdge` to stop opposite-edge texels bleeding near UV `0.0` / `1.0`. The sampler
   stays with the texture when `update_dynamic_texture` changes its size.
-- **`update_dynamic_texture(id, width, height, rgba)`** replaces its pixels and may change its size. Update when the
-  image changed, not every frame: each full update stages and uploads the whole image.
+- **`update_dynamic_texture(id, width, height, rgba)`** replaces its pixels and may change its size. The upload is
+  applied before the next draw; when called from `render_frame_pre`, it is visible in that same frame. Update when
+  the image changed, not every frame: each full update stages and uploads the whole image.
 - **`update_dynamic_texture_region(id, origin, size, rgba)`** uploads a sub-rectangle `[origin, origin + size)` into
   an existing texture without reallocating or re-uploading the rest of the image.
 - **`free_dynamic_texture(id)`** removes the name at once and queues the GPU texture for release. An image never
