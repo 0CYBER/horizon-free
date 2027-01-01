@@ -1286,8 +1286,8 @@ impl Game<'_> {
         }
         self.raiding.raids.dirty = true;
     }
-    /// Beds within 64 blocks of each raid's centre (the `HOME` points of
-    /// interest), rescanned every five seconds.
+    /// The `HOME` points of interest (the coloured beds' heads and what mods add) within 64
+    /// blocks of each raid's centre, rescanned every five seconds.
     fn raid_homes(&mut self) -> HashMap<i32, std::sync::Arc<Vec<[i32; 3]>>> {
         let now = self.world.game_time;
         let ids: Vec<(i32, [i32; 3])> = self
@@ -1320,10 +1320,9 @@ impl Game<'_> {
                             continue;
                         }
                         let bed = *known.entry(state.0).or_insert_with(|| {
-                            self.res.facts().get(state).name.ends_with("_bed")
-                                && self.pack.assets.registry.state(state).is_some_and(|s| {
-                                    s.properties.get("part").map(String::as_str) == Some("head")
-                                })
+                            let state = self.pack.assets.registry.state(state);
+                            state.and_then(horizon_world::poi::saved_poi)
+                                == Some(horizon_world::poi::PoiType::Home)
                         });
                         if bed {
                             beds.push([x, y, z]);
@@ -1894,6 +1893,9 @@ mod bed_loss_tests;
 #[path = "tests/bar_players.rs"]
 mod bar_players_tests;
 
+#[cfg(test)]
+#[path = "tests/homes.rs"]
+mod homes_tests;
 #[cfg(test)]
 #[path = "tests/siege_origin.rs"]
 mod siege_origin_tests;

@@ -1,0 +1,2 @@
+# Resource-backed test of the beds raiders walk to.
+horizon-client game::raids::homes_tests::raiders_look_for_coloured_beds_and_not_straw_beds lib daily resources
