@@ -57,7 +57,7 @@ static MOD_LINKS: [mod_links::Links; 2] = [
         id: "horizon",
         license: Some(horizon_addresses::LICENSE),
         homepage: Some(horizon_addresses::WEBSITE),
-        issues: Some(horizon_addresses::ISSUES),
+        issues: Some(horizon_addresses::BUG_REPORT_FORM),
     },
 ];
 
@@ -87,5 +87,22 @@ pub fn register() {
             // The executable registered after starting the game: a bug, not a player's problem.
             log::warn!("Horizon: an in-game part did not register: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MOD_LINKS;
+
+    #[test]
+    fn bug_report_link_targets_the_guided_form() {
+        let link = MOD_LINKS
+            .iter()
+            .find(|entry| entry.id == "horizon")
+            .unwrap();
+        assert_eq!(
+            link.issues,
+            Some("https://playhorizon.dev/docs/troubleshooting#report")
+        );
     }
 }

@@ -114,10 +114,13 @@ The launcher reads the count from `https://players.playhorizon.dev/v1/live` when
 
 ## Bug reports from the game
 
-The pause menu's Report Bugs opens Horizon's report screen instead of Mojang's bug tracker (the screen comes in a
-later pull request; this is the server's side). It is not data collection: nothing is kept on the machine or sent
-in the background, and no switch above covers it. The player picks "Something works wrong" or "Performance",
-writes a sentence, sees the whole issue as it will be posted, and clicking Send is the consent for that one report.
+The planned in-game report screen will replace the pause menu's external link; its server side is already in place.
+Until the screen ships, the official game's Report Bugs button and the Horizon entry's Issues button in Mods open the
+[web report form](https://playhorizon.dev/docs/troubleshooting#report). The plain game keeps vanilla's link.
+
+The planned screen is not data collection: nothing is kept on the machine or sent in the background, and no switch
+above covers it. The player picks "Something works wrong" or "Performance", writes a sentence, sees the whole issue
+as it will be posted, and clicking Send is the consent for that one report.
 
 The game fills in the technical part itself, scrubbed as the rest of this page says (`scrub::Scrubber`): no
 account, UUID, install ID, server address, world name or coordinates. `POST /v1/report` on the telemetry server

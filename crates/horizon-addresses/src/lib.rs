@@ -50,9 +50,12 @@ pub const MICROSOFT_FAMILY: &str = "https://account.microsoft.com/family";
 /// The GitHub repository whose main branch is trusted for prebuilt native-mod base commits.
 pub const HORIZON_GITHUB_REPO: &str = "horizon-rust/horizon";
 
-/// Horizon's license and issue tracker, offered by the official build's Mods screen.
+/// Horizon's license, offered by the official build's Mods screen.
 pub const LICENSE: &str = "https://github.com/horizon-rust/horizon/blob/main/LICENSE";
+/// Horizon's issue tracker.
 pub const ISSUES: &str = "https://github.com/horizon-rust/horizon/issues";
+/// The guided bug-report form used by the game's Report Bugs and Mods buttons.
+pub const BUG_REPORT_FORM: &str = "https://playhorizon.dev/docs/troubleshooting#report";
 /// The launcher's README, linked from its settings.
 pub const LAUNCHER_README: &str =
     "https://github.com/horizon-rust/horizon/blob/main/launcher/README.md";
