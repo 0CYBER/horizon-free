@@ -284,6 +284,14 @@ pub(super) fn world_narration(world: &WorldEntry) -> String {
     } else {
         entry
     };
+    let entry = if world.experimental {
+        crate::widgets::join_for_narration(&[
+            &entry,
+            &lang::get_or("selectWorld.experimental", "Experimental"),
+        ])
+    } else {
+        entry
+    };
     narration_text("narrator.select", &[&entry])
 }
 

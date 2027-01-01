@@ -1375,6 +1375,18 @@ impl crate::lang::ResourceSource for TooltipStrings {
     }
 }
 
+/// `WorldListEntry.getNarration` ends with the experimental note.
+#[test]
+fn an_experimental_world_is_narrated_as_one() {
+    let f = Fixture::new();
+    f.world("Exp", "Exp");
+    let mut world = only_world(&f);
+    world.experimental = true;
+    let english = crate::lang::Language::load(&[&TooltipStrings], "en_us");
+    let narrated = crate::lang::scoped(english, || super::worlds::world_narration(&world));
+    assert_eq!(narrated.0, "Select Exp. Experimental");
+}
+
 /// Draws `title` at 480 x 262 in English with the pointer at `mouse`: the
 /// frame's tooltip as the narrator gets it, and what was drawn.
 fn draw_hovered(

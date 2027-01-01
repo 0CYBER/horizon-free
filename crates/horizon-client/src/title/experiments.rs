@@ -176,6 +176,16 @@ impl ExperimentsScreen {
             .map(|(line, _)| line)
             .collect()
     }
+    /// `getNarrationMessage`: the title, then the warning.
+    fn narration(&self) -> crate::widgets::ScreenInfo {
+        crate::widgets::ScreenInfo::new(
+            "create_world/experiments",
+            crate::widgets::join_for_narration(&[
+                &Text::translate("selectWorld.experiments", &[]).plain(),
+                &self.warning().plain(),
+            ]),
+        )
+    }
     /// The warning's height (9 a line), for [`Self::layout`].
     fn warn_h(&self, font: &Font) -> f32 {
         9.0 * self.warning_lines(font).len() as f32
@@ -218,6 +228,7 @@ impl ExperimentsScreen {
         phases: &mut dyn FnMut(crate::screen_draw::RenderPhase, &mut HudBatch),
     ) {
         let (w, h) = (batch.width, batch.height);
+        crate::widgets::begin_screen(|| self.narration());
         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, self.in_world);
         phases(crate::screen_draw::RenderPhase::Background, batch);
         let font = &atlas.font;
@@ -228,7 +239,7 @@ impl ExperimentsScreen {
             atlas,
             &title,
             ((w - tw) / 2.0).trunc(),
-            15.0,
+            (HEADER - 9.0) / 2.0,
             u32::MAX,
             true,
         );

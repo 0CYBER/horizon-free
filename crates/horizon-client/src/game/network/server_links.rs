@@ -396,11 +396,19 @@ impl Game<'_> {
             } else {
                 "chat.link.confirm"
             };
-            super::screen_info::confirm(
+            let mut info = super::screen_info::confirm(
                 "server_links/confirm_link",
                 &super::screen_info::tr(title, &[]),
                 &url,
-            )
+            );
+            // `ConfirmLinkScreen.getNarrationMessage` adds the warning it shows.
+            if !trusted {
+                info.title = horizon_client::widgets::join_for_narration(&[
+                    &info.title,
+                    &super::screen_info::tr("chat.link.warning", &[]),
+                ]);
+            }
+            info
         });
         let layout = confirm_link_layout(atlas, (w, h), &url, trusted);
         for (line, x, y) in &layout.lines {
