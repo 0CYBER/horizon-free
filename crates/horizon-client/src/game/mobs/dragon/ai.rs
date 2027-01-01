@@ -1105,10 +1105,19 @@ impl Game<'_> {
             let blocking = self.player_blocking(origin, "minecraft:mob_attack", false);
             let attack = self.current_attack();
             let causing = self.dragon.as_ref().map_or(0, |d| d.id as i32);
+            let living_cause = self.dragon.is_some();
             let events_before = self.player.as_ref().map_or(0, |p| p.events.len());
             if let Some(id) = self.health_resources.damage.id("minecraft:mob_attack")
-                && let Ok(outcome) = self
-                    .hurt_player_equipment(id, 5.0, blocking, false, causing, false, &attack, None)
+                && let Ok(outcome) = self.hurt_player_equipment(
+                    id,
+                    5.0,
+                    blocking,
+                    living_cause,
+                    causing,
+                    false,
+                    &attack,
+                    None,
+                )
             {
                 let recorded = self.player.as_ref().is_some_and(|p| {
                     super::combat::hit_recorded(p.events.get(events_before..), Some(id))

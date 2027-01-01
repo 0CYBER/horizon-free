@@ -159,3 +159,82 @@ fn a_team_protected_player_takes_no_head_damage_from_the_dragon() {
         assert_eq!(g.player.as_ref().unwrap().health.health(), 10.0);
     });
 }
+
+/// `Player.hurtServer` scales what a living non-player causes: nothing in Peaceful,
+/// `min(d / 2 + 1, d)` on Easy, `d * 3 / 2` on Hard. The dragon causes its contacts and its
+/// breath, for the host and a guest alike; a cloud whose dragon is gone has no owner
+/// (`AreaEffectCloud.getOwner`) and is not scaled. A wing's refused hit sends the player no
+/// velocity (`Entity.push` marks it for the others only), so Peaceful doesn't move them.
+#[test]
+#[ignore = "daily"]
+fn the_dragons_hits_on_players_scale_with_the_difficulty() {
+    use super::FightWho;
+    use crate::game::Game;
+    use horizon_world::food::Difficulty;
+
+    const PUSH: Vec3 = Vec3::new(0.5, 0.25, -0.25);
+    // What a fresh, unarmored player loses, and the velocity they are left with.
+    fn blow(g: &mut Game<'_>, who: FightWho, hit: fn(&mut Game<'_>)) -> (f32, Vec3) {
+        // Past the two ticks a wing spares a player a mob just hurt.
+        g.world.game_time += 20;
+        let mut left = None;
+        g.as_fight_player(who, |g| {
+            g.creative = false;
+            let fresh = PlayerMotion::new(g.motion, Vec3::new(3.0, 64.0, 5.0)).unwrap();
+            let p = g.player.as_mut().unwrap();
+            p.health = fresh.health;
+            p.velocity = Vec3::ZERO;
+            hit(g);
+            let p = g.player.as_ref().unwrap();
+            left = Some((20.0 - p.health.health(), p.velocity));
+        });
+        left.expect("the player's turn ran")
+    }
+    let head = |g: &mut Game<'_>| g.dragon_hurts_player("minecraft:mob_attack", 10.0);
+    let wing = |g: &mut Game<'_>| g.dragon_wing_knock_back(PUSH, false, true);
+    // A fireball's cloud: Instant Damage II at half scale.
+    let breath = |g: &mut Game<'_>| g.dragon_hurts_player("minecraft:indirect_magic", 6.0);
+
+    crate::game::native_guest_turn_tests::with_guests(|g| {
+        g.player = Some(PlayerMotion::new(g.motion, Vec3::new(3.0, 64.0, 5.0)).unwrap());
+        // Loaded: nothing hurts a player whose client is still loading.
+        let hub = &mut g.lan.as_mut().unwrap().hub;
+        hub.update_guest(12, |guest| guest.load_timeout = 0)
+            .unwrap();
+        for (difficulty, by_head, by_wing, by_breath) in [
+            (Difficulty::Peaceful, 0.0, 0.0, 0.0),
+            (Difficulty::Easy, 6.0, 3.5, 4.0),
+            (Difficulty::Normal, 10.0, 5.0, 6.0),
+            (Difficulty::Hard, 15.0, 7.5, 9.0),
+        ] {
+            g.world.health_rules.difficulty = difficulty;
+            for who in [FightWho::Host, FightWho::Guest(12)] {
+                let mut dragon = super::Dragon::new(Vec3::new(3.0, 64.0, 9.0), 0.0, 1);
+                dragon.id = 900;
+                g.dragon.replace(dragon);
+                assert_eq!(
+                    blow(g, who, head).0,
+                    by_head,
+                    "head, {who:?}, {difficulty:?}"
+                );
+                let pushed = if by_wing > 0.0 { PUSH } else { Vec3::ZERO };
+                assert_eq!(
+                    blow(g, who, wing),
+                    (by_wing, pushed),
+                    "wing, {who:?}, {difficulty:?}"
+                );
+                assert_eq!(
+                    blow(g, who, breath).0,
+                    by_breath,
+                    "breath, {who:?}, {difficulty:?}"
+                );
+                g.dragon.discard();
+                assert_eq!(
+                    blow(g, who, breath).0,
+                    6.0,
+                    "breath alone, {who:?}, {difficulty:?}"
+                );
+            }
+        }
+    });
+}

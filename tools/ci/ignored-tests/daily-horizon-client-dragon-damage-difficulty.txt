@@ -1,0 +1,2 @@
+# The dragon's contacts and breath scale with the difficulty for the host and guests, using prepared vanilla resources.
+horizon-client game::dragon::wing_push_tests::the_dragons_hits_on_players_scale_with_the_difficulty lib daily resources

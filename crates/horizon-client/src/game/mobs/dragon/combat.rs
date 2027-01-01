@@ -1229,14 +1229,17 @@ impl Game<'_> {
     }
     /// Damage from the dragon, which is its causing entity
     /// (`DamageSources.mobAttack(dragon)`, `indirectMagic(cloud, dragon)`): the
-    /// death message names it, or the cloud once the dragon is gone.
+    /// death message names it, or the cloud once the dragon is gone. A cloud
+    /// without its dragon (`AreaEffectCloud.getOwner` is null) hurts the same on
+    /// every difficulty.
     fn dragon_hurts_player(&mut self, damage_type: &str, amount: f32) {
+        let dragon = self.dragon.as_ref().map(|d| d.id);
         self.note_dragon_attacker(damage_type);
-        self.hurt_player_by(damage_type, amount);
+        self.hurt_player_caused_by(damage_type, amount, dragon);
         // EnderDragon.hurt(List) runs effects even when hurtServer refused.
         // The breath cloud's indirect magic never runs them.
         if damage_type == "minecraft:mob_attack"
-            && let Some(id) = self.dragon.as_ref().map(|d| d.id)
+            && let Some(id) = dragon
         {
             self.thorns(id);
         }
