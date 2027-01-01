@@ -597,7 +597,7 @@ impl Game<'_> {
                         horizon_client::widgets::narratable(|| {
                             let hovered = (0..shown.len()).find(|p| {
                                 let (x, y) = ((p % 4) as f32 * 16.0, (p / 4) as f32 * 18.0);
-                                inside(local, 52.0 + x, 16.0 + y, 16.0, 18.0)
+                                inside(local, 52.0 + x, 15.0 + y, 16.0, 18.0)
                             });
                             horizon_client::widgets::Narratable::grid(
                                 4,
@@ -614,7 +614,7 @@ impl Game<'_> {
                                 52.0 + (p % 4) as f32 * 16.0,
                                 14.0 + (p / 4) as f32 * 18.0 + 2.0,
                             );
-                            let hover = inside(local, x, y, 16.0, 18.0);
+                            let hover = inside(local, x, y - 1.0, 16.0, 18.0);
                             let sprite = if Some(index) == selected {
                                 "recipe_selected"
                             } else if hover {
@@ -639,6 +639,7 @@ impl Game<'_> {
                                 let recipe = tr("narration.recipe", &[&button]);
                                 let rect = [ox + x, oy + y - 1.0, 16.0, 18.0];
                                 icon_radio(recipe, Some(index) == selected, rect, &tr)
+                                    .key(horizon_client::widgets::key_of(&(list, index)))
                                     .child_of(list, index)
                             });
                             if hover {

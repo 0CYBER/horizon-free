@@ -472,6 +472,18 @@ impl Title {
         let back = self.mode.clone();
         self.play_from(world, back)
     }
+    /// `NoticeWithLinkScreen.createWorldSymlinkWarningScreen`, closing to `return_to`.
+    pub(super) fn warn_of_symlinks(&mut self, return_to: Mode) {
+        self.set_mode(Mode::Error {
+            message: translate(
+                "symlink_warning.message.world",
+                "You are trying to open a world whose folder holds links to other files. That can be a risk to the rest of your files, so the world stays closed. Learn more at %s.",
+                &[&crate::options_ui::SYMLINK_HELP],
+            ),
+            return_to: Box::new(return_to),
+            alert: Some(Alert::Symlink),
+        });
+    }
     /// `play`, with `return_to` as the main page an alert returns to (a request's Yes returns to Main, not to
     /// its question).
     pub(super) fn play_from(&mut self, world: WorldEntry, return_to: Mode) -> Action {
@@ -489,15 +501,7 @@ impl Title {
         match world_management::symlinks(&self.saves, &world.folder) {
             Ok(links) if links.is_empty() => {}
             Ok(_) => {
-                self.set_mode(Mode::Error {
-                    message: translate(
-                        "symlink_warning.message.world",
-                        "You are trying to open a world whose folder holds links to other files. That can be a risk to the rest of your files, so the world stays closed. Learn more at %s.",
-                        &[&crate::options_ui::SYMLINK_HELP],
-                    ),
-                    return_to: Box::new(return_to.clone()),
-                    alert: Some(Alert::Symlink),
-                });
+                self.warn_of_symlinks(return_to);
                 return Action::None;
             }
             Err(_) => {

@@ -298,6 +298,23 @@ impl Game<'_> {
             Some(playerdata::uuid_ints(uuid))
         }
     }
+    /// `PlayerAdvancements.applyFrom`'s warnings at a reload, for each network player but the
+    /// one the game acts for, whose progress is the game's own.
+    pub(in crate::game) fn warn_guests_unknown_advancements(
+        &self,
+        tree: &horizon_client::advancements::Tree,
+    ) {
+        let Some(host) = &self.lan else { return };
+        for guest in host.hub.guests.iter() {
+            if guest.advancements_loaded
+                && self.lan_guest_swaps.last() != Some(&guest.conn)
+                && let Some(uuid) = self.records_uuid(host, guest.uuid)
+            {
+                let path = super::stats::player_json(&self.world_root, "advancements", uuid);
+                guest.advancements.warn_unknown(tree, &path);
+            }
+        }
+    }
     /// `PlayerList.saveAll`: statistics belong to each connected player's
     /// live record, independently of the dirty entries sent to their client.
     pub(super) fn save_connected_guest_statistics(

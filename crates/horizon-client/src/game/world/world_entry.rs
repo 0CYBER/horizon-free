@@ -1393,6 +1393,9 @@ impl Game<'_> {
             &self.pack_files(),
             wire.clone(),
         );
+        // Before the hub drops the unknown ones.
+        self.warn_unknown_advancements(&advancements);
+        self.warn_guests_unknown_advancements(&advancements);
         if self.lan.is_some()
             && let Some(sync) = wire
         {

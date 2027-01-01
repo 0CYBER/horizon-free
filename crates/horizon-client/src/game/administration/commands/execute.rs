@@ -123,6 +123,8 @@ pub(in crate::game) struct ExecState {
     stores: Vec<StoreEntry>,
     /// Commands run since the outermost one began.
     pub commands: u32,
+    /// `ExecutionContext.commandLimit`, read when the outermost command began.
+    pub limit: Option<u32>,
     /// What the last leaf command reports to its `store` callbacks: None for
     /// the default, `Some(None)` for nothing (a function that did not
     /// `return`), `Some(Some((success, result)))` for an explicit value.
@@ -647,13 +649,18 @@ impl Game<'_> {
         result
     }
 
+    /// The commands this execution may run: a change of the game rule is for the next one.
+    pub(in crate::game) fn command_limit(&mut self) -> u32 {
+        let rules = &self.ui.rules;
+        *self.exec.limit.get_or_insert_with(|| {
+            rules
+                .int_at(horizon_client::gamerules::vanilla::MAX_COMMAND_SEQUENCE_LENGTH)
+                .max(1) as u32
+        })
+    }
     fn run_chain_caused(&mut self, root: &Context, ctx: &Context) -> R<i32> {
         self.exec.commands += 1;
-        let limit = self
-            .ui
-            .rules
-            .int_at(horizon_client::gamerules::vanilla::MAX_COMMAND_SEQUENCE_LENGTH)
-            .max(1) as u32;
+        let limit = self.command_limit();
         if self.exec.commands > limit {
             // `ExecutionContext.runCommandQueue`, once for everything the first command ran.
             if self.exec.commands - 1 == limit {

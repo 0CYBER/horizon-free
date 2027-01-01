@@ -646,7 +646,6 @@ impl RulesScreen {
             return None;
         }
         let rows = self.rows();
-        let hovered = self.hovered(rows.len(), cursor, (w, h));
         if self.loading {
             ui::loading_dots_widget(
                 batch,
@@ -704,7 +703,9 @@ impl RulesScreen {
                 batch, atlas, action, bx, by, 150.0, 20.0, &label, active, hover,
             );
         }
-        // The hovered rule's tooltip: its id, description and default.
+        // The hovered rule's tooltip: its id, description and default. Found once the list
+        // has clamped its scroll.
+        let hovered = self.hovered(rows.len(), cursor, (w, h));
         if let Some(Row::Rule(id)) = hovered.map(|i| &rows[i]) {
             let r = self.values.rule(id).expect("row rule exists").clone();
             let mut tip = vec![Text::literal(&r.name).with_color(yellow())];

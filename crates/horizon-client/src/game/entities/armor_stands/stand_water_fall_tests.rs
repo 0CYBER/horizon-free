@@ -126,10 +126,12 @@ fn a_no_gravity_stand_in_flowing_lava_is_pushed_once_a_tick() {
 #[test]
 #[ignore = "daily"]
 fn a_stand_that_falls_over_three_blocks_is_heard_landing() {
-    let heard = |from: f64| {
+    let heard = |from: f64, attribute: &str| {
         let mut resources = None;
         let mut game = floored_game(&mut resources);
-        assert!(game.run_command(&format!("summon armor_stand 4.5 {from:.1} 4.5")));
+        assert!(game.run_command(&format!(
+            "summon armor_stand 4.5 {from:.1} 4.5 {{attributes:[{attribute}]}}"
+        )));
         game.audio.capture = Some(Vec::new());
         for _ in 0..60 {
             game.tick_armor_stands().unwrap();
@@ -141,12 +143,19 @@ fn a_stand_that_falls_over_three_blocks_is_heard_landing() {
             .map(|s| (s.event, s.volume, s.pitch))
             .collect::<Vec<_>>()
     };
-    assert_eq!(heard(193.0), []);
+    assert_eq!(heard(193.0, ""), []);
     assert_eq!(
-        heard(196.0),
+        heard(196.0, ""),
         [
             ("minecraft:entity.armor_stand.fall".to_owned(), 1.0, 1.0),
             ("minecraft:block.stone.fall".to_owned(), 0.5, 0.75),
         ]
     );
+    // The stand's own attributes count (`calculateFallDamage`).
+    for attribute in [
+        r#"{id:"minecraft:safe_fall_distance",base:10.0}"#,
+        r#"{id:"minecraft:fall_damage_multiplier",base:0.0}"#,
+    ] {
+        assert_eq!(heard(196.0, attribute), []);
+    }
 }

@@ -412,7 +412,19 @@ impl Title {
                 match id {
                     // WorldListEntry.editWorld: a world that can't be accessed isn't edited.
                     13 => {
-                        match crate::save::SessionLock::acquire(&self.saves.join(&world.folder)) {
+                        let access =
+                            match super::world_management::symlinks(&self.saves, &world.folder) {
+                                Ok(links) if links.is_empty() => crate::save::SessionLock::acquire(
+                                    &self.saves.join(&world.folder),
+                                )
+                                .map_err(|e| e.to_string()),
+                                Ok(_) => {
+                                    self.warn_of_symlinks(self.mode.clone());
+                                    return Action::None;
+                                }
+                                Err(error) => Err(error.to_string()),
+                            };
+                        match access {
                             Ok(_) => self.edit_world(world.name.clone(), world),
                             Err(error) => {
                                 log::error!("Failed to access level {}: {error}", world.folder);

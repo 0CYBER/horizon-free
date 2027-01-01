@@ -815,7 +815,7 @@ impl Progress {
                     continue;
                 }
                 if let Some(c) = entry["criteria"].as_object() {
-                    let m = p.criteria.entry(adv.clone()).or_default();
+                    let m = p.criteria.entry(full(adv).into_owned()).or_default();
                     for (k, d) in c {
                         m.insert(k.clone(), d.as_str().unwrap_or("").to_owned());
                     }

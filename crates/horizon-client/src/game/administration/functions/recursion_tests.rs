@@ -111,6 +111,24 @@ fn deep_recursion() {
     assert_eq!(score(&game, "#r"), Some(8192));
 }
 
+/// `ExecutionContext.commandLimit` is set when the command begins.
+#[test]
+#[ignore = "daily"]
+fn a_changed_command_limit_is_for_the_next_command() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let add = "scoreboard players add #n t 1";
+    add_function(
+        &mut game,
+        "t:limits",
+        &["gamerule max_command_sequence_length 2", add, add, add],
+    );
+    run(&mut game, "function t:limits");
+    assert_eq!(score(&game, "#n"), Some(3));
+    run(&mut game, "function t:limits");
+    assert_eq!(score(&game, "#n"), Some(3));
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_function_tag_condition_stops_at_its_first_return() {

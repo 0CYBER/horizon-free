@@ -1959,11 +1959,13 @@ impl Drop for Counted {
                 by.remove(&self.1);
             }
         }
+        // Held over the count, so a connection that comes now waits and takes a new session.
+        let mut session = self.0.session.lock().unwrap_or_else(|e| e.into_inner());
         // The integrated server's own player is a connection too, not counted here.
         if self.0.connections.fetch_sub(1, Ordering::AcqRel) == 1
             && self.0.config.singleplayer_profile.is_none()
         {
-            *self.0.session.lock().unwrap() = None;
+            *session = None;
         }
     }
 }

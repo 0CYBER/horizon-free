@@ -386,6 +386,7 @@ impl Game<'_> {
                         [ox + x, oy + y, w, h],
                         &tr,
                     )
+                    .key(widgets::key_of(&(list, index)))
                     .child_of(list, index)
                 });
             }

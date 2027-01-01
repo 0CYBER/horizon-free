@@ -657,7 +657,7 @@ impl Game<'_> {
                     let p = index - s.start;
                     [
                         52.0 + (p % 4) as f32 * 16.0,
-                        14.0 + (p / 4) as f32 * 18.0,
+                        15.0 + (p / 4) as f32 * 18.0,
                         16.0,
                         18.0,
                     ]
@@ -774,7 +774,7 @@ impl Game<'_> {
     fn stonecutter_recipe_click(&mut self, local: (f32, f32), start: usize) -> bool {
         for index in start..start + 12 {
             let p = index - start;
-            let (x, y) = (52.0 + (p % 4) as f32 * 16.0, 14.0 + (p / 4) as f32 * 18.0);
+            let (x, y) = (52.0 + (p % 4) as f32 * 16.0, 15.0 + (p / 4) as f32 * 18.0);
             if !inside(local, x, y, 16.0, 18.0) {
                 continue;
             }

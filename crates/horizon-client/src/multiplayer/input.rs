@@ -271,7 +271,7 @@ impl Screen {
                 "multiplayer/disconnected",
                 join(&[&title.text(), &reason_plain(reason)]),
             ),
-            // ConfirmScreen: its title and its message, the link.
+            // ConfirmLinkScreen: its title, the link and the warning it shows.
             Self::ConfirmLink { url, .. } => ScreenInfo::new(
                 "multiplayer/confirm_link",
                 join(&[
@@ -280,6 +280,10 @@ impl Screen {
                         "Are you sure you want to open the following website?",
                     ),
                     url,
+                    &get(
+                        "chat.link.warning",
+                        "Never open links from people that you don't trust!",
+                    ),
                 ]),
             ),
         }

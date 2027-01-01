@@ -166,13 +166,15 @@ impl Game<'_> {
             return;
         };
         horizon_client::widgets::cover_frame();
-        // ConfirmLinkScreen: the question and the link (its warning is a
-        // widget of its own, not narrated).
+        // ConfirmLinkScreen: the question, the link and its warning.
         horizon_client::widgets::begin_screen(|| {
             super::screen_info::confirm(
                 "chat/confirm_link",
                 &super::screen_info::tr("chat.link.confirm", &[]),
-                url,
+                &horizon_client::widgets::join_for_narration(&[
+                    url,
+                    &super::screen_info::tr("chat.link.warning", &[]),
+                ]),
             )
         });
         let atlas = &self.gui.atlas;

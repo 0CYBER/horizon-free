@@ -1001,9 +1001,17 @@ impl Game<'_> {
     /// `LivingEntity.causeFallDamage` for a stand: a fall that would hurt a living entity
     /// is heard, with the block it lands on, though `ArmorStand.hurtServer` takes none of it.
     fn armor_stand_fall_sounds(&mut self, i: usize, fall: f64) {
-        /// `Attributes.SAFE_FALL_DISTANCE`, which a stand has at its default.
-        const SAFE_FALL_DISTANCE: f64 = 3.0;
         let stand = &self.armor_stands[i];
+        let attribute = |name: &str, default: f64| {
+            let kind = horizon_world::attribute_map::ValueKind::Computed;
+            let catalog = &self.motion.attributes;
+            stand
+                .live
+                .read(catalog, "minecraft:armor_stand", name, kind, Vec::new)
+                .unwrap_or(default)
+        };
+        let safe = attribute("minecraft:safe_fall_distance", 3.0);
+        let multiplier = attribute("minecraft:fall_damage_multiplier", 1.0);
         let (id, at, bounds) = (stand.id, stand.position, stand.bounds());
         let support = stand.support.supporting_block;
         // Only the arguments `fallOn` passes on are wanted: the eggs were seen to above, and a
@@ -1012,7 +1020,7 @@ impl Game<'_> {
         else {
             return;
         };
-        let damage = (fall + 1.0e-6 - SAFE_FALL_DISTANCE) * f64::from(modifier);
+        let damage = (fall + 1.0e-6 - safe) * f64::from(modifier) * multiplier;
         if damage < 1.0 || self.entity_silent(id) {
             return;
         }

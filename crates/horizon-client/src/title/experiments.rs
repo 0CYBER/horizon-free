@@ -284,7 +284,18 @@ impl ExperimentsScreen {
                 },
                 &[],
             );
-            ui::button(batch, atlas, bx, by, BUTTON, 20.0, &value, true, hover);
+            ui::button_as(
+                batch,
+                atlas,
+                bx,
+                by,
+                BUTTON,
+                20.0,
+                &value,
+                true,
+                hover,
+                |rect| switch_narration(flag, rect),
+            );
             let mut info_y = by + 20.0;
             // `withInfoUnderneath(2, true)`: two rows, always that tall.
             for line in font
@@ -374,6 +385,29 @@ pub fn repository_flags(
         .collect()
 }
 
+/// `SwitchGrid`: a value-only CycleButton, narrated as
+/// joinForNarration(label, its default narration, info).
+fn switch_narration(flag: &Flag, rect: [f32; 4]) -> crate::widgets::Narratable {
+    let value = |on: bool| Text::translate(if on { "options.on" } else { "options.off" }, &[]);
+    let own = Text::translate(
+        "options.generic_value",
+        &[Text::literal(""), value(flag.enabled)],
+    );
+    let own = Text::translate("gui.narrate.button", &[own]).plain();
+    crate::widgets::Narratable::new(
+        crate::widgets::What::NamedCycle {
+            title: crate::widgets::join_for_narration(&[
+                &flag.title.plain(),
+                &own,
+                &flag.description.plain(),
+            ]),
+            next: value(!flag.enabled).plain(),
+            active: true,
+        },
+        rect,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,6 +442,27 @@ mod tests {
             description: Text::literal("Feature fixture"),
             enabled: false,
         }
+    }
+
+    #[test]
+    fn a_switch_is_narrated_with_its_title_and_description() {
+        let language = crate::lang::Language::of(
+            "en_us",
+            [
+                ("options.on", "ON"),
+                ("options.off", "OFF"),
+                ("options.generic_value", "%s: %s"),
+                ("gui.narrate.button", "%s button"),
+            ]
+            .map(|(k, v)| (k.into(), v.into())),
+        );
+        let (said, _) =
+            crate::lang::scoped(language, || switch_narration(&flag("Trades"), [0.0; 4]));
+        let crate::widgets::What::NamedCycle { title, next, .. } = said.what else {
+            panic!("{:?}", said.what);
+        };
+        assert_eq!(title, "Trades. : OFF button. Feature fixture");
+        assert_eq!(next, "ON");
     }
 
     #[test]

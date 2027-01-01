@@ -384,8 +384,7 @@ impl Game<'_> {
                     level: Some(dim),
                     ..base
                 };
-                self.exec.commands = 0;
-                let _ = self.run_function(&function, None, source);
+                let _ = self.with_command_frame(|game| game.run_function(&function, None, source));
             }
             None => log::error!("Test Batch failed for non-existent function {id}"),
         }
