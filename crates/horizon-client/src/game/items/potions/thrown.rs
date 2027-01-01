@@ -541,7 +541,13 @@ impl Game<'_> {
             }
             a => a,
         };
-        self.apply_effect_action_by(a, owner.entity);
+        // `getOwner` is null once the mob is gone: the difficulty then scales nothing.
+        let living_cause = owner.attacker.is_some_and(|id| {
+            self.mob_index
+                .get(&self.mobs, id)
+                .is_some_and(|m| !m.removed)
+        });
+        self.apply_effect_action_by(a, owner.entity, living_cause);
     }
     /// A splash potion's effects on the player in place, by their distance,
     /// for the stack's `potion_duration_scale`. `ThrownSplashPotion.onHitAsPotion`

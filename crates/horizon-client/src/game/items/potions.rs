@@ -421,6 +421,9 @@ mod mob_instant_splash_tests;
 #[path = "potions/potion_contents_tests.rs"]
 mod potion_contents_tests;
 #[cfg(test)]
+#[path = "potions/potion_difficulty_tests.rs"]
+mod potion_difficulty_tests;
+#[cfg(test)]
 #[path = "potions/spectator_potion_tests.rs"]
 mod spectator_potion_tests;
 

@@ -356,10 +356,12 @@ impl Game<'_> {
         }
     }
     pub(super) fn apply_effect_action(&mut self, action: EffectAction) {
-        self.apply_effect_action_by(action, 0);
+        self.apply_effect_action_by(action, 0, false);
     }
-    /// [`Self::apply_effect_action`] of an effect the entity `causing` put on them (0 for none).
-    fn apply_effect_action_by(&mut self, action: EffectAction, causing: i32) {
+    /// [`Self::apply_effect_action`] of an effect the entity `causing` put on them (0 for none);
+    /// `living_cause` when that is a mob, whose damage the difficulty scales
+    /// (`DamageSource.scalesWithDifficulty`).
+    fn apply_effect_action_by(&mut self, action: EffectAction, causing: i32, living_cause: bool) {
         let action = match action {
             EffectAction::Heal(mut amount) => {
                 if let Some(player) = self.player.as_ref() {
@@ -415,7 +417,7 @@ impl Game<'_> {
                         id,
                         amount,
                         None,
-                        false,
+                        living_cause,
                         causing,
                         false,
                     )

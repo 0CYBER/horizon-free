@@ -1,0 +1,2 @@
+# A mob's harming potion scales with the difficulty and a player's doesn't, using prepared vanilla resources.
+horizon-client game::potions::potion_difficulty_tests::only_a_mobs_harming_potion_scales_with_the_difficulty lib daily resources
