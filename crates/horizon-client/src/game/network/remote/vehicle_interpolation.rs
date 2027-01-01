@@ -128,10 +128,9 @@ impl Game<'_> {
         let r = self.remote.as_mut().unwrap();
         let from = r.vehicle_heading(p.id, at);
         let to = absolute(from, p);
-        let ticking = self.world.chunks.contains_key(&(
-            (at.position[0].floor() as i32) >> 4,
-            (at.position[2].floor() as i32) >> 4,
-        ));
+        let ticking = self
+            .world
+            .loaded(at.position[0].floor() as i32, at.position[2].floor() as i32);
         let interpolate = (ticking || p.relatives & (X | Y | Z) != 0)
             && point(from).distance_squared(point(to)) <= 4096.0;
         // Entity.getKnownMovement on a controlled vehicle follows its player.

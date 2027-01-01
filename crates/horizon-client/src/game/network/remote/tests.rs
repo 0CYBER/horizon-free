@@ -4503,8 +4503,15 @@ fn client_chunk_storage_parity_fixture() {
         Op::Radius(2),    // storage_range = 5 -> drops out-of-range columns around (-8, -5)
         Op::Center(2, -4),
         Op::Load(7, -2), // view_range 11: evicts the surviving (-4, -2)
-        // 6. In-range forget.
+        // 6. An in-range forget drops the column.
         Op::Forget(7, -2),
+        // 7. A forget after a distant centre change leaves the old slot intact.
+        // On return the floor is available before its replacement arrives.
+        Op::Center(20, 0),
+        Op::Load(20, 0),
+        Op::Center(40, 0),
+        Op::Forget(20, 0),
+        Op::Center(20, 0),
     ];
 
     let mut op_lines = Vec::with_capacity(ops.len());
@@ -4557,6 +4564,105 @@ fn client_chunk_storage_parity_fixture() {
         assert!(!game.world.chunks.contains_key(&(-19, -2)));
         assert!(!game.world.chunks.contains_key(&(-16, -12)));
         assert!(!game.world.chunks.contains_key(&(-4, -2)));
+        assert!(!game.world.chunks.contains_key(&(7, -2)));
+        assert!(game.world.chunks.contains_key(&(20, 0)));
+        assert!(!game.streaming.is_lit(20, 0));
+        game.handle_packet(chunk_pkt(20, 0)).unwrap();
+        assert!(game.streaming.is_lit(20, 0));
+
+        // Repeat via the live batch with a floor and a mesh waiting for upload.
+        let pos = [320, 64, 0];
+        let mut lit = chunk_pkt(20, 0);
+        let C::LevelChunkWithLight(packet) = &mut lit else {
+            unreachable!()
+        };
+        // Y=64 is section 8, after the light layer below the world.
+        packet.light.block_mask = vec![0, 0b10];
+        packet.light.block = vec![vec![0xff; 2048]];
+        game.handle_packet(lit).unwrap();
+        assert_eq!(game.world.light(320, 64, 0) & 15, 15);
+        // The separate vault, shelf and spawner renderers do not use
+        // the terrain mesh. They still need a live column to draw in.
+        let draws = |game: &Game| {
+            let mut drawn = false;
+            game.draw_block_entity_at(pos, glam::DVec3::ZERO, 0.0, &mut Vec::new(), |_| {
+                drawn = true;
+            });
+            drawn
+        };
+        assert!(draws(game));
+        game.server_block(pos, 1);
+        game.pending_uploads.push_batch_for_chunks(
+            vec![((20, 4, 0), Default::default())],
+            &game.world.chunks,
+            ((20, 0), 4),
+            &mut Vec::new(),
+        );
+        assert_eq!(game.pending_uploads.len(), 1);
+        for packet in [
+            C::SetChunkCacheCenter(play::SetChunkCacheCenter { x: 40, z: 0 }),
+            C::ForgetLevelChunk(play::ForgetLevelChunk { pos: [20, 0] }),
+            C::BlockUpdate(play::BlockUpdate { pos, state: 0 }),
+            C::SetChunkCacheCenter(play::SetChunkCacheCenter { x: 20, z: 0 }),
+        ] {
+            game.remote.as_mut().unwrap().backlog.push_back((
+                super::Received::Event(super::Event::Packet(Box::new(packet)), None),
+                std::time::Instant::now(),
+            ));
+        }
+        game.poll_remote().unwrap();
+        assert_eq!(game.world.light(320, 64, 0) & 15, 0);
+        assert_eq!(
+            (game.world.block(320, 64, 0).0, game.pending_uploads.len()),
+            (1, 0)
+        );
+
+        assert!(!draws(game));
+
+        // ClientChunkCache.getChunk exposes that floor only inside the window.
+        use horizon_client::collisions::{SceneCollisions, no_collision_empty};
+        use horizon_core::geometry::Aabb;
+        let bounds = Aabb::new(Vec3::new(320.1, 64.1, 0.1), Vec3::new(320.9, 64.9, 0.9));
+        let forest = u32::from(game.res.biomes().id("minecraft:forest"));
+        let chunk = Arc::make_mut(game.world.chunks.get_mut(&(20, 0)).unwrap());
+        let section = Arc::make_mut(&mut chunk.sections[8]);
+        for i in 0..64 {
+            section.biomes.set(i, forest);
+        }
+        for (x, empty) in [(40, true), (20, false)] {
+            game.handle_packet(C::SetChunkCacheCenter(play::SetChunkCacheCenter {
+                x,
+                z: 0,
+            }))
+            .unwrap();
+            let mut scene = SceneCollisions {
+                world: &game.world,
+                binding: game.collision,
+                subject: None,
+            };
+            assert_eq!(no_collision_empty(&mut scene, bounds), empty);
+            assert_eq!(scene.cells_without_collision(bounds), empty);
+            assert_eq!(game.world.is_air(game.world.block(320, 64, 0)), empty);
+            assert_eq!(game.world.loaded(320, 0), !empty);
+            assert_eq!(game.precipitation(320, 64, 0), (!empty).then_some(false));
+            assert_eq!(
+                game.biome_at([320.5, 64.0, 0.5]),
+                if empty {
+                    "minecraft:plains"
+                } else {
+                    "minecraft:forest"
+                }
+            );
+            let particles = horizon_client::particles::ParticleLevel {
+                world: &game.world,
+                facts: game.res.facts(),
+                collision: game.collision,
+                player: None,
+                cached_chunk: std::cell::Cell::new(None),
+            };
+            assert_eq!(game.world.is_air(particles.block(320, 64, 0)), empty);
+            assert_eq!(game.world.set(320, 64, 0, game.world.air).is_err(), empty);
+        }
     });
 
     if let Ok(dir) = std::env::var("HORIZON_CHUNK_STORAGE_FIXTURE") {
@@ -7921,6 +8027,7 @@ fn world_snapshot_keeps_retained_columns_and_the_view_radius() {
         }))
         .unwrap();
         game.handle_packet(chunk_pkt(0, 0)).unwrap();
+        game.handle_packet(chunk_pkt(1, 0)).unwrap();
         // (0, 0) is where the player is; (40, 0) is left behind. The centre then sits on
         // (20, 0), as it briefly does on an old place during a proxy switch.
         for x in [40, 20] {
@@ -7934,6 +8041,13 @@ fn world_snapshot_keeps_retained_columns_and_the_view_radius() {
         for x in [0, 40] {
             assert!(game.world.chunks.contains_key(&(x, 0)));
         }
+
+        // A forgotten slot still holds blocks, but writing it as a new
+        // LevelChunkWithLight would restore its old mesh on playback.
+        game.handle_packet(C::ForgetLevelChunk(play::ForgetLevelChunk { pos: [1, 0] }))
+            .unwrap();
+        assert!(game.world.chunks.contains_key(&(1, 0)));
+        assert!(!game.streaming.is_lit(1, 0));
 
         let recorder = StudioRecorder::start(mcpr_path.clone(), Metadata::default()).unwrap();
         game.dump_world_snapshot_to_recorder(&recorder);

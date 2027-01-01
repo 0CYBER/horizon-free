@@ -105,7 +105,11 @@ impl Game<'_> {
             let Some(entity) = snapshots.get(&ticker.0).and_then(|s| s.entity.as_ref()) else {
                 continue;
             };
-            let state = self.world.block(x, y, z);
+            // LevelChunk.BoundTickingBlockEntity.tick reads the owning
+            // column directly, even outside the player's cache window.
+            let Some(state) = self.world.resident_block(x, y, z) else {
+                continue;
+            };
             let handle = mod_api::__private::game::block_entity_ref(level, [x, y, z], generation);
             self.native_block_entity_client_tick([x, y, z], handle, state, entity);
         }

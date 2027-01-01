@@ -116,8 +116,7 @@ impl Game<'_> {
         } = *pose;
         let biome = self
             .world
-            .chunks
-            .get(&(block[0] >> 4, block[2] >> 4))
+            .visible_chunk(block[0] >> 4, block[2] >> 4)
             .map(|c| c.biome(block[0], block[1], block[2]))
             .unwrap_or(0);
         let environment = self.view_environment();
@@ -127,11 +126,10 @@ impl Game<'_> {
         // where the column holds one per quart cell), plains where no chunk is loaded.
         let biomes = world_biomes!(self);
         let weights = {
-            let chunks = &self.world.chunks;
             let plains = biomes.id("minecraft:plains");
             horizon_client::biome::gaussian_weights(camera.to_array(), |qx, qy, qz| {
-                chunks
-                    .get(&(qx >> 2, qz >> 2))
+                self.world
+                    .visible_chunk(qx >> 2, qz >> 2)
                     .map_or(plains, |c| c.biome(qx * 4 + 2, qy * 4 + 2, qz * 4 + 2))
             })
         };

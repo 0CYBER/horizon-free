@@ -740,14 +740,19 @@ impl Game<'_> {
         // from another view (its shadow pass), so it gets every beam.
         let frustum =
             frustum.filter(|_| self.pack_ids.is_none() && self.native_shaders.picked.is_empty());
+        // A far beam already kept below may outlive its owner. Only a
+        // live column may contribute fresh beams to either pass.
+        let live = |x: i32, z: i32| self.remote.is_none() || self.streaming.is_lit(x >> 4, z >> 4);
         let mut test_beams: Vec<_> = world
             .block_entities
             .boxes()
+            .filter(|(k, _)| live(k.0, k.2))
             .filter_map(|(k, e)| Some((*k, self.test_instance_beam(e)?)))
             .collect();
         let mut beacons = world
             .block_entities
             .listed(horizon_client::block_entities::Listed::Beacon)
+            .filter(|(k, _)| live(k.0, k.2))
             .filter_map(|(k, e)| Some((k, beam(e)?)));
         if self.lod.is_none() {
             self.far_beacons.clear();
@@ -756,7 +761,8 @@ impl Game<'_> {
             // its block entity decides whether the beam is still there.
             self.far_beacons.retain(|&pos, _| {
                 let (x, _, z) = pos;
-                !world.chunks.contains_key(&(x >> 4, z >> 4))
+                !live(x, z)
+                    || !world.chunks.contains_key(&(x >> 4, z >> 4))
                     || world
                         .block_entities
                         .get(&pos)
@@ -838,6 +844,7 @@ impl Game<'_> {
             // Far terrain may retain a beam after its owner unloads. A test
             // instance's diagnostic beam is not a beacon renderer either.
             if let Some(draws) = &draws
+                && live(k.0, k.2)
                 && world.block_entities.get(k).and_then(beam).is_some()
             {
                 draws.draw([k.0, k.1, k.2], world.block(k.0, k.1, k.2), out, stock);

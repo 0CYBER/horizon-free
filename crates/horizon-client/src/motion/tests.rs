@@ -3124,6 +3124,18 @@ fn resident_fluid_heights_are_measured_from_the_feet() {
         assert_eq!(w.player.fluids.was_touching_water, water > 0.0, "x {x}");
         assert_eq!(w.player.is_in_lava(), lava > 0.0, "x {x}");
     }
+
+    // EntityFluidInteraction requires the adjacent column for its expanded
+    // scan, even when the player's entire box is in the visible water cell.
+    let water = assets.registry.default_state("minecraft:water").unwrap();
+    scene.set(15, 4, 8, water).unwrap();
+    for (center, wet) in [(-5, false), (0, true)] {
+        scene.client_chunk_window = Some(((center, 0), 5));
+        let mut player = PlayerMotion::new(&v.motion, Vec3::new(15.5, 4.0, 8.5)).unwrap();
+        let mut w = motion_world(v, &mut player, &mut scene);
+        w.fluid_base_tick().unwrap();
+        assert_eq!(w.player.fluid_height(WATER) > 0.0, wet);
+    }
 }
 
 #[test]

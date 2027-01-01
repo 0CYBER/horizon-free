@@ -410,7 +410,7 @@ impl<'a> ParticleLevel<'a> {
         let chunk = match self.cached_chunk.get() {
             Some(((ccx, ccz), c)) if ccx == cx && ccz == cz => c,
             _ => {
-                let c = self.world.chunks.get(&(cx, cz)).map(|c| c.as_ref());
+                let c = self.world.visible_chunk(cx, cz);
                 self.cached_chunk.set(Some(((cx, cz), c)));
                 c
             }

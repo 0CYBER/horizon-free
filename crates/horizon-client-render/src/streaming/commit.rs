@@ -734,7 +734,11 @@ impl Streaming {
             {
                 let ranges = self.ranges();
                 for &(x, z) in world.dirty_light.iter() {
-                    if !world.chunks.contains_key(&(x, z)) {
+                    // A remote column kept after a forget has no light until it
+                    // is sent again. Nearby bulk edits can still queue it here.
+                    if !world.chunks.contains_key(&(x, z))
+                        || (self.remote && !self.lit.contains(&(x, z)))
+                    {
                         gone.push((x, z));
                     } else if room > 0
                         && self.light_region_ready(world, x, z)

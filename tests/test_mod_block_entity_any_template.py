@@ -76,8 +76,10 @@ impl GameLevel {
     fn adjust_piston_carries_block_entity(&self, _pos: BlockPos, _state: BlockStateId) -> Option<bool> { self.carries }
 }
 struct ViewDistances { furthest: f64 }
-struct Game { world: World, res: Res, kept_block_entities: std::cell::RefCell<Kept> }
+struct Game { world: World, res: Res, lit: bool, kept_block_entities: std::cell::RefCell<Kept> }
 impl Game {
+    // All positions in the render list fixture share the same column.
+    fn block_entity_column_lit(&self, _x: i32, _z: i32) -> bool { self.lit }
     // The parts' view distances are their own test (`view_distances_are_asked_once_per_mod_block`).
     fn view_distances(&self) -> ViewDistances { ViewDistances { furthest: VIEW_DISTANCE } }
     UNTEMPLATED
@@ -146,6 +148,7 @@ fn the_render_list_holds_mod_entities_of_templates_without_one() {
     let game = |entities: Vec<((i32, i32, i32), BlockEntity)>| Game {
         world: World { block_entities: Entities(entities.into_iter().collect()) },
         res: Res,
+        lit: true,
         kept_block_entities: std::cell::RefCell::new(Kept::default()),
     };
     // x == 0 gives state 0 (template without an entity, a part draws test:casing);
@@ -161,6 +164,9 @@ fn the_render_list_holds_mod_entities_of_templates_without_one() {
     let mut listed = game.untemplated_mod_block_entities(DVec3 { x: 0.0, z: 0.0 });
     listed.sort();
     assert_eq!(listed, vec![([0, 64, 0], 0), ([2, 64, 0], 2)]);
+    // A forget hides the part and its kept geometry before the replacement arrives.
+    game.lit = false;
+    assert!(game.untemplated_mod_block_entities(DVec3 { x: 0.0, z: 0.0 }).is_empty());
 }
 """
 

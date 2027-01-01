@@ -52,7 +52,7 @@ impl Game<'_> {
     /// Whether precipitation at a column is snow (Biome.coldEnoughToSnow:
     /// height adjusted temperature) or none (no precipitation).
     pub(super) fn precipitation(&self, x: i32, y: i32, z: i32) -> Option<bool> {
-        let chunk = self.world.chunks.get(&(x >> 4, z >> 4))?;
+        let chunk = self.world.visible_chunk(x >> 4, z >> 4)?;
         self.res
             .biomes()
             .get(chunk.biome(x, y, z))

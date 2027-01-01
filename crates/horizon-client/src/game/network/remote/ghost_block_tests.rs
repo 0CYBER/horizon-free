@@ -118,6 +118,27 @@ fn a_ghost_needs_a_loaded_position_a_known_state_and_a_server() {
         assert!(!game.client_set_block([100, 64, 100], stone));
         assert!(!game.client_set_block([1, 100_000, 1], stone));
         assert!(!game.client_set_block([1, 64, 1], BlockStateId(u32::MAX)));
+        // A targeted ghost ends on forget even if the storage ring keeps
+        // the underlying blocks for a possible return.
+        let pos = [1, 64, 1];
+        assert!(game.client_set_block(pos, stone));
+        assert!(game.world.set_ghost_targeting(pos, true));
+        game.handle_packet(C::SetChunkCacheCenter(play::SetChunkCacheCenter {
+            x: 400,
+            z: 0,
+        }))
+        .unwrap();
+        game.handle_packet(C::ForgetLevelChunk(play::ForgetLevelChunk { pos: [0, 0] }))
+            .unwrap();
+        assert!(game.world.chunks.contains_key(&(0, 0)));
+        assert_eq!(game.world.targeted_ghost_at(pos), None);
+        game.handle_packet(C::SetChunkCacheCenter(play::SetChunkCacheCenter {
+            x: 0,
+            z: 0,
+        }))
+        .unwrap();
+        assert!(!game.client_reset_block(pos));
+
         assert!(game.client_set_block([1, 64, 1], stone));
         game.handle_packet(C::ForgetLevelChunk(play::ForgetLevelChunk { pos: [0, 0] }))
             .unwrap();

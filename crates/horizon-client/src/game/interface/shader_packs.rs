@@ -1139,8 +1139,7 @@ impl Game<'_> {
         let light = self.world.light(at.x, at.y, at.z);
         let biome = self
             .world
-            .chunks
-            .get(&(at.x >> 4, at.z >> 4))
+            .visible_chunk(at.x >> 4, at.z >> 4)
             .map(|c| c.biome(at.x, at.y, at.z));
         let (held_items, held_light) = self.held_for_pack();
         let held_item = self.held_material_for_pack();

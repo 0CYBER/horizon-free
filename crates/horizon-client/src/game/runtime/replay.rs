@@ -1399,7 +1399,15 @@ impl Game<'_> {
 
         // In view first: no two of those share a cache slot, so playback keeps a column outside
         // the view that shares one with a column inside.
-        let mut chunks: Vec<_> = self.world.chunks.iter().collect();
+        // A distant column the server has not forgotten is still live.
+        // A forgotten slot has no light and must not become a fresh chunk
+        // on playback just because its blocks remain in the cache.
+        let mut chunks: Vec<_> = self
+            .world
+            .chunks
+            .iter()
+            .filter(|&(&(x, z), _)| self.streaming.is_lit(x, z))
+            .collect();
         chunks.sort_unstable_by_key(|&(&(x, z), _)| {
             let inside = Self::chunk_inside_remote_range(r.chunk_center, r.view_distance, x, z);
             (!inside, x, z)

@@ -212,7 +212,7 @@ impl Game<'_> {
         let (cx, cz) = (eye[0] >> 4, eye[2] >> 4);
         for chunk_x in cx - 2..=cx + 2 {
             for chunk_z in cz - 2..=cz + 2 {
-                if !self.world.chunks.contains_key(&(chunk_x, chunk_z)) {
+                if self.world.visible_chunk(chunk_x, chunk_z).is_none() {
                     continue;
                 }
                 for kind in HeightmapType::ALL

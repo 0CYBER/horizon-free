@@ -273,7 +273,10 @@ impl Game<'_> {
         let known = horizon_client::chunk::known_block_state(state);
         let state = BlockStateId(if known { state } else { 0 });
         let previous = self.world.block(pos[0], pos[1], pos[2]);
-        let wrote = self.world.loaded(pos[0], pos[2])
+        // ClientChunkCache.getChunk returns the empty chunk outside the view,
+        // even if the old column still occupies its slot.
+        let wrote = self.remote_chunk_in_range(pos[0] >> 4, pos[2] >> 4)
+            && self.world.loaded(pos[0], pos[2])
             && self.world.set(pos[0], pos[1], pos[2], state).is_ok();
         if wrote {
             self.sync_block_entity((pos[0], pos[1], pos[2]), Some(previous), state);

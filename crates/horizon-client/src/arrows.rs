@@ -1656,7 +1656,7 @@ impl ArrowScene<'_> {
         );
         for x in (low.x - 1) >> 4..=(high.x + 1) >> 4 {
             for z in (low.z - 1) >> 4..=(high.z + 1) >> 4 {
-                if !self.world.chunks.contains_key(&(x, z)) {
+                if self.world.visible_chunk(x, z).is_none() {
                     return false;
                 }
             }
@@ -1986,7 +1986,7 @@ impl FluidInteractionWorld for Ticker<'_, '_, '_> {
         ))
     }
     fn loaded_chunk(&mut self, x: i32, z: i32) -> Result<Option<()>, Error> {
-        Ok(self.scene.world.chunks.contains_key(&(x, z)).then_some(()))
+        Ok(self.scene.world.visible_chunk(x, z).map(|_| ()))
     }
     fn chunk_sections(&mut self, _: ()) -> Result<FluidSections<'_>, Error> {
         let layout = self.scene.world.layout();

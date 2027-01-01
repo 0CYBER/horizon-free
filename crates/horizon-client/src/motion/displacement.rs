@@ -275,7 +275,7 @@ impl MotionWorld<'_, '_, '_> {
             section((at.z - half).floor()),
             section((at.z + half).ceil()),
         );
-        Ok(!(x0..=x1).all(|x| (z0..=z1).all(|z| self.scene.chunks.contains_key(&(x, z)))))
+        Ok(!(x0..=x1).all(|x| (z0..=z1).all(|z| self.scene.visible_chunk(x, z).is_some())))
     }
     /// `Entity.updateFallDistanceAndCheckFallDamage` for the player: the
     /// move's drop accumulates (in double) and scales by the fluids

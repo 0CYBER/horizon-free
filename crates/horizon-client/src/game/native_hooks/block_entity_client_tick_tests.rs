@@ -4,7 +4,7 @@
 //! told once per client tick each, between `client_tick_pre`, the level's pre and its post, and
 //! `client_tick_post`, in the ticker list's order, with the data the frame's drain merged; not
 //! while paused or frozen; a type that didn't declare them never; a copy removed or whose column
-//! the server forgets not again; and a server, the world's own ticks, never.
+//! the client evicts not again; and a server, the world's own ticks, never.
 use super::block_entity_client_tick::CLIENT_SNAPSHOTS_MADE;
 use crate::game::native_entity_refs::tests::{run_fresh_cases, with_game_at};
 use crate::game::world_loading::WorldRequest;
@@ -220,6 +220,9 @@ fn a_clients_frames_tick_its_declared_copies_until_they_go() {
             "minecraft:block_entity_type".into(),
             horizon_protocol::registry::Ids::from_names(types.map(str::to_owned).to_vec()),
         );
+        let center =
+            |x| play::Clientbound::SetChunkCacheCenter(play::SetChunkCacheCenter { x, z: CHUNK.1 });
+        game.handle_packet(center(CHUNK.0)).unwrap();
         for (x, z) in [CHUNK, (101, 100)] {
             game.streaming
                 .insert_remote(&mut game.world, Chunk::empty(x, z));
@@ -279,6 +282,19 @@ fn a_clients_frames_tick_its_declared_copies_until_they_go() {
         let data = format!("data {:?} 31", HUMS[0]);
         assert_eq!(take_events(), [vec![data], all(31), all(31)].concat());
         assert_eq!(CLIENT_SNAPSHOTS_MADE.load(Ordering::Relaxed) - made, 1);
+
+        // A centre change hides the stored blocks from gameplay, but the
+        // owning column still ticks each copy with its real state and handle.
+        game.handle_packet(center(400)).unwrap();
+        game.handle_packet(play::Clientbound::ForgetLevelChunk(
+            play::ForgetLevelChunk {
+                pos: [CHUNK.0, CHUNK.1],
+            },
+        ))
+        .unwrap();
+        assert!(!game.world.loaded(HUMS[0][0], HUMS[0][2]));
+        assert_eq!(frame(game, 1), (all(31), 0));
+        game.handle_packet(center(CHUNK.0)).unwrap();
 
         // Paused, the client tick runs but not the level; frozen, the level runs but not its
         // block entities.

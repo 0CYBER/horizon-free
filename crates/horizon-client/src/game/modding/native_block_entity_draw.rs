@@ -1248,6 +1248,7 @@ impl Game<'_> {
         self.world
             .block_entities
             .mods_near(camera.x, camera.z, self.view_distances().furthest)
+            .filter(|p| self.block_entity_column_lit(p.0, p.2))
             .map(|p| ([p.0, p.1, p.2], self.world.block(p.0, p.1, p.2).0))
             .filter(|&(pos, state)| {
                 let facts = self.res.facts().get(BlockStateId(state));

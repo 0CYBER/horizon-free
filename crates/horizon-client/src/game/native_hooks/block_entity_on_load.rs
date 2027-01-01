@@ -40,7 +40,7 @@ impl Game<'_> {
         };
         let Some(level) = level else { return };
         let mut remaining = self.world.block_entities.pending_on_load_len();
-        while let Some((pos, _)) = self
+        while let Some((pos, generation)) = self
             .world
             .block_entities
             .next_on_load_in_batch(&mut remaining)
@@ -48,9 +48,13 @@ impl Game<'_> {
             if !mod_api::__private::has_part_hook(mod_api::HookId::BlockEntityOnLoad) {
                 continue;
             }
-            let Some(entity) = self.block_entity(level, [pos.0, pos.1, pos.2]) else {
-                continue;
-            };
+            // The queue checked this exact generation. Its column may have
+            // moved outside the player window since the notice was queued.
+            let entity = mod_api::__private::game::block_entity_ref(
+                level,
+                [pos.0, pos.1, pos.2],
+                generation,
+            );
             let Some(id) = self.block_entity_kind(entity) else {
                 continue;
             };

@@ -149,6 +149,31 @@ fn block_entity_data_received_after_merge() {
                 Some(&Tag::Int(3))
             );
             seen.lock().unwrap().clear();
+            // The column still owns its slot, but getChunk outside the view is empty.
+            use horizon_protocol::packets::play::{self, Clientbound as C};
+            let center = |x| C::SetChunkCacheCenter(play::SetChunkCacheCenter { x, z: 0 });
+            game.handle_packet(center(100)).unwrap();
+            game.handle_packet(C::ForgetLevelChunk(play::ForgetLevelChunk { pos: [0, 0] }))
+                .unwrap();
+            game.handle_packet(C::BlockEntityData(play::BlockEntityData {
+                pos: [1, 64, 1],
+                kind: 0,
+                tag: tag(9),
+            }))
+            .unwrap();
+            game.handle_packet(center(0)).unwrap();
+            assert!(seen.lock().unwrap().is_empty(), "late packet");
+            game.handle_packet(C::BlockEntityData(play::BlockEntityData {
+                pos: [1, 64, 1],
+                kind: 0,
+                tag: Tag::Compound(Default::default()),
+            }))
+            .unwrap();
+            assert_eq!(
+                seen.lock().unwrap()[0].3.get(&"count".into()),
+                Some(&Tag::Int(3))
+            );
+            seen.lock().unwrap().clear();
             game.remote_block_entity_data([1, 64, 1], 0, UpdatePacket, &Tag::End);
             assert_eq!(seen.lock().unwrap().len(), 0, "packet absent");
             // Existing entity on an invalid holder must not receive or apply data.

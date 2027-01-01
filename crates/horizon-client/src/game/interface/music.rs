@@ -327,8 +327,7 @@ impl Game<'_> {
             p[2].floor() as i32,
         );
         self.world
-            .chunks
-            .get(&(x >> 4, z >> 4))
+            .visible_chunk(x >> 4, z >> 4)
             .map_or("minecraft:plains", |c| {
                 world_biomes!(self).name(c.biome(x, y, z))
             })

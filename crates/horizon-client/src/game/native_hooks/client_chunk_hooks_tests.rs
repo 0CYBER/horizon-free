@@ -349,6 +349,37 @@ fn a_client_reports_the_piston_replay_before_the_matching_update() {
             .unwrap()
             .id("minecraft:piston")
             .unwrap();
+        // The piston is still in view, but the block it would push has left it.
+        game.handle_packet(C::SetChunkCacheRadius(play::Distance { distance: 2 }))
+            .unwrap();
+        game.remote_chunk(&stone_column(game, 1, 0), None);
+        game.world.set(15, 64, 0, piston).unwrap();
+        game.handle_packet(C::SetChunkCacheCenter(play::SetChunkCacheCenter {
+            x: -5,
+            z: 0,
+        }))
+        .unwrap();
+        game.handle_packet(C::ForgetLevelChunk(play::ForgetLevelChunk { pos: [1, 0] }))
+            .unwrap();
+        game.handle_packet(C::BlockEvent(play::BlockEvent {
+            pos: [15, 64, 0],
+            b0: 0,
+            b1: Direction::East as u8,
+            block,
+        }))
+        .unwrap();
+        game.handle_packet(C::SetChunkCacheCenter(play::SetChunkCacheCenter {
+            x: 0,
+            z: 0,
+        }))
+        .unwrap();
+        assert_eq!(
+            game.world.block(16, 64, 0),
+            stone,
+            "a push crossed the view boundary"
+        );
+        changes();
+
         for z in [9, 12] {
             game.world.set(2, 64, z, piston).unwrap();
             let arm = [3, 64, z];
@@ -360,13 +391,25 @@ fn a_client_reports_the_piston_replay_before_the_matching_update() {
                 expected.push(("minecraft:torch", "minecraft:air", false));
             }
             expected.push(("minecraft:air", "minecraft:moving_piston", false));
-            game.handle_packet(C::BlockEvent(play::BlockEvent {
-                pos: [2, 64, z],
-                b0: 0,
-                b1: Direction::East as u8,
-                block,
-            }))
-            .unwrap();
+            let extend = || {
+                C::BlockEvent(play::BlockEvent {
+                    pos: [2, 64, z],
+                    b0: 0,
+                    b1: Direction::East as u8,
+                    block,
+                })
+            };
+            if z == 9 {
+                let center = |x| C::SetChunkCacheCenter(play::SetChunkCacheCenter { x, z: 0 });
+                game.handle_packet(center(100)).unwrap();
+                game.handle_packet(C::ForgetLevelChunk(play::ForgetLevelChunk { pos: [0, 0] }))
+                    .unwrap();
+                game.handle_packet(extend()).unwrap();
+                game.handle_packet(center(0)).unwrap();
+                assert!(changes().is_empty(), "a piston outside the view moved");
+                assert_eq!(game.world.block(2, 64, z), piston);
+            }
+            game.handle_packet(extend()).unwrap();
             let id = |state: BlockState| mod_api::__private::block_key_id(state.block()).unwrap();
             let heard: Vec<_> = changes()
                 .into_iter()
@@ -419,7 +462,11 @@ fn every_route_that_frees_a_column_tells_its_unload() {
         let view_range = (radius.max(2) + 3) * 2 + 1;
         game.remote_chunk(&stone_column(game, 0, 0), None);
         take_calls();
-        game.remote.as_mut().unwrap().chunk_center = (view_range, 0);
+        game.handle_packet(C::SetChunkCacheCenter(play::SetChunkCacheCenter {
+            x: view_range,
+            z: 0,
+        }))
+        .unwrap();
         game.remote_chunk(&stone_column(game, view_range, 0), None);
         assert_eq!(
             take_calls(),

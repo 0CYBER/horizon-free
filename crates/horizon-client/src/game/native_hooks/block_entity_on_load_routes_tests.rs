@@ -394,8 +394,17 @@ mod tests {
                 assert_eq!(game.world.block_entities.pending_on_load_len(), 1);
                 let level = game.level("minecraft:overworld").unwrap();
                 let first = game.block_entity(level, [1, 64, 1]).unwrap();
+                // A centre change before the tick hides the slot from new
+                // position queries but does not detach its queued instance.
+                use horizon_protocol::packets::play;
+                let center = |x| {
+                    play::Clientbound::SetChunkCacheCenter(play::SetChunkCacheCenter { x, z: 0 })
+                };
+                game.handle_packet(center(400)).unwrap();
+                assert!(game.block_entity(level, [1, 64, 1]).is_none());
                 game.fire_pending_block_entity_loads();
                 assert_eq!(*log.lock().unwrap(), [("client_load", 23)]);
+                game.handle_packet(center(0)).unwrap();
                 game.remote_chunk(&packet, None);
                 assert_ne!(game.block_entity(level, [1, 64, 1]).unwrap(), first);
                 game.fire_pending_block_entity_loads();

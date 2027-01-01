@@ -364,7 +364,7 @@ impl Game<'_> {
         if y < self.world.bottom_y() || y >= self.world.top_y() {
             return;
         }
-        if let Some(chunk) = self.world.chunks.get(&(x >> 4, z >> 4))
+        if let Some(chunk) = self.world.visible_chunk(x >> 4, z >> 4)
             && let Some(biome) = self.res.biomes().list.get(chunk.biome(x, y, z) as usize)
         {
             d.fact(Group::Position, "Biome", Fact::default().value(&biome.name));

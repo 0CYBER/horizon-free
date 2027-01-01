@@ -422,6 +422,9 @@ impl Game<'_> {
         // Test instance blocks are among the boxes (`BlockEntities::boxes`), not every block
         // entity of the world, every frame.
         for (pos, entity) in self.world.block_entities.boxes() {
+            if !self.block_entity_column_lit(pos.0, pos.2) {
+                continue;
+            }
             let BlockEntity::TestInstanceBlock(b) = entity else {
                 continue;
             };

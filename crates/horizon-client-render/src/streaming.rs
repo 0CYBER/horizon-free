@@ -840,7 +840,7 @@ impl Streaming {
         chunks
     }
 
-    /// Clear streaming state after resident remote columns have been removed.
+    /// Clear streaming state even when the remote column keeps its storage slot.
     pub fn forget_columns(&mut self, world: &mut World, gone: &FxHashSet<(i32, i32)>) {
         // Every column held (a far teleport): no pending section is left to keep, and a
         // pass over them all (80,000 at render distance 32) took 1.7 ms of the frame.
@@ -869,13 +869,20 @@ impl Streaming {
         {
             release_columns(&mut queue, gone);
         }
+        let mut removed_snapshot = false;
         for &(x, z) in gone {
             self.lit.remove(&(x, z));
             self.meshed.remove(&(x, z));
             self.deferral.built.remove(&(x, z));
             self.lighting.remove(&(x, z));
+            removed_snapshot |= self.light_snapshots.remove(&(x, z)).is_some();
+            self.light_raced.remove(&(x, z));
+            world.dirty_light.remove(&(x, z));
             world.dirty_sections.take_column(x, z);
             world.entities_pending.remove(&(x, z));
+        }
+        if removed_snapshot {
+            self.prune_light_log();
         }
     }
     /// Queue a job for the column `at`, nearest first (`queued_priority`); `bias`
@@ -1236,6 +1243,11 @@ impl Streaming {
                 let n = world
                     .chunks
                     .canonical((x + dx as i32 - 1, z + dz as i32 - 1));
+                // A retained remote slot can hold a light source that was
+                // removed while away. Wait for its replacement even on retries.
+                if self.remote && !self.lit.contains(&n) {
+                    return None;
+                }
                 region[dz][dx] = match world.chunks.get(&n) {
                     Some(chunk) => Some(chunk.clone()),
                     None if !self.in_range(n.0, n.1, 1) && self.decorated.contains(&n) => {
@@ -1287,6 +1299,15 @@ impl Streaming {
     /// view turns out empty is skipped when its region is built, and asked
     /// for again, as `light_region` returning `None` always was.
     fn light_region_ready(&self, world: &World, x: i32, z: i32) -> bool {
+        if self.remote {
+            return (-1..=1).all(|dz| {
+                (-1..=1).all(|dx| {
+                    let n = world.chunks.canonical((x + dx, z + dz));
+                    self.lit.contains(&n)
+                        && world.chunks.get(&n).is_some_and(|c| !c.dynamic_pending)
+                })
+            });
+        }
         light_region_ready(
             world,
             |x, z| self.in_range(x, z, 1),

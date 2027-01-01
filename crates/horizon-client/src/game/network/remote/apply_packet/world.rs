@@ -2,7 +2,10 @@ use super::*;
 
 impl Game<'_> {
     pub(super) fn apply_block_event_packet(&mut self, p: &play::BlockEvent) -> Result<()> {
-        if self.client_mod_block_event(Self::native_client_level, p) {
+        // Level.blockEvent cannot trigger a piston in an out-of-view slot.
+        if !self.remote_chunk_in_range(p.pos[0] >> 4, p.pos[2] >> 4)
+            || self.client_mod_block_event(Self::native_client_level, p)
+        {
             return Ok(());
         }
         let pos = horizon_core::position::BlockPos::new(p.pos[0], p.pos[1], p.pos[2]);

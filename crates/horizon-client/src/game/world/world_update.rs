@@ -506,8 +506,9 @@ impl Game<'_> {
             let changed = horizon_client::lan::handoff::take_changed(self.dim.id());
             if let Some(lod) = &mut self.lod {
                 for chunk in changed {
-                    let column = (chunk.x, chunk.z);
-                    if self.world.chunks.contains_key(&column) {
+                    // A forgotten slot is no longer the source of far
+                    // terrain, even while we keep its blocks for a return.
+                    if self.streaming.is_lit(chunk.x, chunk.z) {
                         continue;
                     }
                     lod.observe(&chunk, self.res.facts());
@@ -934,7 +935,9 @@ impl Game<'_> {
                         break;
                     }
                     for key in asks {
-                        if let Some(chunk) = self.world.chunks.get(&key) {
+                        if (self.remote.is_none() || self.streaming.is_lit(key.0, key.1))
+                            && let Some(chunk) = self.world.chunks.get(&key)
+                        {
                             self.lod_observe.remove(&key);
                             lod.observe(chunk, self.res.facts());
                             remaining -= 1;
@@ -945,7 +948,9 @@ impl Game<'_> {
                     && let Some(&key) = self.lod_observe.iter().next()
                 {
                     self.lod_observe.remove(&key);
-                    if let Some(chunk) = self.world.chunks.get(&key) {
+                    if (self.remote.is_none() || self.streaming.is_lit(key.0, key.1))
+                        && let Some(chunk) = self.world.chunks.get(&key)
+                    {
                         lod.observe(chunk, self.res.facts());
                     }
                 }

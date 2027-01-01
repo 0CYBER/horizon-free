@@ -1267,6 +1267,9 @@ impl Game<'_> {
     /// goes takes its block entities with it. Its passages go with it, and its
     /// jukeboxes' songs stop (`ClientLevel.unload` -> `clearAllBlockEntities`).
     pub(in crate::game) fn client_chunk_unload(&mut self, x: i32, z: i32, level_stays: bool) {
+        // The unload callbacks read the stored column one last time, even
+        // when a slot is reused outside the current gameplay window.
+        let window = self.world.client_chunk_window.take();
         self.forget_chunk_passages(x, z);
         self.client_jukeboxes_removed((x, z));
         if mod_api::__private::listened(mod_api::HookId::ClientChunkUnload)
@@ -1277,6 +1280,7 @@ impl Game<'_> {
         if level_stays && let Some(level) = self.native_client_level() {
             self.notify_chunk_block_entities_unloaded(level, (x, z));
         }
+        self.world.client_chunk_window = window;
     }
 
     /// The client level's dimension, as the server named it, for the client

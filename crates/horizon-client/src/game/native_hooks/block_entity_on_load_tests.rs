@@ -184,6 +184,30 @@ mod tests {
                     assert_eq!(*log.lock().unwrap(), [(1, 7)]);
                     game.fire_pending_block_entity_loads();
                     assert_eq!(*log.lock().unwrap(), [(1, 7)]);
+
+                    // A barrel shares the chest storage variant. Enumeration
+                    // must resolve the type from its owning column.
+                    let barrel = game
+                        .pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:barrel")
+                        .unwrap();
+                    game.world.set(2, 64, 1, barrel).unwrap();
+                    game.world
+                        .block_entities
+                        .insert((2, 64, 1), BlockEntity::Chest(Vec::new()));
+                    use horizon_protocol::packets::play;
+                    game.handle_packet(play::Clientbound::SetChunkCacheCenter(
+                        play::SetChunkCacheCenter { x: 400, z: 0 },
+                    ))
+                    .unwrap();
+                    let level = game.native_client_level().unwrap();
+                    let entries = game
+                        .level_block_entities(level, [2, 64, 1], [3, 65, 2])
+                        .unwrap();
+                    assert_eq!(entries.len(), 1);
+                    assert_eq!(entries[0].id, "minecraft:barrel");
                 });
             },
         );
