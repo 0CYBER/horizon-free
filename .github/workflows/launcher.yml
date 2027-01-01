@@ -18,7 +18,7 @@ name: launcher
 # Developer ID, notarized and stapled, from the runner's signing keychain (packaging/macos/README.md);
 # the app uses ad hoc signing off main, when the identity is unset, or on hosted Macs: the default, since the signing
 # Mac is gone (2026-12); a manual run with hosted_macos=false waits for it.
-# With hosted_macos, macos_on_intel builds both macOS launchers on hosted Intel Macs instead (macos-15-intel), for when
+# With hosted_macos, macos_on_intel builds both macOS launchers on hosted Intel Macs instead (macos-26-intel), for when
 # no hosted Apple Silicon runner is free: the Intel one natively, the Apple Silicon one cross-compiled for
 # aarch64-apple-darwin, whose tests compile but don't run, and whose version check and smoke test are skipped, since
 # an Intel Mac can't run it.
@@ -223,7 +223,7 @@ jobs:
     runs-on: >-
       ${{ matrix.mac && (needs.decide.outputs.main == 'true' && needs.decide.outputs.hosted_macos != 'true'
           && (vars.MAC_RUNNER || 'horizon-release')
-          || needs.decide.outputs.macos_on_intel == 'true' && 'macos-15-intel' || 'macos-15')
+          || needs.decide.outputs.macos_on_intel == 'true' && 'macos-26-intel' || 'macos-26')
           || matrix.os }}
     # Notarizing the app and then the .dmg can take a few minutes each. The Mac mini's builds (main) may first wait
     # up to 60 min for their turn at compiling (tools/compile_lock.py); the leg itself took 5-6 min on 2026-11-20.
@@ -411,7 +411,7 @@ jobs:
             rustflags: -C target-feature=+crt-static
     # macos_on_intel is for when no Apple silicon runner answers: these legs ask for none then either, and the arm64
     # tests only compile, as in build.
-    runs-on: ${{ matrix.mac && needs.decide.outputs.macos_on_intel == 'true' && 'macos-15-intel' || matrix.os }}
+    runs-on: ${{ matrix.mac && needs.decide.outputs.macos_on_intel == 'true' && 'macos-26-intel' || matrix.os }}
     timeout-minutes: 60
     env:
       ARM64_ON_INTEL: ${{ matrix.name == 'macos' && needs.decide.outputs.macos_on_intel == 'true' && 'yes' || '' }}
@@ -497,10 +497,10 @@ jobs:
             os: ubuntu-22.04
             binary: horizon-launcher
           - name: macos
-            os: macos-15
+            os: macos-26
             binary: horizon-launcher
           - name: macos-x64
-            os: macos-15-intel
+            os: macos-26-intel
             binary: horizon-launcher
           - name: windows
             os: windows-latest
@@ -512,7 +512,7 @@ jobs:
             pe_arch: arm64
     # macos_on_intel is for when no Apple silicon runner answers: the arm64 launcher goes untested then, as in build.
     runs-on: >-
-      ${{ matrix.name == 'macos' && needs.decide.outputs.macos_on_intel == 'true' && 'macos-15-intel' || matrix.os }}
+      ${{ matrix.name == 'macos' && needs.decide.outputs.macos_on_intel == 'true' && 'macos-26-intel' || matrix.os }}
     timeout-minutes: 30
     defaults:
       run:

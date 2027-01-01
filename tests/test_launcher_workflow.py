@@ -377,7 +377,7 @@ class BranchBuilds(unittest.TestCase):
                     names = [step["name"] for step in mac["steps"]]
                     if event != "workflow_dispatch":
                         # Nobody chose the signing Mac: a release never waits for one that may not be there.
-                        self.assertEqual(mac["runs_on"], "macos-15")
+                        self.assertEqual(mac["runs_on"], "macos-26")
                         self.assertNotIn("The signing keychain, unlocked", names)
                         continue
                     self.assertEqual(mac["runs_on"], VARS["MAC_RUNNER"])
@@ -510,7 +510,7 @@ class BranchBuilds(unittest.TestCase):
                 for job_name in ("build macos", "build macos-x64"):
                     normal_job = regular.pop(job_name)
                     mac = hosted.pop(job_name)
-                    self.assertEqual(mac["runs_on"], "macos-15")
+                    self.assertEqual(mac["runs_on"], "macos-26")
                     self.assertEqual(mac["environment"], "")
                     self.assertEqual(mac["writes"], set())
                     self.assertEqual(mac["secrets"], set())
@@ -532,15 +532,15 @@ class BranchBuilds(unittest.TestCase):
         hosted = {job["job"]: job for job in hosted}
         moved = {job["job"]: job for job in moved}
         arm = moved.pop("build macos")
-        self.assertEqual(arm["runs_on"], "macos-15-intel")
+        self.assertEqual(arm["runs_on"], "macos-26-intel")
         toolchain = next(step for step in arm["steps"] if step["uses"].startswith("dtolnay/rust-toolchain@"))
         self.assertEqual(toolchain["with"]["targets"].strip(), "aarch64-apple-darwin")
         # The Intel launcher builds natively there, and still runs its checks.
         intel = moved.pop("build macos-x64")
-        self.assertEqual(intel["runs_on"], "macos-15-intel")
+        self.assertEqual(intel["runs_on"], "macos-26-intel")
         self.assertEqual(intel["env"]["ARM64_ON_INTEL"], "")
         regular_intel = hosted.pop("build macos-x64")
-        self.assertEqual(regular_intel["runs_on"], "macos-15")
+        self.assertEqual(regular_intel["runs_on"], "macos-26")
         self.assertEqual(intel["steps"], regular_intel["steps"])
         # decide builds the dispatched commit (test_macos_on_intel_releases_the_dispatched_commit); nothing else moves.
         for jobs in (moved, hosted):
@@ -557,13 +557,13 @@ class BranchBuilds(unittest.TestCase):
         self.assertEqual(hosted.pop("build macos")["env"]["ARM64_ON_INTEL"], "")
         # Its smoke job asks for no Apple silicon runner either.
         smoke = moved.pop("smoke macos")
-        self.assertEqual(smoke["runs_on"], "macos-15-intel")
+        self.assertEqual(smoke["runs_on"], "macos-26-intel")
         self.assertNotIn("Smoke test", [step["name"] for step in smoke["steps"]])
-        self.assertEqual(hosted.pop("smoke macos")["runs_on"], "macos-15")
+        self.assertEqual(hosted.pop("smoke macos")["runs_on"], "macos-26")
         # Nor do the tests: the Intel ones run, the arm64 ones only compile.
         for name, arm64 in (("test macos", "yes"), ("test macos-x64", "")):
             tests, regular = moved.pop(name), hosted.pop(name)
-            self.assertEqual((tests["runs_on"], tests["env"]["ARM64_ON_INTEL"]), ("macos-15-intel", arm64))
+            self.assertEqual((tests["runs_on"], tests["env"]["ARM64_ON_INTEL"]), ("macos-26-intel", arm64))
             self.assertEqual((regular["runs_on"], regular["env"]["ARM64_ON_INTEL"]), ("blacksmith-12vcpu-macos-15", ""))
             self.assertIn("${ARM64_ON_INTEL:+--target aarch64-apple-darwin --no-run}",
                           next(step["run"] for step in tests["steps"] if step["name"].startswith("Test every")))
@@ -575,7 +575,7 @@ class BranchBuilds(unittest.TestCase):
                 outputs, jobs = run(event, ref, {**inputs, **extra, "macos_on_intel": True})
                 self.assertEqual(outputs["macos_on_intel"], "false")
                 mac = next(job for job in jobs if job["job"] == "build macos")
-                self.assertNotEqual(mac["runs_on"], "macos-15-intel")
+                self.assertNotEqual(mac["runs_on"], "macos-26-intel")
 
     def test_the_downloaded_game_never_runs_where_a_release_is_built(self):
         # `install latest` and the game it brings are downloaded code: a job of its own, on a hosted
