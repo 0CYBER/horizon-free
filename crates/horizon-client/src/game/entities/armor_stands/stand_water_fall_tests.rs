@@ -120,3 +120,33 @@ fn a_no_gravity_stand_in_flowing_lava_is_pushed_once_a_tick() {
         current.x
     );
 }
+
+/// `LivingEntity.causeFallDamage`: past the three safe blocks a stand's landing is heard, with
+/// the fall sound of the block under it (stone: 1.0 * 0.5 and 1.0 * 0.75).
+#[test]
+#[ignore = "daily"]
+fn a_stand_that_falls_over_three_blocks_is_heard_landing() {
+    let heard = |from: f64| {
+        let mut resources = None;
+        let mut game = floored_game(&mut resources);
+        assert!(game.run_command(&format!("summon armor_stand 4.5 {from:.1} 4.5")));
+        game.audio.capture = Some(Vec::new());
+        for _ in 0..60 {
+            game.tick_armor_stands().unwrap();
+        }
+        assert_eq!(game.armor_stands[0].position.y, 190.0);
+        let sounds = game.audio.capture.take().unwrap();
+        sounds
+            .into_iter()
+            .map(|s| (s.event, s.volume, s.pitch))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(heard(193.0), []);
+    assert_eq!(
+        heard(196.0),
+        [
+            ("minecraft:entity.armor_stand.fall".to_owned(), 1.0, 1.0),
+            ("minecraft:block.stone.fall".to_owned(), 0.5, 0.75),
+        ]
+    );
+}
