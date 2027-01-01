@@ -305,54 +305,68 @@ impl Game<'_> {
         let radius = if to_nether { 16 } else { 128 };
         let portals = self.portal_blocks_in(side, plan.approximate, radius, include_saved)?;
         let (min_section, max_section) = if to_nether { (0, 15) } else { (-4, 19) };
-        let Some(found) = closest_portal(
-            &portals,
-            plan.approximate,
-            to_nether,
-            &side.border,
-            min_section,
-            max_section,
-        ) else {
-            return Ok(ExitSearch::NoPortal);
-        };
-        if include_saved {
-            // `PoiManager.ensureLoadedAndValid` loads every chunk the search reads,
-            // so `getBlockState(pos)` is the portal's block. Here the search also
-            // reads saved chunks; until every chunk the rectangle can touch is in
-            // the level the world answers air for the others, and the rectangle
-            // would be clipped to the loaded part (`getLargestRectangleAround`).
-            // Wait for all of them instead.
-            let chunks = exit_rectangle_chunks(&portals, found);
-            if chunks
-                .iter()
-                .any(|&(x, z)| !side.world.chunks.contains_key(&(x, z)))
-            {
-                return Ok(ExitSearch::Unloaded(found, chunks));
-            }
-        } else if !portal_rect_fits_i32(found) {
-            return Err(mod_api::PortalError::ChunksNotLoaded);
-        }
-        let state = side.world.block(found.x, found.y, found.z);
-        let x_axis = self.res.behaviours().portal_axis(state).unwrap_or(true);
-        let mut missing_chunk = false;
-        let rectangle = largest_rectangle_around(
-            found,
-            if x_axis { Axis::X } else { Axis::Z },
-            21,
-            Axis::Y,
-            21,
-            |p| {
-                if !include_saved && !side.world.chunks.contains_key(&(p.x >> 4, p.z >> 4)) {
-                    missing_chunk = true;
-                    return false;
+        let never = |&(x, z): &(i32, i32)| self.streaming.never_ready(&self.world, x, z);
+        let never_loaded = |&(x, z): &(i32, i32)| self.streaming.never_loaded(&self.world, x, z);
+        let unloaded = |chunk: &(i32, i32)| !side.world.chunks.contains_key(chunk);
+        let mut left = std::borrow::Cow::Borrowed(&portals);
+        loop {
+            let Some(found) = closest_portal(
+                &left,
+                plan.approximate,
+                to_nether,
+                &side.border,
+                min_section,
+                max_section,
+            ) else {
+                return Ok(ExitSearch::NoPortal);
+            };
+            if include_saved {
+                // `PoiManager.ensureLoadedAndValid` loads every chunk the search reads,
+                // so `getBlockState(pos)` is the portal's block. Here the search also
+                // reads saved chunks; until every chunk the rectangle can touch is in
+                // the level the world answers air for the others, and the rectangle
+                // would be clipped to the loaded part (`getLargestRectangleAround`).
+                // Wait for all of them instead.
+                let chunks = exit_rectangle_chunks(&portals, found);
+                // Nobody can be sent a portal in such a chunk, and one that reaches into a chunk
+                // that cannot be loaded cannot be measured: the next portal is theirs.
+                if never(&(found.x >> 4, found.z >> 4)) || chunks.iter().any(never_loaded) {
+                    left.to_mut().retain(|p| *p != found);
+                    continue;
                 }
-                side.world.block(p.x, p.y, p.z) == state
-            },
-        );
-        if missing_chunk {
-            return Err(mod_api::PortalError::ChunksNotLoaded);
+                if chunks.iter().any(unloaded) {
+                    return Ok(ExitSearch::Unloaded(found, chunks));
+                }
+            } else if !portal_rect_fits_i32(found) {
+                return Err(mod_api::PortalError::ChunksNotLoaded);
+            }
+            let state = side.world.block(found.x, found.y, found.z);
+            let x_axis = self.res.behaviours().portal_axis(state).unwrap_or(true);
+            let mut missing_chunk = false;
+            let rectangle = largest_rectangle_around(
+                found,
+                if x_axis { Axis::X } else { Axis::Z },
+                21,
+                Axis::Y,
+                21,
+                |p| {
+                    if !include_saved && unloaded(&(p.x >> 4, p.z >> 4)) {
+                        missing_chunk = true;
+                        return false;
+                    }
+                    side.world.block(p.x, p.y, p.z) == state
+                },
+            );
+            if missing_chunk {
+                return Err(mod_api::PortalError::ChunksNotLoaded);
+            }
+            // Only the portal itself counts here: its frame may stand in such a chunk.
+            if include_saved && rectangle_chunks(rectangle, x_axis).iter().any(never) {
+                left.to_mut().retain(|p| *p != found);
+                continue;
+            }
+            return Ok(ExitSearch::Found(found, rectangle));
         }
-        Ok(ExitSearch::Found(found, rectangle))
     }
     /// Build a nether exit portal in `plan.dim` (which must already be open,
     /// in place or parked) via `PortalForcer.createPortal`, and fire

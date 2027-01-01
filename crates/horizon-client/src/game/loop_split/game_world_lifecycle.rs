@@ -256,6 +256,7 @@ impl Game<'_> {
         self.spawn_hook_fired = false;
         self.spawn_hook_cancelled = false;
         self.spawn_spiral = Default::default();
+        self.spawn_beside_failure = None;
         self.player_spawn = None;
         self.creatures.reset_trader();
         self.creatures.cat = Default::default();

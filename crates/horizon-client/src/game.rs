@@ -1757,6 +1757,8 @@ struct Game<'a> {
     /// A reset of the vanilla levels cleared the world spawn: the Overworld's tick finds it again, in the new terrain.
     world_spawn_pending: bool,
     spawn_spiral: horizon_client::world_spawn::ChunkSpiral,
+    /// The first place that search found whose ground could not be shown, taken when none is better.
+    spawn_beside_failure: Option<[i32; 3]>,
     /// A new player's spawn search, while its candidates' chunks load.
     player_spawn: Option<horizon_client::world_spawn::PlayerSpawnFinder>,
     /// Joins waiting on a new player's spawn search

@@ -176,6 +176,8 @@ pub(super) struct RegionState {
     pub(super) join_load: Vec<(i32, i32)>,
     /// The server's: chunks of waiting joins' areas that their region holds loaded and lit.
     pub(super) join_ready: FxHashSet<(i32, i32)>,
+    /// The server's: chunks waiting joins need that their region could not generate.
+    pub(super) join_failed: FxHashSet<(i32, i32)>,
     /// The tick a command run again first ran in, while it is.
     pub(super) deferred_since: Option<u64>,
     /// Who typed the command this game now runs for another region (game/administration/commands/

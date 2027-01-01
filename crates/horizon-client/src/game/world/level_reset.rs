@@ -220,6 +220,7 @@ impl Game<'_> {
         self.spawn_hook_fired = false;
         self.spawn_hook_cancelled = false;
         self.spawn_spiral = Default::default();
+        self.spawn_beside_failure = None;
         self.player_spawn = None;
         // The mods are told only of a reset that was carried out: a failure is returned and logged, and asking
         // again repeats it.

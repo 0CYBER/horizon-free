@@ -641,7 +641,7 @@ fn a_respawn_with_nothing_set_lands_at_the_shared_fallback() {
         pitch: 0.0,
         forced: false,
     };
-    game.respawn_at_world_spawn(CONN, missing);
+    game.respawn_at_world_spawn(CONN, Some(missing));
     let guest = &game.lan.as_ref().unwrap().hub.guests[0];
     assert_eq!(guest.position, [0.5, 64.0, 0.5]);
 }

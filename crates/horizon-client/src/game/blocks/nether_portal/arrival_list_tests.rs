@@ -992,3 +992,21 @@ fn a_failed_region_flush_keeps_arrivals_and_does_not_announce_success() {
         );
     });
 }
+
+/// A mob on its way is not held back by a chunk beside its exit that nobody will ever see, and so
+/// neither is the spectator who watches it.
+#[test]
+#[ignore = "daily"]
+fn a_mob_lands_beside_a_failed_chunk() {
+    use crate::game::initial_spawn_tests::{generate_floor_but, until};
+    let mut resources = None;
+    let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+    generate_floor_but(&mut game, |x, z| (x, z) == (3, 0));
+    game.streaming.extra = vec![((0, 0), 2)];
+    let cow = cow_leaves(&mut game, 5, Dim::Overworld);
+    until(&mut game, |game| {
+        game.land_portal_arrivals();
+        (!game.arrival_can_land(cow)).then_some(())
+    });
+    assert_eq!(cows(&game, cow), 1);
+}

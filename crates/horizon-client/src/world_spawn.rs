@@ -132,6 +132,9 @@ pub struct PlayerSpawnFinder {
     coprime: i32,
     offset: i32,
     next: i32,
+    /// The first place found whose ground could not be shown, beside a chunk that failed to
+    /// generate: taken when no column is better.
+    pub beside_failure: Option<[i32; 3]>,
 }
 impl PlayerSpawnFinder {
     /// `radius` is the respawn radius already clamped to the world border
@@ -146,6 +149,7 @@ impl PlayerSpawnFinder {
             coprime: if count <= 16 { count - 1 } else { 17 },
             offset: random(count),
             next: 0,
+            beside_failure: None,
         }
     }
     /// The next candidate, None once the suggestion was handed out.

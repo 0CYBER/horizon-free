@@ -188,6 +188,7 @@ impl Game<'_> {
             // Taken along by the entity it watched: it used no portal itself.
             cause: None,
             gateway_warned: false,
+            past_failure: false,
         });
         // setCamera(null): the view back to the spectator, where it now is.
         self.guest_set_camera(gi, None);
@@ -284,7 +285,7 @@ impl Game<'_> {
     pub(super) fn spectator_waits(&self, trip: &Trip) -> bool {
         match trip.with {
             Some(With::Player(conn)) => self.server_trips.iter().any(|t| t.is(conn)),
-            Some(With::Entity(uuid)) => self.arrival_pending(uuid),
+            Some(With::Entity(uuid)) => self.arrival_can_land(uuid),
             _ => false,
         }
     }

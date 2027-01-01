@@ -1394,6 +1394,7 @@
   "horizon.session_join.deny": "No",
   "horizon.session_join.message": "%s (%s) wants to prove to a web service that you own your Minecraft account. The mod is not given your password or sign-in token. Yes allows it until you close the game.",
   "horizon.session_join.title": "Let a mod confirm your account?",
+  "horizon.spawn.chunk_failed": "Chunk %s, %s could not be generated, so you cannot be placed there. The log has the reason.",
   "horizon.world_request.message": "%s asks to open the world \"%s\" (saves/%s).",
   "horizon.world_request.title": "Open a world for a mod?",
   "horizon.datapack.required": "Pack %s is required and cannot be disabled",

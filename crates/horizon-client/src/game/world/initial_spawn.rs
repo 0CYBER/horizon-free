@@ -2,7 +2,7 @@
 //! setInitialSpawn walks a chunk spiral around NoiseBasedChunkGenerator.
 //! getOrigin, then PlayerSpawnFinder.findSpawn picks a free column around
 //! the world spawn within the respawn radius.
-use super::Game;
+use super::{Game, respawn_anchor::RespawnConfig};
 use horizon_client::{
     Result,
     assets::Properties,
@@ -24,11 +24,38 @@ use horizon_world::{
     worldgen::terrain::TerrainBlockStates,
 };
 
+/// The chunk a spawn search stopped at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SpawnWait {
+    /// It is still loading: the caller keeps it asked for and searches on later.
+    Loading((i32, i32)),
+    /// Its generation failed, and it is the last place the search has.
+    Failed((i32, i32)),
+}
+
+/// What a player is told whose place is in a chunk that cannot be generated.
+pub(super) fn failed_spawn_chunk((x, z): (i32, i32)) -> horizon_client::text::Text {
+    let key = "horizon.spawn.chunk_failed";
+    let at = [x, z].map(|v| horizon_client::text::Text::literal(v.to_string()));
+    horizon_client::text::Text::translate_with_fallback(key, &horizon_client::lang::get(key), &at)
+}
+
+/// A player's place is in a chunk that cannot be generated.
+#[derive(Debug)]
+pub(super) struct SpawnChunkFailed(pub(super) (i32, i32));
+impl std::fmt::Display for SpawnChunkFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&failed_spawn_chunk(self.0).plain())
+    }
+}
+impl std::error::Error for SpawnChunkFailed {}
+
 /// A join keeps either the finder to retry or the place to wait for.
 /// Only a new player needs their position and facing set after that wait.
 pub(super) enum JoinSpawn {
     Searching(Option<PlayerSpawnFinder>),
-    New([f64; 3]),
+    /// The place found, and the finder to search on with if its ground turns out bad.
+    New([f64; 3], Option<PlayerSpawnFinder>),
     Returning([f64; 3]),
 }
 
@@ -42,37 +69,59 @@ impl JoinSpawn {
         match chosen {
             None => Self::Searching(finder),
             Some(feet) if returning => Self::Returning(feet),
-            Some(feet) => Self::New(feet),
+            Some(feet) => Self::New(feet, finder),
         }
     }
 
     /// `PrepareSpawnTask` waits for a candidate's chunk, then keeps the whole
-    /// area loading around the chosen place, including a saved position.
-    pub(super) fn ready(&mut self, game: &mut Game<'_>, spawn: [f64; 3]) -> Option<[f64; 3]> {
+    /// area loading around the chosen place, including a saved position. A new player's search goes
+    /// on when that area shows their ground cannot be drawn. `Err` is the
+    /// place's own chunk when that failed to generate; others that fail stay out of the area.
+    pub(super) fn ready(
+        &mut self,
+        game: &mut Game<'_>,
+        spawn: [f64; 3],
+    ) -> std::result::Result<Option<[f64; 3]>, (i32, i32)> {
         // The pending search belongs to the Overworld across level swaps.
         if game.dim != super::Dim::Overworld {
-            return None;
+            return Ok(None);
         }
-        let feet = match self {
-            Self::Searching(finder) => match game.server_player_spawn(spawn, finder) {
-                Ok(feet) => {
-                    *self = Self::New(feet);
-                    feet
+        loop {
+            let feet = match self {
+                Self::Searching(finder) => match game.server_player_spawn(spawn, finder) {
+                    Ok(feet) => {
+                        *self = Self::New(feet, finder.take());
+                        feet
+                    }
+                    Err(SpawnWait::Loading(chunk)) => {
+                        game.spawn_wait.push((super::Dim::Overworld, chunk));
+                        return Ok(None);
+                    }
+                    Err(SpawnWait::Failed(chunk)) => return Err(chunk),
+                },
+                Self::New(feet, _) | Self::Returning(feet) => *feet,
+            };
+            let [x, y, z] = feet.map(|v| v.floor() as i32);
+            let own = (x >> 4, z >> 4);
+            let fails = game.spawn_chunk_fails(own);
+            let area = game.spawn_area_to_load(feet);
+            if !fails && !area.is_empty() {
+                (game.spawn_wait).extend(area.into_iter().map(|c| (super::Dim::Overworld, c)));
+                return Ok(None);
+            }
+            // A failure can show only now that the area has loaded.
+            if let Self::New(_, finder) = self
+                && !game.spawn_ground_shows(own)
+                && let Some(mut finder) = finder.take()
+            {
+                if !fails {
+                    finder.beside_failure.get_or_insert([x, y, z]);
                 }
-                Err(chunk) => {
-                    game.spawn_wait.push((super::Dim::Overworld, chunk));
-                    return None;
-                }
-            },
-            Self::New(feet) | Self::Returning(feet) => *feet,
-        };
-        let area = game.spawn_area_to_load(feet);
-        if area.is_empty() {
-            return Some(feet);
+                *self = Self::Searching(Some(finder));
+                continue;
+            }
+            return if fails { Err(own) } else { Ok(Some(feet)) };
         }
-        game.spawn_wait
-            .extend(area.into_iter().map(|chunk| (super::Dim::Overworld, chunk)));
-        None
     }
 
     pub(super) fn defer(
@@ -85,7 +134,7 @@ impl JoinSpawn {
     ) {
         let (finder, chosen, returning) = match self {
             Self::Searching(finder) => (finder, None, false),
-            Self::New(feet) => (None, Some(feet), false),
+            Self::New(feet, finder) => (finder, Some(feet), false),
             Self::Returning(feet) => (None, Some(feet), true),
         };
         game.pending_spawns
@@ -276,7 +325,9 @@ impl Game<'_> {
     }
     /// MinecraftServer.setInitialSpawn: the first chunk of the spiral with a
     /// valid respawn column gives the world spawn, else the origin chunk's
-    /// centre at the spawn height. None while a chunk to test is loading.
+    /// centre at the spawn height. None while a chunk to test is loading; one that failed to
+    /// generate is passed over, as one without a valid column is, and one right beside such a
+    /// chunk is taken only when no other is valid.
     pub(super) fn find_world_spawn(&mut self) -> Result<Option<[i32; 3]>> {
         if !self.spawn_hook_fired {
             self.spawn_hook_fired = true;
@@ -298,6 +349,13 @@ impl Game<'_> {
         while let Some((dx, dz)) = self.spawn_spiral.current() {
             if self.spawn_spiral.tested() {
                 let (cx, cz) = (ox + dx, oz + dz);
+                if self.streaming.never_ready(&self.world, cx, cz) {
+                    log::warn!(
+                        "Horizon: chunk ({cx}, {cz}) did not generate; the world spawn is searched past it"
+                    );
+                    self.spawn_spiral.advance();
+                    continue;
+                }
                 if self.is_dedicated_server() {
                     // getChunk(FULL) of the tested chunk alone: its 3x3 is decorated.
                     if !self.world.chunks.contains_key(&(cx, cz)) {
@@ -313,12 +371,16 @@ impl Game<'_> {
                     return Ok(None);
                 }
                 if let Some(pos) = spawn_pos_in_chunk(&self.spawn_columns(), cx, cz) {
-                    return Ok(Some(pos));
+                    if self.spawn_ground_shows((cx, cz)) {
+                        return Ok(Some(pos));
+                    }
+                    self.spawn_beside_failure.get_or_insert(pos);
                 }
             }
             self.spawn_spiral.advance();
         }
-        Ok(Some([ox * 16 + 8, height, oz * 16 + 8]))
+        let origin = [ox * 16 + 8, height, oz * 16 + 8];
+        Ok(Some(self.spawn_beside_failure.unwrap_or(origin)))
     }
     /// The chunk `find_world_spawn` waits for while a reset's spawn search runs, as an area to keep loading: the
     /// search walks outward from the origin and the players' own chunks do not reach it.
@@ -470,41 +532,57 @@ impl Game<'_> {
     /// radius, else the suggestion's own column. The finder waits in `state`
     /// (None to begin); Err gives the chunk of the candidate being waited for,
     /// which the caller must have loaded (the finder tries at most 1024
-    /// columns).
+    /// columns). Columns in a chunk that failed to generate are passed over, and only
+    /// a suggestion in such a chunk is an error. One right beside such a chunk is taken only when
+    /// no other is free. `state` keeps the finder of a column found, to search on from there.
     pub(super) fn search_spawn(
         &mut self,
         suggestion: [i32; 3],
         state: &mut Option<PlayerSpawnFinder>,
-    ) -> std::result::Result<Vec3, (i32, i32)> {
+    ) -> std::result::Result<Vec3, SpawnWait> {
         let mut finder = state
             .take()
             .unwrap_or_else(|| self.spawn_finder(suggestion));
         let suggestion = finder.suggestion;
         loop {
-            let Some(candidate) = finder.next_candidate() else {
-                // Another game may have looked through the last columns (`serve_waiting_joins`).
-                let chunk = (suggestion[0] >> 4, suggestion[2] >> 4);
-                if !self.streaming.is_lit(chunk.0, chunk.1) {
-                    *state = Some(finder);
-                    return Err(chunk);
-                }
-                return Ok(self.fixup_spawn_height(suggestion));
-            };
+            // Another game may have looked through the last columns (`serve_waiting_joins`).
+            let given = finder.next_candidate();
+            let candidate = given.unwrap_or(SpawnCandidate::Suggestion);
+            if candidate == SpawnCandidate::Suggestion
+                && let Some(pos) = finder.beside_failure
+            {
+                return Ok(bottom_center(pos));
+            }
             let (x, z) = match candidate {
                 SpawnCandidate::Column(x, z) => (x, z),
                 SpawnCandidate::Suggestion => (suggestion[0], suggestion[2]),
             };
-            if !self.streaming.is_lit(x >> 4, z >> 4) {
-                finder.retry();
+            let chunk = (x >> 4, z >> 4);
+            let failed = self.spawn_chunk_fails(chunk);
+            if failed || !self.streaming.is_lit(chunk.0, chunk.1) {
+                if failed && candidate != SpawnCandidate::Suggestion {
+                    continue;
+                }
+                if given.is_some() {
+                    finder.retry();
+                }
                 *state = Some(finder);
-                return Err((x >> 4, z >> 4));
+                return Err(if failed {
+                    SpawnWait::Failed(chunk)
+                } else {
+                    SpawnWait::Loading(chunk)
+                });
             }
             match candidate {
                 SpawnCandidate::Column(x, z) => {
                     if let Some(pos) = level_respawn_pos(&self.spawn_columns(), x, z)
                         && self.player_fits(pos)
                     {
-                        return Ok(bottom_center(pos));
+                        if self.spawn_ground_shows(chunk) {
+                            *state = Some(finder);
+                            return Ok(bottom_center(pos));
+                        }
+                        finder.beside_failure.get_or_insert(pos);
                     }
                 }
                 SpawnCandidate::Suggestion => return Ok(self.fixup_spawn_height(suggestion)),
@@ -512,16 +590,18 @@ impl Game<'_> {
         }
     }
     /// PlayerSpawnFinder.findSpawn around the world spawn: the feet of a
-    /// player who has no position yet. None while a candidate's chunk loads.
+    /// player who has no position yet. None while a candidate's chunk loads, an error
+    /// when the spawn's own failed to generate.
     pub(super) fn find_player_spawn(&mut self, suggestion: [i32; 3]) -> Result<Option<Vec3>> {
         let mut state = self.player_spawn.take();
         match self.search_spawn(suggestion, &mut state) {
             Ok(feet) => Ok(Some(feet)),
-            Err(chunk) => {
+            Err(SpawnWait::Loading(chunk)) => {
                 self.streaming.center = chunk;
                 self.player_spawn = state;
                 Ok(None)
             }
+            Err(SpawnWait::Failed(chunk)) => Err(SpawnChunkFailed(chunk).into()),
         }
     }
     /// A new PlayerSpawnFinder around `suggestion`: the respawn radius, cut
@@ -557,13 +637,13 @@ impl Game<'_> {
     /// PlayerSpawnFinder.findSpawn puts their feet around the world spawn
     /// (`spawn`, the feet there), so that players new to a world don't all
     /// stand in one spot. As in vanilla, each candidate's chunk is waited
-    /// for rather than passed over: `Err` is the chunk to load (kept in
-    /// `state`'s finder, retried by the caller), `Ok` the feet.
+    /// for rather than passed over, unless it failed: `Err` is the chunk the search
+    /// stopped at (kept in `state`'s finder, retried by the caller), `Ok` the feet.
     pub(super) fn server_player_spawn(
         &mut self,
         spawn: [f64; 3],
         state: &mut Option<PlayerSpawnFinder>,
-    ) -> std::result::Result<[f64; 3], (i32, i32)> {
+    ) -> std::result::Result<[f64; 3], SpawnWait> {
         let suggestion = state.as_ref().map_or_else(
             || spawn.map(|v| v.floor() as i32),
             |finder| finder.suggestion,
@@ -577,19 +657,62 @@ impl Game<'_> {
     /// 3)`) and `Ready.spawn` waits for its entities before placing the
     /// player, so quarters of it still loading hold the placement back. The
     /// whole area is asked for until its last chunk is in: one that is done
-    /// would unload again while the others generate.
+    /// would unload again while the others generate. One that failed to generate is
+    /// not waited for.
     pub(super) fn spawn_area_to_load(&self, feet: [f64; 3]) -> Vec<(i32, i32)> {
         let area = spawn_area(feet);
+        // Their own chunk is sent to them only once it is lit.
+        let own = ((feet[0].floor() as i32) >> 4, (feet[2].floor() as i32) >> 4);
         let missing = |key: (i32, i32)| {
             !self.streaming.is_lit(key.0, key.1)
-                && !self.world.chunks.contains_key(&key)
+                && (key == own || !self.world.chunks.contains_key(&key))
                 && !self.regions.join_ready.contains(&key)
+                && !self.spawn_chunk_fails(key)
         };
         if area.clone().any(missing) {
             area.collect()
         } else {
             Vec::new()
         }
+    }
+    /// Whether chunk `key` cannot be loaded for a player, here or in the region that owns it.
+    fn spawn_chunk_fails(&self, key: (i32, i32)) -> bool {
+        self.dim == super::Dim::Overworld && self.regions.join_failed.contains(&key)
+            || self.streaming.never_ready(&self.world, key.0, key.1)
+    }
+    /// Whether a player could see the ground of chunk `key`: a client draws a chunk only once all
+    /// those around it are there.
+    fn spawn_ground_shows(&self, (x, z): (i32, i32)) -> bool {
+        !(-1..=1).any(|dz| (-1..=1).any(|dx| self.spawn_chunk_fails((x + dx, z + dz))))
+    }
+    /// Whether a player's respawn block, or the place beside it where they would stand up, is in
+    /// such a chunk.
+    pub(super) fn respawn_point_fails(&mut self, config: RespawnConfig) -> bool {
+        let [x, _, z] = config.pos;
+        let fails = |game: &Self, x: i32, z: i32| game.spawn_chunk_fails((x >> 4, z >> 4));
+        let mut sides = [(-2, -2), (-2, 2), (2, -2), (2, 2)].into_iter();
+        fails(self, x, z)
+            || sides.any(|(dx, dz)| fails(self, x + dx, z + dz))
+                && matches!(self.find_respawn_and_use(config, false), Ok(Some((at, ..)))
+                    if fails(self, at.x.floor() as i32, at.z.floor() as i32))
+    }
+    /// Whether the chunks within `reach` of a place a player is put at are in: lit, or not coming
+    /// because of a failure. An error when that is the place's own chunk.
+    pub(super) fn ground_ready(
+        &self,
+        (cx, cz): (i32, i32),
+        reach: i32,
+    ) -> std::result::Result<bool, SpawnChunkFailed> {
+        let fails = |x, z| self.streaming.never_ready(&self.world, x, z);
+        if fails(cx, cz) {
+            return Err(SpawnChunkFailed((cx, cz)));
+        }
+        Ok((-reach..=reach).all(|dz| {
+            (-reach..=reach).all(|dx| {
+                let (x, z) = (cx + dx, cz + dz);
+                self.streaming.is_lit(x, z) || fails(x, z)
+            })
+        }))
     }
     /// PlayerSpawnFinder.noCollisionNoLiquid: a player's box standing at the
     /// block's bottom centre touches no block or liquid.

@@ -8,6 +8,7 @@
 //! exit once the destination has loaded around them.
 
 use super::end::{GatewayJob, end_arrival_transition};
+use super::initial_spawn::{SpawnChunkFailed, SpawnWait};
 use super::nether_portal::{Exit, ExitSearch, PLAYER_DELAY, Plan};
 use super::persist::OffLevel;
 use super::respawn_anchor::RespawnConfig;
@@ -108,6 +109,8 @@ pub(super) struct Trip {
     /// A gateway trip's exit resolve failed once already: logged, so a trip
     /// waiting on a failing resolve does not warn every tick.
     gateway_warned: bool,
+    /// It goes on past a chunk that failed to generate: to another exit or the world spawn.
+    past_failure: bool,
 }
 
 /// A vehicle a player rides: an animal, a boat or a minecart. It travels
@@ -344,6 +347,7 @@ impl Game<'_> {
             cause: None,
             with: None,
             gateway_warned: false,
+            past_failure: false,
         });
     }
     /// A command hold follows the player where a mod sent them (`native_player_teleport` may

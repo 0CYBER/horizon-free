@@ -1,6 +1,7 @@
 //! Server-side region scheduling, resident turns, watchdog, and region teardown.
 
 use super::*;
+use crate::game::initial_spawn::SpawnWait;
 
 /// Whether the level's world phases run by regions on threads of their own. Off unless asked for by name:
 /// `HORIZON_REGIONS=1` (`[regions] enabled = true` in `server.toml` sets it; `0` or unset is off), so the generic
@@ -392,6 +393,7 @@ impl Game<'_> {
         // The waiting joins' areas where regions hold the ground: only their streamers may load it.
         let joins = self.join_area_in_regions(&set.shared);
         self.regions.join_ready.retain(|c| joins.contains(c));
+        self.regions.join_failed.retain(|c| joins.contains(c));
         for slot in &mut set.games {
             // What is for its next tick, whether or not it is in a tick now: the night skip's wake-up, a save the
             // server ran since, a native mod's packets for its players.
@@ -555,7 +557,11 @@ impl Game<'_> {
                 }
                 match w.server_player_spawn(p.3, &mut p.1) {
                     Ok(feet) => p.5 = Some(feet),
-                    Err(c) if owned(c) => w.regions.join_load.push(c),
+                    Err(SpawnWait::Loading(c)) if owned(c) => w.regions.join_load.push(c),
+                    Err(SpawnWait::Failed(c)) if owned(c) => {
+                        w.regions.join_load.push(c);
+                        self.regions.join_failed.insert(c);
+                    }
                     Err(_) => {}
                 }
             }
@@ -563,8 +569,12 @@ impl Game<'_> {
         for &c in joins {
             if owned(c) {
                 w.regions.join_load.push(c);
-                if w.world.chunks.get(&c).is_some_and(|chunk| chunk.lit) {
+                if w.streaming.never_ready(&w.world, c.0, c.1) {
+                    self.regions.join_ready.remove(&c);
+                    self.regions.join_failed.insert(c);
+                } else if w.world.chunks.get(&c).is_some_and(|chunk| chunk.lit) {
                     self.regions.join_ready.insert(c);
+                    self.regions.join_failed.remove(&c);
                 }
             }
         }
@@ -847,6 +857,7 @@ impl Game<'_> {
         self.route_region_chat(Some(&mut set));
         self.streaming.lent = None;
         self.regions.join_ready.clear();
+        self.regions.join_failed.clear();
         // Everything is home: the server's streamer owns the level again, once the regions' chunks are in.
         self.streaming.set_own(None);
         // One still ticking is waited for (the watchdog's limit at most: one that hangs or failed is let go alone),

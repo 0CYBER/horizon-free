@@ -206,6 +206,15 @@ impl Game<'_> {
             .iter()
             .any(|a| horizon_client::entity_nbt::uuid(&a.tag) == Some(uuid))
     }
+    /// Whether such an entity is still to land in the level in place, and its chunk didn't fail.
+    pub(super) fn arrival_can_land(&self, uuid: [i32; 4]) -> bool {
+        let failed = |a: &Arrival| {
+            let (x, z) = (a.plan.approximate.x >> 4, a.plan.approximate.z >> 4);
+            horizon_client::entity_nbt::uuid(&a.tag) == Some(uuid)
+                && self.streaming.never_ready(&self.world, x, z)
+        };
+        self.arrival_pending(uuid) && !self.portals.arrivals.iter().any(failed)
+    }
     /// The chunks of the arrivals still waiting to land in `dim`, for the
     /// streaming `extra` areas that light them: vanilla's portal ticket
     /// (`Entity.teleport` adds `TicketType.PORTAL` at the destination) keeps
@@ -268,7 +277,9 @@ impl Game<'_> {
                 && (-1..=1).all(|dz| {
                     (-1..=1).all(|dx| {
                         self.streaming.is_lit(cx + dx, cz + dz)
-                            || (dx, dz) != (0, 0) && self.region_lacks_chunk((cx + dx, cz + dz))
+                            || (dx, dz) != (0, 0)
+                                && (self.region_lacks_chunk((cx + dx, cz + dz))
+                                    || (self.streaming).never_ready(&self.world, cx + dx, cz + dz))
                     })
                 });
             if !ready {

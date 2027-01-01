@@ -40,9 +40,16 @@ impl Game<'_> {
                 continue;
             }
             let mut placement = super::initial_spawn::JoinSpawn::resume(state, chosen, returning);
-            let Some(feet) = placement.ready(self, spawn) else {
-                placement.defer(self, conn, entities, spawn, renamed);
-                continue;
+            let feet = match placement.ready(self, spawn) {
+                Ok(Some(feet)) => feet,
+                Ok(None) => {
+                    placement.defer(self, conn, entities, spawn, renamed);
+                    continue;
+                }
+                Err(chunk) => {
+                    self.refuse_without_ground(conn, chunk);
+                    continue;
+                }
             };
             if returning || self.place_new_guest_at(conn, feet) {
                 self.finish_guest_joined(conn, &entities);
@@ -53,6 +60,16 @@ impl Game<'_> {
                 // that owns where they stand, as in the Joined arm.
                 self.hand_joined_to_region(conn);
             }
+        }
+    }
+
+    /// Sends a player away whose place is in a chunk that cannot be generated, telling them so,
+    /// instead of holding them at their loading screen.
+    pub(in crate::game) fn refuse_without_ground(&mut self, conn: u32, chunk: (i32, i32)) {
+        let reason = super::initial_spawn::failed_spawn_chunk(chunk);
+        log::error!("{}", reason.plain());
+        if let Some(host) = self.lan.as_mut() {
+            (host.hub).kick(conn, horizon_client::lan::data::component_nbt(&reason.component()));
         }
     }
 

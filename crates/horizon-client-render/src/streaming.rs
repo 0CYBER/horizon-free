@@ -991,6 +991,10 @@ impl Streaming {
             self.ready.touch(*key, ready_columns::LOST);
             self.light_views.remove(key);
             self.written.remove(key);
+            // Nothing comes back for it: with its entry kept it would never be asked for again.
+            self.protos.remove(key);
+            self.decorated_scan.dirty = true;
+            self.generation_scan.invalidate();
             if !world.chunks.contains_key(key) {
                 self.failed.insert(*key);
             }

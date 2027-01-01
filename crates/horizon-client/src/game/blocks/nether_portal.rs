@@ -551,7 +551,7 @@ mod portal_spawn_tests;
 
 #[cfg(test)]
 #[path = "tests/exit_search_tests.rs"]
-mod exit_search_tests;
+pub(in crate::game) mod exit_search_tests;
 
 #[cfg(test)]
 #[path = "nether_portal/tests.rs"]

@@ -398,6 +398,7 @@ impl<'a> Game<'a> {
             spawn_hook_cancelled: false,
             world_spawn_pending: false,
             spawn_spiral: Default::default(),
+            spawn_beside_failure: None,
             player_spawn: None,
             pending_spawns: Vec::new(),
             spawn_wait: Vec::new(),

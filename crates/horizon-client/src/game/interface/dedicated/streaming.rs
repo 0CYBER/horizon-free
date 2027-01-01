@@ -146,7 +146,15 @@ impl Game<'_> {
             return Ok(());
         }
         while self.player.is_none() && !self.integrated_stop_requested() {
-            self.spawn_player()?;
+            match self.spawn_player() {
+                // The server runs all the same: each join looks at its own place, and is told.
+                Err(error) if error.is::<super::initial_spawn::SpawnChunkFailed>() => {
+                    log::error!("{error}");
+                    self.level.position = None;
+                    break;
+                }
+                result => result?,
+            }
             if self.player.is_some() {
                 break;
             }

@@ -2964,6 +2964,130 @@ fn a_failed_load_is_told_from_one_still_in_flight() {
     }
 }
 
+/// A light job needs the 3x3 around its column finished, each of those its own 3x3 decorated, and
+/// decoration its 3x3 generated: a failure that far away, across an alias's seam too, keeps a
+/// player from being sent the column for good. What is saved, decorated, another streamer's or
+/// still being read may do without, but nothing is sent beside a chunk that isn't there.
+#[test]
+fn a_failure_holds_back_every_column_that_needs_it() {
+    struct Generator;
+    impl ChunkGenerator for Generator {
+        type Worker = ();
+        fn worker(&self) {}
+        fn proto(&self, _: &mut (), _: i32, _: i32) -> Proto {
+            unreachable!("nothing runs")
+        }
+        fn generated(&self, proto: &Proto) -> bool {
+            *proto.downcast_ref().unwrap()
+        }
+        fn finish(&self, _: Proto) -> Chunk {
+            unreachable!("nothing runs")
+        }
+    }
+    let (_scratch, context) = worker_fixture();
+    // Column (0, 0) among proto chunks with a failure at `failed`, once `change` was made.
+    let never = |decorates,
+                 alias: bool,
+                 failed: (i32, i32),
+                 change: &dyn Fn(&mut Streaming, &mut World)| {
+        let mut streaming = Streaming::new(Arc::new(Generator), context.clone(), 2);
+        // As vanilla's generator, which also decorates beside chunks that are in the world.
+        (streaming.decorates, streaming.saves_beside_final) = (decorates, true);
+        if alias {
+            streaming.set_alias(LevelAlias::new(Some(Arc::new(
+                horizon_core::chunk_alias::RepeatX(16),
+            ))));
+        }
+        let mut world = World::new(BlockStateId(0), 0);
+        for (x, z) in (-5..=5).flat_map(|z| (-5..=5).map(move |x| (x, z))) {
+            let key = streaming.stored(x, z);
+            if key == failed {
+                streaming.failed.insert(key);
+            } else {
+                streaming.protos.insert(key, None);
+            }
+        }
+        change(&mut streaming, &mut world);
+        streaming.never_ready(&world, 0, 0)
+    };
+    let row = |x: i32| (-1..=1).map(move |z| (x, z));
+    let as_is = |_: &mut Streaming, _: &mut World| {};
+    for (decorates, reach) in [(false, 2), (true, 3)] {
+        for away in 0..=4 {
+            assert_eq!(
+                never(decorates, false, (away, 0), &as_is),
+                away <= reach,
+                "{away}"
+            );
+        }
+        assert!(never(decorates, true, (15, 0), &as_is), "one to the west");
+        assert!(!never(decorates, true, (11, 0), &as_is), "five to the west");
+    }
+    // A failure that only the decoration of (2, 0) finds.
+    let found_late = |s: &mut Streaming, w: &mut World| {
+        s.failed.clear();
+        s.protos.insert((3, 0), None);
+        let region = std::array::from_fn(|i| Box::new(i != 5) as Proto);
+        s.receive_decorated(2, 0, region, Vec::new(), FinalWrites::default(), w);
+    };
+    assert!(never(true, false, (3, 0), &found_late));
+    let decorated = |s: &mut Streaming, _: &mut World| s.decorated.extend(row(2));
+    assert!(!never(true, false, (3, 0), &decorated));
+    let saved = |_: &mut Streaming, w: &mut World| {
+        for (x, z) in row(1) {
+            w.chunks.insert((x, z), Arc::new(Chunk::empty(x, z)));
+        }
+    };
+    assert!(!never(true, false, (3, 0), &saved));
+    // Saved lit. What is sent beside proto chunks needs their sections, which this generator
+    // doesn't tell: they would have to be finished, and those at x 1 cannot be.
+    let lit = |s: &mut Streaming, w: &mut World| {
+        s.insert_remote(w, Chunk::empty(0, 0));
+    };
+    assert!(!never(false, false, (2, 0), &lit), "they are with a worker");
+    let untold = |s: &mut Streaming, w: &mut World| {
+        lit(s, w);
+        s.protos.insert((1, 0), Some(Box::new(true)));
+    };
+    assert!(never(false, false, (2, 0), &untold));
+    assert!(!never(false, false, (3, 0), &untold));
+    // Beside a failure a chunk that isn't read yet may be saved finished; one that is a proto
+    // chunk cannot be finished any more.
+    never(false, false, (1, 0), &|s, w| {
+        assert!(s.never_loaded(w, 0, 0) && s.never_loaded(w, 1, 0));
+        s.protos.remove(&(0, 0));
+        assert!(s.never_ready(w, 0, 0) && !s.never_loaded(w, 0, 0));
+    });
+    // A light job that runs already needs nothing more.
+    let lighting = |s: &mut Streaming, w: &mut World| {
+        (w.chunks).insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        s.lighting.insert((0, 0), 1);
+    };
+    assert!(!never(false, false, (2, 0), &lighting));
+    // A generator that leaves decoration out beside a finished chunk.
+    let left_out = |s: &mut Streaming, w: &mut World| {
+        s.saves_beside_final = false;
+        w.chunks.insert((1, 1), Arc::new(Chunk::empty(1, 1)));
+        w.chunks.insert((1, -1), Arc::new(Chunk::empty(1, -1)));
+    };
+    assert!(!never(true, false, (3, 0), &left_out));
+    let still_read = |s: &mut Streaming, _: &mut World| {
+        s.protos.remove(&(0, 0));
+    };
+    assert!(!never(true, false, (2, 0), &still_read));
+    assert!(never(true, false, (1, 0), &still_read));
+    let lit = |s: &mut Streaming, w: &mut World| {
+        s.lit.insert((0, 0));
+        w.chunks.insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    };
+    assert!(!never(true, false, (2, 0), &lit));
+    assert!(never(true, false, (1, 0), &lit));
+    let elsewhere = |s: &mut Streaming, _: &mut World| {
+        s.set_own(Some(Arc::new(|_, _| None)));
+    };
+    assert!(!never(true, false, (0, 0), &elsewhere));
+}
+
 /// Batches taken from the plan are the full scan's, as jobs finish,
 /// columns and proto chunks leave and the centre moves.
 #[test]

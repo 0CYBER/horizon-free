@@ -1661,28 +1661,32 @@ impl Game<'_> {
         {
             return;
         }
-        if self.dim == super::Dim::Overworld {
-            // ServerPlayer.adjustSpawnLocation searches only for new players.
-            // A returning player waits around their saved Overworld position.
-            let placement = if known {
-                host.hub
-                    .guest(conn)
-                    .filter(|g| super::Dim::from_name(g.dimension) == super::Dim::Overworld)
-                    .map(|g| super::initial_spawn::JoinSpawn::Returning(g.position))
-            } else {
-                Some(super::initial_spawn::JoinSpawn::Searching(None))
-            };
-            if let Some(mut placement) = placement {
-                let Some(feet) = placement.ready(self, spawn) else {
+        // ServerPlayer.adjustSpawnLocation searches only for new players.
+        // A returning player waits around their saved Overworld position. Read while another
+        // level is in place, a join goes on in the Overworld's next turn.
+        let placement = if known {
+            host.hub
+                .guest(conn)
+                .filter(|g| super::Dim::from_name(g.dimension) == super::Dim::Overworld)
+                .map(|g| super::initial_spawn::JoinSpawn::Returning(g.position))
+        } else {
+            Some(super::initial_spawn::JoinSpawn::Searching(None))
+        };
+        if let Some(mut placement) = placement {
+            let feet = match placement.ready(self, spawn) {
+                Ok(Some(feet)) => feet,
+                Ok(None) => {
                     placement.defer(self, conn, entities.to_vec(), spawn, None);
                     return;
-                };
-                if !known && !self.place_new_guest_at(conn, feet) {
+                }
+                Err(chunk) => {
+                    self.refuse_without_ground(conn, chunk);
                     return;
                 }
+            };
+            if !known && !self.place_new_guest_at(conn, feet) {
+                return;
             }
-        } else if !known && !self.place_new_guest_at(conn, spawn) {
-            return;
         }
         self.finish_guest_joined(conn, entities);
     }

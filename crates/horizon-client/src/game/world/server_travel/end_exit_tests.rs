@@ -4,13 +4,19 @@
 //! block is gone sends NO_RESPAWN_BLOCK_AVAILABLE, which the client says as
 //! "You have no home bed or charged anchor".
 use super::Trip;
-use crate::game::{Dim, Game, lan::LanSettings};
+use crate::game::{
+    Dim, Game,
+    initial_spawn_tests::{generate_floor_but, until},
+    lan::LanSettings,
+    nether_portal::exit_search_tests::plan_at,
+    respawn_anchor::RespawnConfig,
+};
 use horizon_client::{
     chunk::Chunk,
     lan::{Joined, NetConfig, Out, PlayerSender, guest::Guest, hub::HubConfig},
 };
 use horizon_core::geometry::Vec3;
-use horizon_core::position::ChunkPos;
+use horizon_core::position::{BlockPos, ChunkPos};
 use horizon_protocol::{ids, packets::configuration::ClientInformation};
 use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
@@ -122,6 +128,7 @@ fn exit_trip(game: &mut Game<'_>) -> Trip {
         cause: Some("end_portal"),
         with: None,
         gateway_warned: false,
+        past_failure: false,
     }
 }
 
@@ -245,4 +252,111 @@ fn a_player_with_no_respawn_point_leaves_the_end_facing_the_spawn_angle() {
         !game_events(&rx).contains(&0),
         "no respawn point is not a missing one: no NO_RESPAWN_BLOCK_AVAILABLE"
     );
+}
+
+/// A respawn and the way out of the End to a point whose chunk cannot be generated, or not lit for
+/// a failed one near it, end at the world spawn, as a trip to any other such place does. With that
+/// out of reach too the player is sent away. Through a Nether portal they get another exit.
+#[test]
+#[ignore = "daily"]
+fn a_trip_ends_when_chunks_of_its_destination_fail_to_generate() {
+    #[derive(Clone, Copy, Debug)]
+    enum Way {
+        WorldSpawn,
+        Bed(i32),
+        EndExit(i32),
+        Place(i32),
+        Nether,
+        Reset,
+    }
+    let spawns = [(1016, true), (1000, false)];
+    let chosen = [
+        Way::WorldSpawn,
+        Way::Bed(968),
+        Way::Bed(1000),
+        Way::EndExit(1000),
+    ];
+    let chosen = chosen.map(|way| spawns.map(|(spawn, lands)| (way, spawn, lands)));
+    let direct = [
+        (Way::Place(1016), 1000, true),
+        (Way::Place(1000), 1016, true),
+        (Way::Place(1000), 1000, false),
+        // The point of a block near the side of a chunk that is there.
+        (Way::Bed(1009), 1016, true),
+        (Way::Nether, 1050, true),
+        // While a level reset looks for the world spawn there is none.
+        (Way::Reset, 1000, false),
+    ];
+    for (way, spawn, lands) in chosen.into_iter().flatten().chain(direct) {
+        let mut resources = None;
+        let (mut game, _rx) = server(&mut resources);
+        let game = &mut game;
+        assert!(game.ui.rules.set_string("respawn_radius", "0"));
+        game.level.world_spawn = Some([spawn, 64, 1000]);
+        generate_floor_but(game, |x, z| (x, z) == (60, 62));
+        let bed = |x| RespawnConfig::wrapped(Dim::Overworld, [x, 64, 1000], 0.0, true);
+        match way {
+            Way::WorldSpawn => game.world_spawn_trip(CONN, None),
+            Way::Bed(x) => game.respawn_trip(CONN, bed(x)),
+            Way::Nether => {
+                // The closest exit portal is in a chunk without light.
+                let plan = plan_at(BlockPos::new(1024, 64, 1000));
+                let hub = &mut game.lan.as_mut().unwrap().hub;
+                hub.update_guest(CONN, |g| g.position = [1000.5, 64.0, 1000.5])
+                    .unwrap();
+                until(game, |g| {
+                    g.world.chunks.contains_key(&(62, 62)).then_some(())
+                });
+                let portal = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:nether_portal");
+                for y in 64..67 {
+                    game.world.set(1000, y, 1000, portal.unwrap()).unwrap();
+                }
+                let mut trip = exit_trip(game);
+                (trip.end, trip.respawn, trip.plan) = (false, None, Some(plan));
+                trip.target = game.arrival_centre(&plan);
+                assert_eq!(trip.target.x, 1000.5);
+                game.server_trips.push(trip);
+            }
+            Way::Reset => {
+                game.level.world_spawn = None;
+                game.spawn = Some(Vec3::new(1000.5, 64.0, 1000.5));
+                let mut trip = exit_trip(game);
+                trip.target = Vec3::new(1000.5, 64.0, 1000.5);
+                (trip.end, trip.respawn) = (false, None);
+                game.server_trips.push(trip);
+            }
+            Way::EndExit(x) | Way::Place(x) => {
+                let mut trip = exit_trip(game);
+                trip.target = Vec3::new(f64::from(x) + 0.5, 64.0, 1000.5);
+                trip.respawn = matches!(way, Way::EndExit(_)).then(|| bed(x));
+                trip.end = trip.respawn.is_some();
+                game.server_trips.push(trip);
+            }
+        }
+        // They are there already, and their own view loads the place.
+        let target = game.server_trips[0].target;
+        (game.lan.as_mut().unwrap().hub)
+            .update_guest(CONN, |g| g.position = [target.x, target.y, target.z])
+            .unwrap();
+        until(game, |game| {
+            game.arrive_server_trips();
+            game.server_trips.is_empty().then_some(())
+        });
+        let guest = game.lan.as_ref().unwrap().hub.guest(CONN);
+        let case = format!("{way:?}, world spawn {spawn}");
+        assert_eq!(guest.is_none_or(|g| g.disconnect_pending), !lands, "{case}");
+        if let Some(guest) = guest.filter(|_| lands) {
+            let [x, y, z] = guest.position;
+            match way {
+                Way::Nether => assert!((1008.0..1040.0).contains(&x), "{case}: {x} {y} {z}"),
+                Way::Bed(1009) => assert_eq!([x, y, z], [1009.5, 64.1, 1000.5], "{case}"),
+                _ => assert_eq!([x, y, z], [1016.5, 64.0, 1000.5], "{case}"),
+            }
+            assert!(game.streaming.is_lit(x as i32 >> 4, 62), "{case}");
+        }
+    }
 }

@@ -1,0 +1,6 @@
+horizon-client game::initial_spawn_tests::the_world_spawn_search_ends_when_chunks_fail_to_generate lib daily resources
+horizon-client game::initial_spawn_tests::a_saved_place_opens_beside_a_failed_chunk_and_not_in_one lib daily resources
+horizon-client game::initial_spawn_tests::a_join_ends_when_chunks_of_its_spawn_fail_to_generate lib daily resources
+horizon-client game::server_travel::end_exit_tests::a_trip_ends_when_chunks_of_its_destination_fail_to_generate lib daily resources
+horizon-client game::nether_portal::exit_search_tests::an_exit_portal_reaching_into_a_failed_chunk_is_replaced lib daily resources
+horizon-client game::nether_portal::arrival_list_tests::a_mob_lands_beside_a_failed_chunk lib daily resources
