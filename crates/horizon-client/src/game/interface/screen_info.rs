@@ -2,7 +2,7 @@
 //! `getNarrationMessage` or `updateNarrationState`: the `ScreenInfo`s their
 //! drawers begin. Built only while the narrator records (`begin_screen`'s
 //! closure), with the translator given so tests can see the keys.
-use horizon_client::widgets::{ElementType, ScreenInfo, join_for_narration};
+use horizon_client::widgets::{ElementType, Narratable, ScreenInfo, join_for_narration};
 
 /// A translation of `key` with plain arguments (`I18n.get`).
 pub(super) type Tr<'a> = &'a dyn Fn(&str, &[&str]) -> String;
@@ -92,6 +92,22 @@ pub(super) fn begin_container(id: &'static str) {
 /// The open container screen's title (`AbstractContainerScreen`'s `title`).
 pub(super) fn name_container(title: impl FnOnce() -> String) {
     horizon_client::widgets::screen_mut(|s| s.title = title());
+}
+
+/// An `IconRadioButton` (a stonecutter recipe, a loom pattern): its narration,
+/// said as selected when it is, and nothing of its tooltip.
+pub(super) fn icon_radio(
+    narration: String,
+    selected: bool,
+    rect: [f32; 4],
+    tr: Tr<'_>,
+) -> Narratable {
+    let title = if selected {
+        tr("narrator.select", &[&narration])
+    } else {
+        narration
+    };
+    Narratable::named(title, rect, true).without_tooltip()
 }
 
 /// `ConfirmScreen.getNarrationMessage` (`PackConfirmScreen`,

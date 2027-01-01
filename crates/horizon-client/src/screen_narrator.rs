@@ -444,7 +444,11 @@ fn narrate(
             }
             return;
         }
-        What::ContainerList { rows, hovered_row } => {
+        What::ContainerList {
+            rows,
+            hovered_row,
+            columns,
+        } => {
             // ContainerObjectSelectionList.updateWidgetNarration: the row
             // under the mouse for the mouse and the system, else the focused
             // one; its widget one level deeper, the row's position here.
@@ -464,10 +468,19 @@ fn narrate(
                     .collect();
                 narrate_row(&mut out.nest(), (list, row), &children, ctx, row_last);
                 if *rows > 1 {
-                    out.add(
-                        ElementType::Position,
-                        ctx.tr("narrator.position.list", &[&num(row + 1), &num(*rows)]),
-                    );
+                    let position = match *columns {
+                        None => ctx.tr("narrator.position.list", &[&num(row + 1), &num(*rows)]),
+                        Some(columns) => ctx.tr(
+                            "narrator.position.grid",
+                            &[
+                                &num(row % columns + 1),
+                                &num(columns.min(*rows)),
+                                &num(row / columns + 1),
+                                &num(rows.div_ceil(columns)),
+                            ],
+                        ),
+                    };
+                    out.add(ElementType::Position, position);
                 }
             }
             return;

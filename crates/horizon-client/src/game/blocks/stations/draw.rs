@@ -592,6 +592,22 @@ impl Game<'_> {
                                 ))
                             })
                             .collect();
+                        let count = s.stone.recipes.len();
+                        let list = horizon_client::widgets::key_of(&"stonecutter recipes");
+                        horizon_client::widgets::narratable(|| {
+                            let hovered = (0..shown.len()).find(|p| {
+                                let (x, y) = ((p % 4) as f32 * 16.0, (p / 4) as f32 * 18.0);
+                                inside(local, 52.0 + x, 16.0 + y, 16.0, 18.0)
+                            });
+                            horizon_client::widgets::Narratable::grid(
+                                4,
+                                count,
+                                hovered.map(|p| start + p),
+                                [ox + 52.0, oy + 15.0, 64.0, 54.0],
+                            )
+                            .key(list)
+                            .order(7)
+                        });
                         for (index, result) in shown {
                             let p = index - start;
                             let (x, y) = (
@@ -616,6 +632,15 @@ impl Game<'_> {
                                 u32::MAX,
                             );
                             self.draw_item(batch, &result, ox + x, oy + y);
+                            horizon_client::widgets::narratable(|| {
+                                use crate::game::screen_info::{icon_radio, tr};
+                                let name = self.stack_hover_name(&result);
+                                let button = tr("gui.narrate.button", &[&name]);
+                                let recipe = tr("narration.recipe", &[&button]);
+                                let rect = [ox + x, oy + y - 1.0, 16.0, 18.0];
+                                icon_radio(recipe, Some(index) == selected, rect, &tr)
+                                    .child_of(list, index)
+                            });
                             if hover {
                                 tooltip_stack = Some(result);
                             }

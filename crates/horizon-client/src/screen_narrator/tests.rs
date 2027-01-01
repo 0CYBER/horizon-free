@@ -344,6 +344,41 @@ fn tabs_name_the_hovered_or_current_tab() {
     );
 }
 
+/// `GroupNarration.grid(4, ..)`: the cell under the mouse is said with its
+/// column and row among as many columns as there are cells to fill.
+#[test]
+fn a_grid_narrates_the_cells_column_and_row() {
+    let mut h = Harness::new();
+    let screen = ScreenInfo::new("container", "Stonecutter");
+    let list = widgets::key_of(&"recipes");
+    let items = |count: usize, hovered: usize| {
+        let mut items =
+            vec![Narratable::grid(4, count, Some(hovered), [52.0, 15.0, 64.0, 54.0]).key(list)];
+        items.extend((0..count).map(|i| {
+            let (x, y) = (52.0 + (i % 4) as f32 * 16.0, 15.0 + (i / 4) as f32 * 18.0);
+            Narratable::named(format!("Recipe {i}"), [x, y, 16.0, 18.0], true)
+                .key(widgets::key_of(&i))
+                .without_tooltip()
+                .child_of(list, i)
+        }));
+        items
+    };
+    h.draw(0, &screen, &items(10, 6));
+    h.cursor = (90.0, 40.0);
+    h.at(3000).mouse_moved();
+    assert_eq!(
+        h.draw(3751, &screen, &items(10, 6)),
+        ["Recipe 6. narrator.position.grid(3, 4, 2, 3). narration.button.usage.hovered"]
+    );
+    h.cursor = (70.0, 20.0);
+    h.at(6000).mouse_moved();
+    let said = h.draw(6751, &screen, &items(2, 1)).concat();
+    assert!(
+        said.contains("narrator.position.grid(2, 2, 1, 1)"),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_container_list_narrates_its_row_and_the_rows_widget() {
     let mut h = Harness::new();
@@ -359,6 +394,7 @@ fn a_container_list_narrates_its_row_and_the_rows_widget() {
             What::ContainerList {
                 rows: 3,
                 hovered_row: Some(1),
+                columns: None,
             },
             [0.0, 30.0, 427.0, 150.0],
         )

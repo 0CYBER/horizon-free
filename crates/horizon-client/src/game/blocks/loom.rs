@@ -2,12 +2,13 @@
 //! preview and the six-layer error. The menu itself (`LoomMenu`: slots,
 //! selectable patterns, the pattern buttons, quick moves, the result) runs on
 //! the verified engine, `horizon_client::menu`, through `Game::menu_session`.
-use super::{Game, stations::Kind};
+use super::{Game, screen_info::tr, stations::Kind};
 use horizon_client::{
     banner::{self, BannerLayer},
     hud::{HudBatch, Rect, rgba},
     items::ItemStack,
     screen_layout::{self, LoomView, ScreenDraw},
+    widgets::{self, Narratable},
 };
 use std::sync::Arc;
 
@@ -354,7 +355,41 @@ impl Game<'_> {
             dye: &dye,
             mouse: local,
         };
-        let draws = screen_layout::loom(&view, self.active_banners());
+        let banners = self.active_banners();
+        let draws = screen_layout::loom(&view, banners);
+        if l.display && widgets::narrating() {
+            let first = l.start_row * 4;
+            let targets = self.loom_targets();
+            let hovered = targets
+                .iter()
+                .position(|t| inside(local, t[0], t[1], t[2], t[3]))
+                .map(|i| first + i);
+            let list = widgets::key_of(&"loom patterns");
+            widgets::narratable(|| {
+                Narratable::grid(
+                    4,
+                    l.patterns.len(),
+                    hovered,
+                    [ox + 60.0, oy + 13.0, 56.0, 56.0],
+                )
+                .key(list)
+                .order(7)
+            });
+            for (i, [x, y, w, h]) in targets.into_iter().enumerate() {
+                let index = first + i;
+                let key = banners.layer_key(&BannerLayer::new(&l.patterns[index], &dye));
+                let name = self.translate_with_fallback(&key, &key);
+                widgets::narratable(|| {
+                    super::screen_info::icon_radio(
+                        tr("gui.narrate.button", &[&name]),
+                        l.selected == Some(index),
+                        [ox + x, oy + y, w, h],
+                        &tr,
+                    )
+                    .child_of(list, index)
+                });
+            }
+        }
         self.paint_screen(batch, ox, oy, &draws, false)
     }
 }
