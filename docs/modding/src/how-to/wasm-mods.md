@@ -352,12 +352,11 @@ modules from Wasm in memory.
 
 At startup, the game removes regular `.cwasm` files from other engine configurations or
 Wasmtime versions, along with malformed and old-format cache names. It never follows symlinks
-for cleanup. Current-engine entries have a 1 GiB startup budget: when their combined size
-exceeds it, entries are removed oldest first by modification time until within the budget.
-Current entries are not removed just because they are old. Entries written during this launch
-are retained until a later startup. The proposed budget allows 30 copies of the largest
-measured compiled module (34,039,320 bytes) plus headroom; the 30-module allowance awaits
-maintainer confirmation and does not represent a measured pack.
+for cleanup. At startup, the game keeps up to 2 GiB of current-engine entries. If they
+exceed that budget, it removes the oldest files first by modification time. Entries written
+during this launch stay until at least the next startup. The budget accommodates the
+[50-module Pulley64 pack](https://github.com/horizon-rust/horizon/issues/32787) that used
+1.6 GiB of compiled artifacts.
 
 A failed entry check logs the reason once per launch. Missing, corrupt or incompatible
 entries trigger a compiler child, provided the cache directory is trusted
