@@ -112,7 +112,7 @@ def publish(api, event, mode):
     if is_pr and decision.label in ("needs-architecture", "architecture-approved"):
         info.append(f"Head `{item['head']['sha']}`. One review on this PR covers the internal change. "
                     "After approval, re-run any failed checks.")
-    elif is_pr and decision.label:
+    elif is_pr and decision.blocked:
         info.append(f"Head `{item['head']['sha'][:12]}`. After issue approval, comment `/design check` here. "
                     "After scope approval, re-run any failed checks.")
     info.append(f"[Design guide](https://github.com/{api.repo}/blob/main/{gate.GUIDE}) · "
