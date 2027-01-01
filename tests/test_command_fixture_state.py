@@ -18,6 +18,7 @@ WORLD_RULES = {'block_drops': 'true', 'fall_damage': 'true',
                'keep_inventory': 'false', 'max_block_modifications': '32768',
                'max_entity_cramming': '24',
                'mob_griefing': 'true', 'natural_health_regeneration': 'true',
+               'projectiles_can_break_blocks': 'true',
                'random_tick_speed': '3',
                'tnt_explodes': 'true', 'tick_freeze': 'off'}
 

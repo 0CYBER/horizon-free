@@ -2,6 +2,7 @@ use super::super::native_entity_refs::tests::with_game;
 use super::{Game, Projectile, ProjectileKind};
 use horizon_client::command::args::GameMode;
 use horizon_client::mobs::Who;
+use horizon_client::projectiles::Hit;
 use horizon_core::geometry::Vec3;
 
 const POS: [i32; 3] = [1, 64, 1];
@@ -125,6 +126,33 @@ fn stored_can_break_gates_mob_and_adventure_projectiles() {
         game.set_mode(GameMode::Survival);
         game.projectile_breaks_block(&arrow, POS);
         assert_eq!(block(game), "minecraft:air");
+    });
+}
+
+/// `#impact_projectiles` holds `dragon_fireball`: the dragon's fireball breaks
+/// the pot or chorus flower it bursts on, by mob_griefing like any mob's shot.
+#[test]
+#[ignore = "daily"]
+fn a_dragon_fireball_breaks_the_pot_or_chorus_flower_it_hits() {
+    with_game(|game| {
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        let fireball = shot(ProjectileKind::DragonFireball, Who::Mob(77), 3);
+        let hit = Hit::Block {
+            pos: POS,
+            at: Vec3::new(1.0, 64.5, 1.5),
+            face: [-1, 0, 0],
+        };
+        for name in ["minecraft:decorated_pot", "minecraft:chorus_flower"] {
+            for (griefing, left) in [("false", name), ("true", "minecraft:air")] {
+                assert!(game.ui.rules.set_string("mob_griefing", griefing));
+                place(game, name);
+                game.projectile_hit(&fireball, hit).unwrap();
+                assert_eq!(block(game), left, "mob_griefing {griefing}");
+            }
+        }
     });
 }
 
