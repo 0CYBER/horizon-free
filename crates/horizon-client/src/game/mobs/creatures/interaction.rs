@@ -37,6 +37,7 @@ impl Game<'_> {
         {
             let item = self.held().map(|h| h.item.to_string()).unwrap_or_default();
             let used = self.held().cloned();
+            let id = self.mobs[index].id;
             if let Some(context) = self.interact_leash_with_item_context(index, &item) {
                 let used = match context {
                     crate::game::leads::LeashInteraction::WithItem => used,
@@ -44,14 +45,7 @@ impl Game<'_> {
                         Some(ItemStack::new("minecraft:air", 0))
                     }
                 };
-                if let Some(stack) = &used {
-                    let target = self.mob_entity(&self.mobs[index]);
-                    self.trigger_item_entity(
-                        "minecraft:player_interacted_with_entity",
-                        stack,
-                        &target,
-                    );
-                }
+                self.mob_took_click(id, used.as_ref());
                 self.swing_arm();
                 return Ok(true);
             }
@@ -157,10 +151,7 @@ impl Game<'_> {
             return Ok(true);
         }
         if self.interact_armadillo(index, &item) {
-            if let Some(stack) = &held {
-                let target = self.mob_entity(&self.mobs[index]);
-                self.trigger_item_entity("minecraft:player_interacted_with_entity", stack, &target);
-            }
+            self.mob_took_click(clicked, held.as_ref());
             self.swing_arm();
             return Ok(true);
         }
@@ -277,7 +268,6 @@ impl Game<'_> {
             .as_ref()
             .map(|p| [p.position.x, p.position.y, p.position.z]);
         let acting = self.acting_player_uuid();
-        let (acting_id, acting_entity_id) = (self.native_acting_id(), self.own_entity_id());
         let sneaking =
             self.keys.held(Action::Sneak) || self.keys.raw(&winit::keyboard::KeyCode::ShiftRight);
         let held_damage = held.as_ref().map_or(0, |h| h.damage as i32);
@@ -292,9 +282,7 @@ impl Game<'_> {
         }
         let species = m.species();
         let center = m.center();
-        // Wolf armor the owner takes off with shears or leaves a dropped stack of.
-        let mut armor_drop: Option<ItemStack> = None;
-        let mut equip_event: Option<bool> = None;
+        let mut equipped = false;
         let mut consume = false;
         // `Mob.usePlayerItem`, which gives the item's container back, not `ItemStack.consume`.
         let mut fed = false;
@@ -423,11 +411,11 @@ impl Game<'_> {
                     && m.extra.body_id().is_some()
                     && !sneaking =>
             {
-                armor_drop = m.equipment_stacks()[6].clone();
-                m.extra.set_body_stack(None);
-                eat = Some(("item.armor.unequip_wolf", 1.0, 1.0));
-                equip_event = Some(false);
-                self.damage_held_tool();
+                self.shear_equipment(
+                    index,
+                    horizon_items::equipment::BODY,
+                    "minecraft:item.armor.unequip_wolf",
+                );
             }
             // Wolf.mobInteract: heal, dye the collar or sit/stand when tame;
             // a bone tames a wild one a third of the time.
@@ -462,7 +450,7 @@ impl Game<'_> {
                 );
                 consume = true;
                 eat = Some(("item.armor.equip_wolf", 1.0, 1.0));
-                equip_event = Some(true);
+                equipped = true;
             }
             // Wolf.mobInteract: an armadillo scute repairs a sitting wolf's
             // armor by an eighth of its durability.
@@ -522,29 +510,17 @@ impl Game<'_> {
             {
                 consume = true;
                 let rolled = m.random.next_int_bound(3).unwrap_or(1) == 0;
-                let tamed =
-                    rolled && !self.animal_tame_cancelled(index, acting_id, acting_entity_id);
-                let m = &mut self.mobs[index];
-                if tamed {
+                let tamed = rolled.then(|| self.mods_allow_taming(index)).flatten();
+                if let Some(index) = tamed {
+                    let m = &mut self.mobs[index];
                     horizon_client::mobs::tame::set_tame(m, true);
-                    m.extra.owner = Some(acting);
                     m.persistent = true;
                     m.nav_stop();
                     clear_wolf_target = true;
-                    m.extra.sitting = true;
+                    self.tame_pet(index);
+                    self.sit_clicked_pet(mob.0);
                 }
-                // TamableAnimal.spawnTamingParticles (entity event 7 or 6).
-                self.mob_event_particles(self.mobs[index].id, if tamed { 7 } else { 6 });
-                if tamed {
-                    let view = self.mob_entity(&self.mobs[index]);
-                    self.trigger_entity("minecraft:tame_animal", "entity", &view);
-                    self.pet_tamed(index);
-                }
-                let m = &self.mobs[index];
-                self.world.mark_dirty((
-                    m.position.x.floor() as i32 >> 4,
-                    m.position.z.floor() as i32 >> 4,
-                ));
+                self.pet_tried(mob.0, tamed.is_some());
             }
             // Cat.mobInteract: dye, heal or sit when tame; fish may tame a wild one.
             Species::Cat
@@ -615,27 +591,13 @@ impl Game<'_> {
                 fed = true;
                 m.persistent = true;
                 let rolled = m.random.next_int_bound(3).unwrap_or(1) == 0;
-                let tamed =
-                    rolled && !self.animal_tame_cancelled(index, acting_id, acting_entity_id);
-                let m = &mut self.mobs[index];
-                if tamed {
-                    m.extra.tame = true;
-                    m.extra.owner = Some(acting);
-                    m.extra.sitting = true;
-                }
                 eat = eating_sound(m, &mut self.world.random);
-                // TamableAnimal.spawnTamingParticles (entity event 7 or 6).
-                self.mob_event_particles(self.mobs[index].id, if tamed { 7 } else { 6 });
-                if tamed {
-                    let view = self.mob_entity(&self.mobs[index]);
-                    self.trigger_entity("minecraft:tame_animal", "entity", &view);
-                    self.pet_tamed(index);
+                let tamed = rolled.then(|| self.mods_allow_taming(index)).flatten();
+                if let Some(index) = tamed {
+                    self.tame_pet(index);
+                    self.sit_clicked_pet(mob.0);
                 }
-                let m = &self.mobs[index];
-                self.world.mark_dirty((
-                    m.position.x.floor() as i32 >> 4,
-                    m.position.z.floor() as i32 >> 4,
-                ));
+                self.pet_tried(mob.0, tamed.is_some());
             }
             // IronGolem.mobInteract: an iron ingot repairs 25 health.
             Species::IronGolem
@@ -695,20 +657,11 @@ impl Game<'_> {
                     eat = Some(("entity.parrot.eat", 1.0, pitch));
                 }
                 let rolled = m.random.next_int_bound(10).unwrap_or(1) == 0;
-                let tamed =
-                    rolled && !self.animal_tame_cancelled(index, acting_id, acting_entity_id);
-                let m = &mut self.mobs[index];
-                if tamed {
-                    m.extra.tame = true;
-                    m.extra.owner = Some(acting);
+                let tamed = rolled.then(|| self.mods_allow_taming(index)).flatten();
+                if let Some(index) = tamed {
+                    self.tame_pet(index);
                 }
-                // TamableAnimal.spawnTamingParticles (entity event 7 or 6).
-                self.mob_event_particles(self.mobs[index].id, if tamed { 7 } else { 6 });
-                if tamed {
-                    let view = self.mob_entity(&self.mobs[index]);
-                    self.trigger_entity("minecraft:tame_animal", "entity", &view);
-                    self.pet_tamed(index);
-                }
+                self.pet_tried(mob.0, tamed.is_some());
             }
             // Dolphin.mobInteract: a fish makes a baby grow by a tenth and an
             // adult remember it (`gotFish`), to swim to a treasure.
@@ -838,7 +791,7 @@ impl Game<'_> {
         }
         if ignited_creeper {
             self.native_creeper_ignite(
-                self.mobs[index].id,
+                mob.0,
                 horizon_client::lan::playerdata::ints_uuid(acting),
                 &item,
             );
@@ -879,7 +832,11 @@ impl Game<'_> {
             .clone()
             .filter(|_| !without_item)
             .unwrap_or_else(|| ItemStack::new("minecraft:air", 0));
-        let target = (!fed_mob_left).then(|| self.mob_entity(&self.mobs[index]));
+        let target = if fed_mob_left {
+            None
+        } else {
+            self.clicked_mob_entity(mob.0)
+        };
         // Turtle.ageBoundaryReached: food that finishes a baby's growth.
         if baby_turtle && !self.mobs[index].is_baby() {
             self.handle_mob_events(vec![MobEvent::GiftLoot {
@@ -896,10 +853,9 @@ impl Game<'_> {
             // so every player gets it.
             Some((s @ ("entity.sheep.shear" | "item.dye.use"), volume, pitch)) => {
                 let name = full_id(s);
-                let id = self.mobs[index].id;
                 let sound =
                     LevelSound::new(&name, feet, volume, pitch).in_source(SoundSource::Players);
-                self.play_bound_sound(sound, id, None);
+                self.play_bound_sound(sound, mob.0, None);
             }
             Some((s, volume, pitch)) => {
                 self.audio.play(&full_id(s), Some(feet), volume, pitch);
@@ -956,18 +912,8 @@ impl Game<'_> {
         }
         // After the drops above, whose own swing it replaces (`SwingState.startIfAble`).
         self.swing_arm();
-        if let Some(stack) = armor_drop {
-            // Mob.shearItem: PLAYER_SHEARED_EQUIPMENT with the armor and the wolf.
-            let target = self.mob_entity(&self.mobs[index]);
-            self.trigger_item_entity("minecraft:player_sheared_equipment", &stack, &target);
-            // It leaves at the wolf's average passenger attachment, unturned.
-            let offset = horizon_client::mobs::riders::average_attachment(&self.mobs[index]);
-            self.spawn_item_own(stack, std::array::from_fn(|k| feet[k] + offset[k]), 10);
-        }
-        if let Some(equip) = equip_event {
-            let id = self.mobs[index].id;
-            let pos = self.mobs[index].position;
-            self.mob_equip_event(id, [pos.x, pos.y, pos.z], equip);
+        if equipped {
+            self.mob_equip_event(mob.0, feet, true);
         }
         let mut drops: Vec<ItemStack> = drops
             .into_iter()

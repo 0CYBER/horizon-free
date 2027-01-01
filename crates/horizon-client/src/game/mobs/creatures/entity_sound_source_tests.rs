@@ -15,15 +15,19 @@ const NEUTRAL: usize = SoundSource::Neutral as usize;
 /// A survival player at (0.5, 64, 0.5) in an empty chunk.
 fn fixture(test: impl FnOnce(&mut Game<'_>)) {
     crate::game::native_entity_refs::tests::with_game(|game| {
-        game.world
-            .chunks
-            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
-        game.screen = Screen::Playing;
-        game.selected = 0;
-        game.set_mode_id(0);
+        playing(game);
         test(game);
     });
+}
+
+fn playing(game: &mut Game<'_>) {
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+    game.screen = Screen::Playing;
+    game.selected = 0;
+    game.set_mode_id(0);
 }
 
 fn spawn(game: &mut Game<'_>, kind: &str, id: u32) -> usize {
@@ -126,6 +130,92 @@ fn a_sheared_saddle_is_heard_on_the_mobs_source() {
             heard(game, "minecraft:item.saddle.unequip"),
             [(NEUTRAL, [2.5, 64.0, 2.5])]
         );
+    });
+}
+
+/// A mod that sends every mob to another level from `shear` and `animal_tame`.
+struct Taker;
+impl Taker {
+    fn take(host: &mut dyn mod_api::ServerHost) -> mod_api::Flow {
+        let tp = "execute in the_nether run tp @e[type=!minecraft:player] 8 100 8";
+        assert!(host.commands().run_command(tp));
+        mod_api::Flow::Continue
+    }
+}
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for Taker {
+    fn vanilla_game_event(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::VanillaGameEventEvent<'_>,
+    ) -> mod_api::Flow {
+        if event.event == "minecraft:shear" {
+            return Self::take(host);
+        }
+        mod_api::Flow::Continue
+    }
+    fn animal_tame(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        _event: &mut mod_api::AnimalTameEvent<'_>,
+    ) -> mod_api::Flow {
+        Self::take(host)
+    }
+}
+
+/// A click goes on when a mod takes its mob away.
+#[test]
+#[ignore = "daily"]
+fn a_mod_may_take_the_mob_away_during_a_click() {
+    let mods = vec![mod_api::ModEntry::new("taker", Box::new(Taker))].into();
+    mod_platform::testing::with_mods(mods, || {
+        // A mod's commands run on a server with guests only.
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.build_registries();
+            playing(game);
+            game.reset_entity_residency();
+            let origin = horizon_core::position::ChunkPos::new(0, 0);
+            game.block_ticks.add_empty_chunk(origin).unwrap();
+            let back = game.enter_command_level(crate::game::Dim::Nether);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let _ = game.block_ticks.add_empty_chunk(origin);
+            game.enter_command_level(back.expect("the fixture is in the overworld"));
+
+            let index = spawn(game, "minecraft:pig", 7);
+            game.mobs[index].set_saddle(Some(ItemStack::new("minecraft:saddle", 1)));
+            game.inventory[0] = Some(ItemStack::new("minecraft:shears", 1));
+            game.audio.capture = Some(Vec::new());
+            game.shear_equipment(
+                index,
+                horizon_items::equipment::SADDLE,
+                "minecraft:item.saddle.unequip",
+            );
+            assert!(game.mobs.is_empty(), "the mod took the pig");
+            assert_eq!(
+                heard(game, "minecraft:item.saddle.unequip"),
+                [(NEUTRAL, [2.5, 64.0, 2.5])]
+            );
+
+            for (id, kind, food) in [
+                (8, "minecraft:wolf", "minecraft:bone"),
+                (9, "minecraft:cat", "minecraft:cod"),
+                (10, "minecraft:parrot", "minecraft:wheat_seeds"),
+                (11, "minecraft:nautilus", "minecraft:pufferfish"),
+            ] {
+                spawn(game, kind, id);
+                // Each roll may fail: one in ten tames a parrot.
+                for _ in 0..200 {
+                    if game.mobs.is_empty() {
+                        break;
+                    }
+                    game.inventory[0] = Some(ItemStack::new(food, 1));
+                    assert!(game.interact_mob(target(id)).unwrap(), "{kind}");
+                }
+                assert!(game.mobs.is_empty(), "the mod took the {kind}");
+            }
+        });
     });
 }
 

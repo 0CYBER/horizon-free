@@ -90,28 +90,18 @@ impl Game<'_> {
                 // tryToTame: one time in three.
                 self.use_nautilus_food(item);
                 let rolled = self.mobs[index].random.next_int_bound(3).unwrap_or(1) == 0;
-                let acting = self.acting_player_uuid();
-                let (tamer, tamer_entity_id) = (self.native_acting_id(), self.own_entity_id());
-                let tamed = rolled && !self.animal_tame_cancelled(index, tamer, tamer_entity_id);
-                let m = &mut self.mobs[index];
-                if tamed {
-                    m.extra.tame = true;
-                    m.extra.owner = Some(acting);
+                let sound = nautilus::eat_sound(&self.mobs[index]);
+                self.nautilus_sound(index, sound);
+                let id = self.mobs[index].id;
+                let tamed = rolled.then(|| self.mods_allow_taming(index)).flatten();
+                if let Some(index) = tamed {
+                    let m = &mut self.mobs[index];
                     m.persistent = true;
                     m.nav_stop();
+                    self.set_event_ai_target(id, None, self.lan_acting);
+                    self.tame_pet(index);
                 }
-                if tamed {
-                    self.set_event_ai_target(self.mobs[index].id, None, self.lan_acting);
-                }
-                let sound = nautilus::eat_sound(&self.mobs[index]);
-                // TamableAnimal.spawnTamingParticles (entity event 7 or 6).
-                self.mob_event_particles(self.mobs[index].id, if tamed { 7 } else { 6 });
-                self.nautilus_sound(index, sound);
-                if tamed {
-                    let view = self.mob_entity(&self.mobs[index]);
-                    self.trigger_entity("minecraft:tame_animal", "entity", &view);
-                    self.pet_tamed(index);
-                }
+                self.pet_tried(id, tamed.is_some());
                 return true;
             }
             let m = &self.mobs[index];

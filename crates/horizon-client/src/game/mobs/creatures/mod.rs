@@ -861,15 +861,84 @@ impl Game<'_> {
     /// stack as it was, empty or not, and the mob as the click left it. `handleInteract` still
     /// holds a mob that a reward function took to another level.
     pub(super) fn mob_took_click(&mut self, id: u32, used: Option<&ItemStack>) {
-        let target = match self.clicked_mob.take() {
-            Some((clicked, Some(left))) if clicked == id => self.left_mob_entity(*left),
-            _ => match self.mobs.iter().find(|m| m.id == id) {
-                Some(mob) if mob.removed => self.removed_mob_entity(mob),
-                Some(mob) => self.mob_entity(mob),
-                None => return,
-            },
+        let target = self.clicked_mob_entity(id);
+        self.clicked_mob = None;
+        if let Some(target) = target {
+            self.trigger_taken_click(used, &target);
+        }
+    }
+    /// Mob `id` as the click in progress holds it, also after a reward function took it to another
+    /// level.
+    pub(super) fn clicked_mob_entity(
+        &self,
+        id: u32,
+    ) -> Option<horizon_client::advancements::EntityView> {
+        if let Some((clicked, Some(left))) = &self.clicked_mob
+            && *clicked == id
+        {
+            return Some(self.left_mob_entity(left));
+        }
+        let mob = self.mobs.iter().find(|m| m.id == id)?;
+        Some(if mob.removed {
+            self.removed_mob_entity(mob)
+        } else {
+            self.mob_entity(mob)
+        })
+    }
+    /// The place of mob `id` in the level's list, unless a reward function took it to another level
+    /// during the click: the mob that arrives there, or comes back, is a copy.
+    pub(super) fn clicked_mob_index(&self, id: u32) -> Option<usize> {
+        if matches!(self.clicked_mob, Some((clicked, Some(_))) if clicked == id) {
+            return None;
+        }
+        self.mobs.iter().position(|m| m.id == id)
+    }
+    /// The place of pet `index` in the level's list once the mods let the acting player tame it. None
+    /// if a mod refused, or took the pet to another level.
+    pub(super) fn mods_allow_taming(&mut self, index: usize) -> Option<usize> {
+        let id = self.mobs[index].id;
+        let (tamer, tamer_entity_id) = (self.native_acting_id(), self.own_entity_id());
+        if self.animal_tame_cancelled(index, tamer, tamer_entity_id) {
+            return None;
+        }
+        self.clicked_mob_index(id)
+    }
+    /// `TamableAnimal.tame` by the acting player: `tame_animal` fires before the pet sits down or
+    /// shows hearts, and its reward function may take the pet to another level. `index` is stale then.
+    pub(super) fn tame_pet(&mut self, index: usize) {
+        let owner = self.acting_player_uuid();
+        let m = &mut self.mobs[index];
+        m.extra.tame = true;
+        m.extra.owner = Some(owner);
+        let view = self.mob_entity(&self.mobs[index]);
+        self.trigger_entity("minecraft:tame_animal", "entity", &view);
+    }
+    /// `setOrderedToSit(true)` on the pet `id` of the click in progress.
+    fn sit_clicked_pet(&mut self, id: u32) {
+        if let Some(index) = self.clicked_mob_index(id) {
+            self.mobs[index].extra.sitting = true;
+        } else if let Some((_, Some(left))) = &mut self.clicked_mob {
+            left.sit();
+        }
+    }
+    /// The end of `tryToTame` on pet `id`: entity event 7 or 6
+    /// (`TamableAnimal.spawnTamingParticles`), the save, and the mods.
+    pub(super) fn pet_tried(&mut self, id: u32, tamed: bool) {
+        let Some(index) = self.clicked_mob_index(id) else {
+            if tamed && let Some(pet) = self.clicked_mob_entity(id) {
+                let owner = self.native_acting_id();
+                let kind = crate::game::native_namespaced_id::namespaced(&pet.kind);
+                self.native_entity_tame(id, &kind, Some(owner));
+            }
+            return;
         };
-        self.trigger_taken_click(used, &target);
+        self.mob_event_particles(id, if tamed { 7 } else { 6 });
+        let at = self.mobs[index].position;
+        self.world
+            .mark_dirty((at.x.floor() as i32 >> 4, at.z.floor() as i32 >> 4));
+        if tamed {
+            self.pet_tamed(index);
+        }
     }
     /// The end of `Bucketable.bucketMobPickup`: `bucket` holds the mob and takes the place of the
     /// empty one in the hand, `filled_bucket` fires, and the mob leaves its lead and the level.

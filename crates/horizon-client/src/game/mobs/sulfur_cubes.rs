@@ -187,14 +187,16 @@ impl Game<'_> {
             self.eject_sulfur_block(index);
             self.mobs[index].extra.ints[3] = sulfur_cube::PICKUP_TIMER;
             self.sulfur_sound(index, "entity.sulfur_cube.eject");
-            self.damage_held_tool();
             // gameEvent(SHEAR, player).
-            let at = self.mobs[index].position;
+            let (id, at) = (self.mobs[index].id, self.mobs[index].position);
             let ctx = self.who_context(Some(Who::Player), None);
             self.post_game_event("minecraft:shear", [at.x, at.y, at.z], ctx);
+            // Its reward function may take the cube to another level.
+            self.damage_held_tool();
             // CriteriaTriggers.PLAYER_SHEARED_EQUIPMENT with the body block.
-            if let Some(body) = sheared {
-                let target = self.mob_entity(&self.mobs[index]);
+            if let Some(body) = sheared
+                && let Some(target) = self.clicked_mob_entity(id)
+            {
                 self.trigger_item_entity(
                     "minecraft:player_sheared_equipment",
                     &ItemStack::new(&body, 1),

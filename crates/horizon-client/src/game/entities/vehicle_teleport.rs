@@ -118,6 +118,15 @@ pub(super) struct LeftMob {
     landing: Option<Option<[i32; 3]>>,
 }
 
+impl LeftMob {
+    /// The pet sits down after it left.
+    pub(super) fn sit(&mut self) {
+        if let Some(Tag::Compound(tag)) = &mut self.view.nbt {
+            tag.insert("Sitting".into(), Tag::Byte(1));
+        }
+    }
+}
+
 impl Game<'_> {
     pub(super) fn cart_dismount_mob(
         &self,
@@ -223,8 +232,8 @@ impl Game<'_> {
     }
 
     /// The clicked mob that left, with the scores and the team that the scoreboard has for it now.
-    pub(super) fn left_mob_entity(&self, left: LeftMob) -> EntityView {
-        let mut view = left.view;
+    pub(super) fn left_mob_entity(&self, left: &LeftMob) -> EntityView {
+        let mut view = left.view.clone();
         if let Some(uuid) = left.uuid {
             let holder = horizon_client::save::uuid_text(uuid);
             view.team = self

@@ -1,0 +1,2 @@
+# A mod that moves the clicked mob to another level does not stop the click (#32645).
+horizon-client game::creatures::entity_sound_source_tests::a_mod_may_take_the_mob_away_during_a_click lib daily resources
