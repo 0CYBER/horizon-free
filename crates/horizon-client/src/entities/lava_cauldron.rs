@@ -33,15 +33,6 @@ pub(crate) fn lava_cauldron_contacts(
     contacts
 }
 
-/// Whether `bounds` contacts the inside shape of the lava cauldron at
-/// `(x, y, z)`: `LavaCauldronBlock.getEntityInsideCollisionShape`, the
-/// cauldron's solid shape plus its contents (12 pixels wide, from 4 through
-/// 15 pixels high). In particular, the rim and feet count too, but air above
-/// the contents does not.
-pub(crate) fn lava_cauldron_contact(bounds: Aabb, x: i32, y: i32, z: i32) -> bool {
-    touches_lava_cauldron(BlockPos::new(x, y, z), bounds, Vec3::ZERO)
-}
-
 /// `Entity.checkInsideBlocks` for a vehicle's move. The first effects pass
 /// walks the recorded move axis by axis; the second uses old to current.
 pub fn swept_lava_cauldrons(

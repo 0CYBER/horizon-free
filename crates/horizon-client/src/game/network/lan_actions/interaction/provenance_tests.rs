@@ -344,7 +344,8 @@ fn provenance_ground_tick_consumes_burn_damage_void_and_despawn() {
         let blast_child_id = StackId::from_raw(first_id + 6);
         for (index, at) in [
             [12.5, 70.0, 8.5],
-            [10.5, 70.0, 8.5],
+            // Against the cactus: one stuck in it takes nothing (`Entity.isAffectedByBlocks`).
+            [11.07, 70.0, 8.5],
             [12.5, -200.0, 8.5],
             [13.5, 70.0, 8.5],
             [5.5, 80.0, 8.5],

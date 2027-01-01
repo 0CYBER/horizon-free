@@ -62,16 +62,21 @@ impl ItemEntity {
         }
         hits
     }
-    /// Whether the item's feet are in lava, for [`Self::burning_tick`].
+    /// `Entity.isInLava` where the item is, for [`Self::burning_tick`]: lava reaches
+    /// into its box (`EntityFluidInteraction.update`).
     pub fn in_lava(&self, world: &World, facts: &BlockFacts) -> bool {
-        self.fluid_at_feet(world, facts) == Fluid::Lava
-    }
-    pub(super) fn fluid_at_feet(&self, world: &World, facts: &BlockFacts) -> Fluid {
-        let at = world.block(
-            self.position.x.floor() as i32,
-            (self.position.y + 0.1).floor() as i32,
-            self.position.z.floor() as i32,
-        );
-        facts.get(at).fluid
+        use crate::block_contact::{cells, contacts_near, fluid_box_at};
+        use horizon_core::position::BlockPos;
+        let bounds = self.bounds();
+        let (lo, hi) = cells(bounds, 0.001);
+        if contacts_near(world, facts, lo, hi) & horizon_items::blocks::contact::LAVA == 0 {
+            return false;
+        }
+        let reached = |x, y, z| {
+            facts.get(world.block(x, y, z)).fluid == Fluid::Lava
+                && fluid_box_at(world, facts, BlockPos::new(x, y, z))
+                    .is_some_and(|lava| lava.max_position().y >= bounds.min_position().y + 0.001)
+        };
+        (lo[0]..=hi[0]).any(|x| (lo[1]..=hi[1]).any(|y| (lo[2]..=hi[2]).any(|z| reached(x, y, z))))
     }
 }

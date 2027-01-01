@@ -158,8 +158,8 @@ fn probe_chicken_positions() {
             expected,
             "{name}"
         );
-        // The fused item scan's cauldron count for `bounds`: blocks in
-        // the deflated range passing the singular shape test.
+        // The item walk's cauldron count for `bounds` at rest: blocks in the
+        // deflated range passing the shape test.
         let epsilon = f64::from(1e-5_f32);
         let candidates = bounds.deflate(Vec3::new(epsilon, epsilon, epsilon));
         let (lo, hi) = (candidates.min_position(), candidates.max_position());
@@ -170,7 +170,7 @@ fn probe_chicken_positions() {
                     if registry
                         .state(world.block(x, y, z))
                         .is_some_and(|s| s.name == "minecraft:lava_cauldron")
-                        && lava_cauldron_contact(bounds, x, y, z)
+                        && touches_lava_cauldron(BlockPos::new(x, y, z), bounds, Vec3::ZERO)
                     {
                         contacts += 1;
                     }

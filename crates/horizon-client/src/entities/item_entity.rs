@@ -58,8 +58,14 @@ impl<F: FnMut(ItemSplash)> horizon_world::water_splash::WaterSplashWorld for Ite
 }
 
 impl ItemEnvironmentTick {
-    pub fn should_play_lava_hurt_sound(&self, tick: u32) -> bool {
-        self.lava_hurt && (!self.alive || tick.is_multiple_of(10))
+    /// How many of its hits `Entity.lavaHurt` plays the burn sound for
+    /// (`ItemEntity.shouldPlayLavaHurtSound`): the one that destroys it, and each every 10 ticks.
+    pub fn lava_hurt_sounds(&self, tick: u32) -> u32 {
+        if tick.is_multiple_of(10) {
+            self.lava_hits
+        } else {
+            u32::from(self.lava_killed)
+        }
     }
 }
 

@@ -1,11 +1,36 @@
 use super::*;
+use horizon_world::registry::BlockRegistry;
+
+/// What the block effects need to know besides the item and its blocks.
+#[derive(Clone, Copy, Default)]
+pub struct ItemSurroundings<'a> {
+    /// `Entity.isInRain`.
+    pub in_rain: bool,
+    /// The move the item asked for, whose axis order the walk follows.
+    pub original: Option<Vec3>,
+    /// The states' own shapes, for the powder snow and the filled cauldrons that put the
+    /// item out. None: they do not.
+    pub registry: Option<&'a BlockRegistry>,
+}
+
+/// What one step of `InsideBlockEffectApplier.StepBasedCollector` holds for an item, applied in
+/// `InsideBlockEffectType` order: fire, lava, then what puts it out.
+#[derive(Default)]
+struct StepEffects {
+    /// The `fireDamage` of each fire block.
+    flames: Vec<f32>,
+    lava: usize,
+    water: bool,
+    /// Powder snow and filled cauldrons, which change when they put out a burning item.
+    put_out_by: Vec<BlockPos>,
+}
 
 impl ItemEntity {
-    /// `Entity.applyEffectsFromBlocks` after the move: lava, fire and cactus
-    /// hurt the item, then water or rain (`in_rain`, `Entity.isInRain`) puts it
-    /// out. Each hit posts `entity_damage` at the item's position, and the hit
-    /// that destroys it ends the pass. The burning of `Entity.baseTick` is
-    /// [`ItemEntity::burning_tick`]'s.
+    /// `Entity.applyEffectsFromBlocks` after the move: lava, fire, cactus, water,
+    /// powder snow and cauldrons reach the item along the whole way from `previous` to
+    /// `position`, then rain (`in_rain`, `Entity.isInRain`) puts it out. Each hit posts `entity_damage` at the
+    /// item's position, and the hit that destroys it ends the pass. The burning of
+    /// `Entity.baseTick` is [`ItemEntity::burning_tick`]'s.
     pub fn environment_tick(
         &mut self,
         mut world: &World,
@@ -13,7 +38,11 @@ impl ItemEntity {
         can_be_hurt_by: &dyn Fn(&ItemStack, &str) -> bool,
         in_rain: bool,
     ) -> ItemEnvironmentTick {
-        self.environment_tick_inner(&mut world, facts, can_be_hurt_by, in_rain, |_, _| false)
+        let around = ItemSurroundings {
+            in_rain,
+            ..ItemSurroundings::default()
+        };
+        self.environment_tick_inner(&mut world, facts, can_be_hurt_by, around, |_, _| false)
     }
     /// As `environment_tick`, allowing the caller to decide each actual damage attempt.
     pub fn environment_tick_with_hook(
@@ -21,14 +50,14 @@ impl ItemEntity {
         mut world: &mut World,
         facts: &BlockFacts,
         can_be_hurt_by: &dyn Fn(&ItemStack, &str) -> bool,
-        in_rain: bool,
+        around: ItemSurroundings<'_>,
         mut invulnerable: impl FnMut(&mut World, &str) -> bool,
     ) -> ItemEnvironmentTick {
         self.environment_tick_inner(
             &mut world,
             facts,
             can_be_hurt_by,
-            in_rain,
+            around,
             |world, damage| invulnerable(world, damage),
         )
     }
@@ -37,10 +66,14 @@ impl ItemEntity {
         world: &mut W,
         facts: &BlockFacts,
         can_be_hurt_by: &dyn Fn(&ItemStack, &str) -> bool,
-        in_rain: bool,
+        around: ItemSurroundings<'_>,
         mut invulnerable: impl FnMut(&mut W, &str) -> bool,
     ) -> ItemEnvironmentTick {
-        let fluid = self.fluid_at_feet(world, facts);
+        use crate::block_contact::{InsideShape, entity_inside_shape};
+        use horizon_items::blocks::contact::{
+            AIR, CACTUS, FIRE, LAVA, LAVA_CAULDRON, POWDER_SNOW, POWDER_SNOW_CAULDRON, SOUL_FIRE,
+            WATER_CAULDRON,
+        };
         let fire_immune = !can_be_hurt_by(&self.stack, "minecraft:in_fire");
         let mut hits = ItemHits::default();
         if fire_immune {
@@ -50,110 +83,130 @@ impl ItemEntity {
         // contacts, which may ignite the item this tick, then puts it out in
         // water or rain; the hiss compares the two.
         let was_on_fire = self.fire_ticks > 0;
-        let mut lava_hurt = false;
-        // One scan of the blocks the item's box touches, for the lava
-        // cauldrons, the fire and the cactus below: each asked for this scan
-        // (and its own deflated ranges) before. The reads are pure, and the
-        // hits below touch no block, so gathering them first changes nothing.
-        let bounds = self.bounds();
-        let fire_box = bounds.deflate(Vec3::new(1e-5, 1e-5, 1e-5));
-        let cauldron_epsilon = f64::from(1e-5_f32);
-        let cauldron_box = bounds.deflate(Vec3::new(
-            cauldron_epsilon,
-            cauldron_epsilon,
-            cauldron_epsilon,
-        ));
-        let range = |b: Aabb| {
-            (
-                (
-                    b.min_position().x.floor_i32(),
-                    b.min_position().y.floor_i32(),
-                    b.min_position().z.floor_i32(),
-                ),
-                (
-                    b.max_position().x.floor_i32(),
-                    b.max_position().y.floor_i32(),
-                    b.max_position().z.floor_i32(),
-                ),
-            )
-        };
-        let (fire_lo, fire_hi) = range(fire_box);
-        let (cauldron_lo, cauldron_hi) = range(cauldron_box);
-        let (mut fire_damage, mut cactus, mut cauldron_contacts) = (0.0f32, false, 0usize);
-        // The sections around the box hold none of those blocks: no cell to read.
-        use horizon_items::blocks::contact::{CACTUS, FIRE, LAVA_CAULDRON, SOUL_FIRE};
-        let wanted = FIRE | SOUL_FIRE | CACTUS | LAVA_CAULDRON;
-        let near = crate::block_contact::contacts_around(world, facts, bounds) & wanted != 0;
-        for x in fire_lo.0.min(cauldron_lo.0)..=fire_hi.0.max(cauldron_hi.0) {
-            if !near {
-                break;
-            }
-            for y in fire_lo.1.min(cauldron_lo.1)..=fire_hi.1.max(cauldron_hi.1) {
-                for z in fire_lo.2.min(cauldron_lo.2)..=fire_hi.2.max(cauldron_hi.2) {
-                    let bits = facts.contact(world.block(x, y, z)) & wanted;
-                    if bits == 0 {
-                        continue;
+        let (mut lava_hits, mut lava_killed) = (0, false);
+        let mut put_out_by = Vec::new();
+        let (from, to, target) = (self.previous, self.position, self.bounds());
+        let bounds_at = move |p: Vec3| target.move_by(p.subtract(to));
+        // Water, powder snow and cauldrons only matter to an item that burns already or catches fire on the way.
+        let near = crate::block_contact::contacts_moving(world, facts, bounds_at(from), target);
+        let harmful = near & (FIRE | SOUL_FIRE | CACTUS | LAVA | LAVA_CAULDRON) != 0;
+        let mut steps: Vec<StepEffects> = Vec::new();
+        if harmful || was_on_fire {
+            let (mut last_step, mut advanced) = (-1, true);
+            crate::falling_block::inside_blocks_by_step(
+                bounds_at,
+                from,
+                to,
+                around.original,
+                |at, _, start, end, step| {
+                    let state = world.block(at.x, at.y, at.z);
+                    let contact = facts.contact(state);
+                    if self.destroyed || contact & AIR != 0 {
+                        return false;
                     }
-                    let in_fire_range = (fire_lo.0..=fire_hi.0).contains(&x)
-                        && (fire_lo.1..=fire_hi.1).contains(&y)
-                        && (fire_lo.2..=fire_hi.2).contains(&z);
-                    let in_cauldron_range = (cauldron_lo.0..=cauldron_hi.0).contains(&x)
-                        && (cauldron_lo.1..=cauldron_hi.1).contains(&y)
-                        && (cauldron_lo.2..=cauldron_hi.2).contains(&z);
-                    match bits {
-                        FIRE if in_fire_range => fire_damage = fire_damage.max(1.0),
-                        SOUL_FIRE if in_fire_range => fire_damage = fire_damage.max(2.0),
-                        CACTUS if in_fire_range => cactus = true,
-                        LAVA_CAULDRON
-                            if in_cauldron_range && lava_cauldron_contact(bounds, x, y, z) =>
-                        {
-                            cauldron_contacts += 1;
+                    let travel = end.subtract(start);
+                    if contact & LAVA_CAULDRON != 0
+                        && !touches_lava_cauldron(at, bounds_at(start), travel)
+                    {
+                        return false;
+                    }
+                    let quenches =
+                        contact & (POWDER_SNOW | WATER_CAULDRON | POWDER_SNOW_CAULDRON) != 0;
+                    let quencher = around.registry.filter(|_| quenches);
+                    if let Some(state) = quencher.and_then(|registry| registry.state(state)) {
+                        let (name, fall) = (state.name.as_str(), self.fall_distance);
+                        let inside = match entity_inside_shape(name, &state.properties, fall, at) {
+                            InsideShape::Full => true,
+                            InsideShape::Empty => false,
+                            InsideShape::Boxes(boxes) => {
+                                bounds_at(start).collided_along_vector(travel, &boxes)
+                            }
+                        };
+                        if !inside {
+                            return false;
                         }
-                        _ => {}
                     }
+                    if step != last_step {
+                        (last_step, advanced) = (step, true);
+                    }
+                    // CactusBlock.entityInside: `entity.hurt(cactus, 1.0)` at once, before the
+                    // queued effects, unless `canBeHurtBy` skips it.
+                    if contact & CACTUS != 0
+                        && can_be_hurt_by(&self.stack, "minecraft:cactus")
+                        && !invulnerable(world, "minecraft:cactus")
+                    {
+                        hits.hit(self, 1);
+                    }
+                    let flame = match contact & (FIRE | SOUL_FIRE) {
+                        0 => None,
+                        SOUL_FIRE => Some(2.0),
+                        _ => Some(1.0),
+                    };
+                    let fluid = facts.get(state).fluid;
+                    let in_fluid = matches!(fluid, Fluid::Water | Fluid::Lava)
+                        && crate::block_contact::fluid_box_at(world, facts, at)
+                            .is_some_and(|b| bounds_at(start).collided_along_vector(travel, &[b]));
+                    let lava = contact & LAVA_CAULDRON != 0 || in_fluid && fluid == Fluid::Lava;
+                    let water = in_fluid && fluid == Fluid::Water;
+                    if fire_immune || flame.is_none() && !lava && !water && quencher.is_none() {
+                        return true;
+                    }
+                    if std::mem::take(&mut advanced) {
+                        steps.push(StepEffects::default());
+                    }
+                    if let Some(effects) = steps.last_mut() {
+                        effects.flames.extend(flame);
+                        effects.lava += usize::from(lava);
+                        effects.water |= water;
+                        effects.put_out_by.extend(quencher.map(|_| at));
+                    }
+                    true
+                },
+            );
+        }
+        // `StepBasedCollector.applyAndClear`: the first lethal hit ends the pass.
+        for step in steps {
+            if !step.flames.is_empty() && !self.destroyed {
+                self.fire_ticks = self.fire_ticks.max(160);
+            }
+            for damage in step.flames {
+                if !self.destroyed
+                    && can_be_hurt_by(&self.stack, "minecraft:in_fire")
+                    && !invulnerable(world, "minecraft:in_fire")
+                {
+                    hits.hit(self, damage as i32);
                 }
             }
-        }
-        // LavaCauldronBlock.entityInside applies LAVA_IGNITE and then lavaHurt.
-        // A cauldron is not a lava fluid, and removed items get no block effects.
-        if !self.destroyed && !fire_immune {
-            let contacts = usize::from(fluid == Fluid::Lava) + cauldron_contacts;
-            if contacts > 0 {
+            if step.lava > 0 && !self.destroyed {
                 self.fire_ticks = self.fire_ticks.max(300);
             }
-            // StepBasedCollector coalesces ignition but keeps each lavaHurt.
-            for _ in 0..contacts {
-                if self.destroyed {
-                    break;
-                }
-                if can_be_hurt_by(&self.stack, "minecraft:lava")
+            // The ignition is queued once a step, each block's lavaHurt on its own.
+            for _ in 0..step.lava {
+                if !self.destroyed
+                    && can_be_hurt_by(&self.stack, "minecraft:lava")
                     && !invulnerable(world, "minecraft:lava")
                 {
                     hits.hit(self, 4);
-                    lava_hurt = true;
+                    lava_hits += 1;
+                    lava_killed = self.destroyed;
                 }
             }
-        }
-        if fire_damage > 0.0 && !fire_immune {
-            self.fire_ticks = self.fire_ticks.max(160);
-            if can_be_hurt_by(&self.stack, "minecraft:in_fire")
-                && !invulnerable(world, "minecraft:in_fire")
-            {
-                hits.hit(self, fire_damage as i32);
+            // runBefore(EXTINGUISH): the blocks change only for an item that burns by then.
+            let quenched = !step.put_out_by.is_empty();
+            if self.fire_ticks > 0 && !self.destroyed {
+                put_out_by.extend(step.put_out_by);
+            }
+            if (step.water || quenched) && !self.destroyed {
+                // Entity.clearFire.
+                self.fire_ticks = self.fire_ticks.min(0);
             }
         }
-        // CactusBlock.entityInside: `entity.hurt(cactus, 1.0)`, a point a tick
-        // (an item has no hurt cooldown), unless `canBeHurtBy` skips it.
-        if cactus
-            && can_be_hurt_by(&self.stack, "minecraft:cactus")
-            && !invulnerable(world, "minecraft:cactus")
-        {
-            hits.hit(self, 1);
-        }
-        let extinguished = self.extinguish_if_wet(fluid == Fluid::Water, in_rain, was_on_fire);
+        let extinguished = self.extinguish_if_wet(around.in_rain, was_on_fire);
         ItemEnvironmentTick {
             alive: !self.destroyed,
-            lava_hurt,
+            lava_hits,
+            lava_killed,
+            put_out_by,
             extinguished,
             spilled: hits.spilled,
             damage_events: hits.events,

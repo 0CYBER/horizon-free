@@ -856,6 +856,25 @@ impl FallCell {
     }
 }
 
+/// `FluidState.getAABB` of the fluid at `at`, up to the top of the block under more of it.
+pub(crate) fn fluid_box_at(
+    world: &crate::world::World,
+    facts: &crate::blocks::BlockFacts,
+    at: BlockPos,
+) -> Option<horizon_core::geometry::Aabb> {
+    let state = facts.get(world.block(at.x, at.y, at.z));
+    if state.fluid == crate::blocks::Fluid::None {
+        return None;
+    }
+    let above = facts.get(world.block(at.x, at.y.wrapping_add(1), at.z));
+    let height = if above.fluid == state.fluid {
+        1.0
+    } else {
+        f32::from(state.fluid_level) / 9.0
+    };
+    Some(FallCell::fluid_box(at, height))
+}
+
 /// What along an entity's move breaks its fall. Since 26.4 `Entity.applyEffectsFromBlocks` walks
 /// the blocks of the move (`checkInsideBlocks`) before it updates and checks the fall, so water or
 /// a cobweb first reached in the landing tick still counts, however thin the water is.
@@ -887,15 +906,9 @@ impl FallBreak {
             if state.fluid != Fluid::Water {
                 return FallCell::default();
             }
-            let above = facts.get(world.block(at.x, at.y.wrapping_add(1), at.z));
-            let height = if above.fluid == Fluid::Water {
-                1.0
-            } else {
-                f32::from(state.fluid_level) / 9.0
-            };
             FallCell {
                 resets: false,
-                water: Some(FallCell::fluid_box(at, height)),
+                water: fluid_box_at(world, facts, at),
             }
         })
         .water
