@@ -1114,6 +1114,7 @@ impl Game<'_> {
         let before = self.step_driven_mount(i);
         let mut mob = self.mobs.remove(i);
         mob.extra.client_side = true;
+        mob.extra.movement_trig = self.movement_trig();
         let mut events = Vec::new();
         self.with_client_motion_random(|game| {
             let mut lent = horizon_client::health::LentLevel::take(&mut game.world);
@@ -1129,6 +1130,7 @@ impl Game<'_> {
             mob.previous_yaw = old.yaw;
             mob.previous_head_pitch = old.pitch;
         }
+        mob.extra.movement_trig = Default::default();
         // Only the server's packets take the mount away.
         mob.removed = false;
         self.mobs.insert(i, mob);

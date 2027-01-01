@@ -8,7 +8,6 @@ use super::{
         Tempt, goal_clone,
     },
 };
-use horizon_core::geometry::trig::Mth;
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_core::random::{LegacyRandom, RandomSource};
 use horizon_world::native_load_context::LoopContext;
@@ -789,14 +788,14 @@ pub fn dash(
     }
     let jump_factor = super::equine::block_jump_factor(m, w);
     let speed_factor = super::equine::block_speed_factor(m, w);
-    let yaw = m.yaw.to_radians();
-    let (dx, dz) = (f64::from(-yaw.msin()), f64::from(yaw.mcos()));
+    let look = m.extra.movement_trig.view_vector(m.head_pitch, m.yaw);
+    let direction = Vec3::new(look.x, 0.0, look.z).normalize();
     let speed = m.movement_speed();
     // 22.2222F * amount is a float in vanilla, then times the double speed
     // and the block's speed factor (honey and soul sand: 0.4).
     let k = f64::from(22.2222_f32 * amount) * speed * f64::from(speed_factor);
-    m.velocity.x += dx * k;
-    m.velocity.z += dz * k;
+    m.velocity.x += direction.x * k;
+    m.velocity.z += direction.z * k;
     // 1.4285F * amount * getJumpPower(): the camel's own jump strength, the
     // block's jump factor and Jump Boost, not a hard-coded 0.42.
     let jump_power = m.jump_power_with_factor(1.0, jump_factor);

@@ -35,22 +35,23 @@ use horizon_client::{
     motion::{BubbleColumn, RiddenBoat, bubble_column_at},
 };
 use horizon_core::{
-    geometry::{Aabb, ShapeOp, Vec3, VoxelShape, trig},
+    geometry::{Aabb, ShapeOp, Vec3, VoxelShape},
     position::BlockPos,
     random::RandomSource,
 };
 use horizon_world::collision_context::CollisionContext;
 use horizon_world::entity_move::MovementRecord;
 use horizon_world::registry::BlockStateId;
+use horizon_world::view_direction::MovementTrig;
 use std::{f32::consts::PI, sync::Arc};
 
 /// The push the paddles give along the boat's yaw (`tick_boat`'s
 /// controlBoat): the sine and cosine of the yaw in float radians from `Mth`'s
 /// sine table, times the acceleration as floats, widened to double.
-fn paddle_push(yaw: f32, acceleration: f32) -> (f64, f64) {
+fn paddle_push(rotation: MovementTrig, yaw: f32, acceleration: f32) -> (f64, f64) {
     (
-        f64::from(trig::sin(f64::from(-yaw * trig::DEG_TO_RAD)) * acceleration),
-        f64::from(trig::cos(f64::from(yaw * trig::DEG_TO_RAD)) * acceleration),
+        f64::from(rotation.sin_cos(-yaw).0 * acceleration),
+        f64::from(rotation.sin_cos(yaw).1 * acceleration),
     )
 }
 /// What `PowderSnowBlock.entityInside` passes to `makeStuckInBlock`.
@@ -463,7 +464,7 @@ impl Game<'_> {
             if down {
                 acceleration -= 0.005;
             }
-            let (x, z) = paddle_push(b.yaw, acceleration);
+            let (x, z) = paddle_push(self.movement_trig(), b.yaw, acceleration);
             b.velocity.x += x;
             b.velocity.z += z;
             b.paddling = [right && !left || up, left && !right || up];

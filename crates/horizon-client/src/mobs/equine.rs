@@ -1067,7 +1067,7 @@ pub fn ridden_step(m: &mut Mob, context: &LoopContext, w: Option<&MobWorld>) {
         let impulse = m.jump_power_with_factor(r.jump, block_jump_factor(m, w));
         m.velocity.y = f64::from(impulse);
         if m.ai.zza > 0.0 {
-            let (s, c) = (m.yaw.to_radians().msin(), m.yaw.to_radians().mcos());
+            let (s, c) = m.extra.movement_trig.sin_cos(m.yaw);
             m.velocity.x += f64::from(-0.4 * s * r.jump);
             m.velocity.z += f64::from(0.4 * c * r.jump);
         }

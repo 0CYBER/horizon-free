@@ -13,7 +13,9 @@ use horizon_core::{
     position::BlockPos,
     random::RandomSource,
 };
+use horizon_protocol::adapter::ServerVersion;
 use horizon_world::native_load_context::LoopContext;
+use horizon_world::view_direction::MovementTrig;
 use horizon_world::{
     attribute_map::ValueKind,
     attributes::{Modifier, Operation, entity::Catalog, live::LiveAttributes},
@@ -462,6 +464,8 @@ pub struct PlayerMotion {
     /// `Entity.pistonDeltas` and `pistonDeltasGameTime`: how far a moving
     /// block has pushed this entity this tick (0.51 at most on any axis).
     pub piston: horizon_world::piston_movement::PistonMovement,
+    /// The local player's movement math follows the protocol chosen at join.
+    pub movement_trig: MovementTrig,
     pub yaw: f32,
     pub head_yaw: f32,
     pub jumping: bool,
@@ -1046,11 +1050,20 @@ pub fn trapdoor_blocks(facts: &crate::blocks::BlockFacts) -> BTreeSet<String> {
     out
 }
 
+pub fn movement_trig(version: ServerVersion) -> MovementTrig {
+    match version {
+        ServerVersion::Current | ServerVersion::V26_4 => MovementTrig::Rounded,
+        ServerVersion::V1_21_11
+        | ServerVersion::V26_1
+        | ServerVersion::V26_2
+        | ServerVersion::V26_3 => MovementTrig::Truncated,
+        _ => MovementTrig::TruncatedFloat,
+    }
+}
+
 /// `LocalPlayer.isHorizontalCollisionMinor` for the input `[xxa, zza]`.
-fn horizontal_collision_minor(yaw: f32, input: [f32; 2], movement: Vec3) -> bool {
-    let rad = yaw * (std::f32::consts::PI / 180.0);
-    let sin = f64::from(horizon_core::geometry::trig::sin(f64::from(rad)));
-    let cos = f64::from(horizon_core::geometry::trig::cos(f64::from(rad)));
+fn horizontal_collision_minor((sin, cos): (f32, f32), input: [f32; 2], movement: Vec3) -> bool {
+    let (sin, cos) = (f64::from(sin), f64::from(cos));
     let (xxa, zza) = (f64::from(input[0]), f64::from(input[1]));
     let global_x = xxa * cos - zza * sin;
     let global_z = zza * cos + xxa * sin;
@@ -1065,10 +1078,16 @@ fn horizontal_collision_minor(yaw: f32, input: [f32; 2], movement: Vec3) -> bool
 
 /// `LivingEntity.updateFallFlyingMovement`: pure glide velocity shared by
 /// player travel and authoritative Mob travel. No collision, state or RNG work.
-pub(crate) fn fall_flying_movement(v: Vec3, pitch: f32, yaw: f32, gravity: f64) -> Vec3 {
+pub(crate) fn fall_flying_movement(
+    rotation: MovementTrig,
+    v: Vec3,
+    pitch: f32,
+    yaw: f32,
+    gravity: f64,
+) -> Vec3 {
     // getLookAngle and the lean use Mth's sine table and float degrees,
     // the lift Math.cos of the widened lean.
-    let look = horizon_world::view_direction::view_vector(pitch, yaw);
+    let look = rotation.view_vector(pitch, yaw);
     let lean = pitch * trig::DEG_TO_RAD;
     let look_h = (look.x * look.x + look.z * look.z).sqrt();
     let move_h = (v.x * v.x + v.z * v.z).sqrt();
@@ -1083,7 +1102,7 @@ pub(crate) fn fall_flying_movement(v: Vec3, pitch: f32, yaw: f32, gravity: f64) 
         );
     }
     if lean < 0.0 && look_h > 0.0 {
-        let convert = move_h * f64::from(-trig::sin(f64::from(lean))) * 0.04;
+        let convert = move_h * f64::from(-rotation.sin_cos(pitch).0) * 0.04;
         m = Vec3::new(
             m.x - look.x * convert / look_h,
             m.y + convert * 3.2,

@@ -26,7 +26,13 @@ impl MotionWorld<'_, '_, '_> {
         let v = self.player.velocity;
         let move_h = (v.x * v.x + v.z * v.z).sqrt();
         let gravity = living_motion::effective_gravity(self)?;
-        self.player.velocity = fall_flying_movement(v, self.player.pitch, self.player.yaw, gravity);
+        self.player.velocity = fall_flying_movement(
+            self.player.movement_trig,
+            v,
+            self.player.pitch,
+            self.player.yaw,
+            gravity,
+        );
         let movement = self.player.velocity;
         self.move_self(gate, movement)?;
         // LivingEntity.travelFallFlying only calls handleFallFlyingCollisions

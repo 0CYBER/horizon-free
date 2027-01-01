@@ -262,8 +262,18 @@ fn paddling_pushes_along_the_sine_table() {
         (250.0, 0.04, (0.03758755698800087, -0.013681206852197647)),
         (-6.736, 0.005, (0.0005863539990969002, 0.004965499974787235)),
     ] {
-        assert_eq!(paddle_push(yaw, acceleration), push, "yaw {yaw}");
+        assert_eq!(
+            paddle_push(MovementTrig::default(), yaw, acceleration),
+            push,
+            "yaw {yaw}"
+        );
     }
+    // 26.3 controlBoat takes sin(-yaw) but cos(+yaw), one index below
+    // cos(-yaw) here.
+    assert_eq!(
+        paddle_push(MovementTrig::Truncated, -45.0, 0.04),
+        (0.02828427031636238, 0.02828156016767025)
+    );
 }
 
 #[test]

@@ -133,6 +133,9 @@ impl LivingAirWorld for MotionWorld<'_, '_, '_> {
     fn yaw(&mut self) -> Result<f32> {
         Ok(self.player.yaw)
     }
+    fn input_rotation(&mut self) -> Result<(f32, f32)> {
+        Ok(self.player.movement_trig.sin_cos(self.player.yaw))
+    }
     fn velocity(&self) -> Vec3 {
         self.player.velocity
     }

@@ -44,12 +44,11 @@ fn view_vector(yaw: f32, pitch: f32) -> [f64; 3] {
     let (p, y) = (f64::from(pitch).to_radians(), f64::from(-yaw).to_radians());
     [y.sin() * p.cos(), -p.sin(), y.cos() * p.cos()]
 }
-mod horizon_world {
-    pub mod view_direction {
-        pub fn view_vector(pitch: f32, yaw: f32) -> crate::Vec3 {
-            let [x, y, z] = crate::view_vector(yaw, pitch);
-            crate::Vec3::new(x, y, z)
-        }
+struct MovementTrig;
+impl MovementTrig {
+    fn view_vector(self, pitch: f32, yaw: f32) -> Vec3 {
+        let [x, y, z] = view_vector(yaw, pitch);
+        Vec3::new(x, y, z)
     }
 }
 // Storage is not the subject of this physics fixture. Real numbered-list
@@ -102,6 +101,7 @@ struct Game {
     rockets: Vec<Rocket>, yaw: f32, pitch: f32, world: World, particles: Particles,
 }
 impl Game {
+fn movement_trig(&self) -> MovementTrig { MovementTrig }
 fn stack_in(&self, slot: usize) -> Option<&ItemStack> { self.hotbar.as_ref().filter(|_| slot == 3) }
 METHODS
 }

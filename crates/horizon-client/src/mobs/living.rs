@@ -9,7 +9,7 @@ use crate::health::DamageLevel;
 use crate::{blocks::Fluid, collisions::SceneCollisions};
 use horizon_core::jmath::Floor;
 use horizon_core::{
-    geometry::{Aabb, Vec3, trig},
+    geometry::{Aabb, Vec3},
     position::BlockPos,
     random::RandomSource,
 };

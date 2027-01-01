@@ -133,6 +133,7 @@ impl Mob {
         }
         let before = (self.velocity.x * self.velocity.x + self.velocity.z * self.velocity.z).sqrt();
         self.velocity = crate::motion::fall_flying_movement(
+            self.extra.movement_trig,
             self.velocity,
             self.head_pitch,
             self.yaw,
@@ -578,9 +579,9 @@ impl Mob {
             self.velocity.y = f64::from(power).max(self.velocity.y);
             // A sprint jump (a dashing cat or ocelot) adds 0.2 along its yaw.
             if self.extra.sprinting {
-                let angle = f64::from(self.yaw * trig::DEG_TO_RAD);
-                self.velocity.x += f64::from(-trig::sin(angle)) * 0.2;
-                self.velocity.z += f64::from(trig::cos(angle)) * 0.2;
+                let (sin, cos) = self.extra.movement_trig.sin_cos(self.yaw);
+                self.velocity.x += f64::from(-sin) * 0.2;
+                self.velocity.z += f64::from(cos) * 0.2;
             }
         }
         // Sniffer.jumpFromGround: a hop the move control asked for, taken from

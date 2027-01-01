@@ -455,9 +455,9 @@ pub fn extra_knockback<H: EnchantEffectsHost + ?Sized>(
 /// sine table: the target flies where the attacker looks, not away from
 /// it (straight along an axis when the attacker faces one).
 pub fn extra_knockback_direction<H: EnchantEffectsHost + ?Sized>(h: &H) -> (f64, f64) {
-    use horizon_core::geometry::trig;
-    let yaw = f64::from(h.yaw_pitch().0 * trig::DEG_TO_RAD);
-    (f64::from(trig::sin(yaw)), -f64::from(trig::cos(yaw)))
+    let rotation = h.player().map(|p| p.movement_trig).unwrap_or_default();
+    let (sin, cos) = rotation.sin_cos(h.yaw_pitch().0);
+    (f64::from(sin), -f64::from(cos))
 }
 
 /// The attacker's side of `causeExtraKnockback` as the attacking client

@@ -115,8 +115,11 @@ impl MotionWorld<'_, '_, '_> {
         // swim steering and no flying keep below.
         let passenger = self.player.is_passenger;
         if !passenger && self.player.swimming {
-            let look_y =
-                horizon_world::view_direction::view_vector(self.player.pitch, self.player.yaw).y;
+            let look_y = self
+                .player
+                .movement_trig
+                .view_vector(self.player.pitch, self.player.yaw)
+                .y;
             let near_surface = BlockPos::containing(Vec3::new(
                 self.player.position.x,
                 self.player.position.y + 1.0 - 0.1,

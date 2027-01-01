@@ -10,7 +10,7 @@ use super::{
     nav::NavKind,
 };
 use horizon_core::{
-    geometry::{Aabb, Vec3, trig::Mth},
+    geometry::{Aabb, Vec3},
     random::RandomSource,
 };
 
@@ -575,8 +575,8 @@ pub fn ridden(m: &mut Mob) {
     m.ai.nav.stop();
     let (mut forward, mut up) = (0.0, 0.0);
     if r.forward != 0.0 {
-        let mut f = r.pitch.to_radians().mcos();
-        let mut u = -r.pitch.to_radians().msin();
+        let (sin, mut f) = m.extra.movement_trig.sin_cos(r.pitch);
+        let mut u = -sin;
         if r.forward < 0.0 {
             f *= -0.5;
             u *= -0.5;

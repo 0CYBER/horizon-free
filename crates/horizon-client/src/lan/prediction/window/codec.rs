@@ -417,6 +417,8 @@ pub fn put_body(w: &mut W, body: &PlayerMotion) {
         block_landing: _,
         stuck_multiplier,
         piston,
+        // Only a client joining an older server changes this. LAN prediction uses current math.
+        movement_trig: _,
         yaw,
         head_yaw,
         jumping,

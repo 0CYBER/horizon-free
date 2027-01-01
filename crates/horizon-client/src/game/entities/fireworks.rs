@@ -301,7 +301,7 @@ impl Game<'_> {
         // getLookAngle reads Mth's float sine table, as the server does; the
         // f64 sin/cos of super::view_vector drift the boost off the server's
         // path and trip the movement check while gliding under a rocket.
-        let look = horizon_world::view_direction::view_vector(self.pitch, self.yaw);
+        let look = self.movement_trig().view_vector(self.pitch, self.yaw);
         let Some(p) = self.player.as_mut() else {
             return;
         };

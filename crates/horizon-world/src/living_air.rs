@@ -15,6 +15,10 @@ pub trait LivingAirWorld {
     /// Includes entity-type overrides (notably Player).
     fn flying_speed(&mut self) -> Result<f32, Self::Error>;
     fn yaw(&mut self) -> Result<f32, Self::Error>;
+    /// A client connected to an older server can use that release's yaw quantization.
+    fn input_rotation(&mut self) -> Result<(f32, f32), Self::Error> {
+        Ok(trig::sin_cos(f64::from(self.yaw()? * trig::DEG_TO_RAD)))
+    }
     fn velocity(&self) -> Vec3;
     fn set_velocity(&mut self, velocity: Vec3) -> Result<(), Self::Error>;
     fn on_climbable(&mut self) -> Result<bool, Self::Error>;
@@ -80,6 +84,15 @@ pub fn modified_friction(friction: f32, modifier: f32) -> f32 {
 /// Entity.getInputVector: normalize only above unit length, then rotate using
 /// the native float-angle sine table. Tiny input returns canonical positive zero.
 pub fn input_vector(input: Vec3, speed: f32, yaw: f32) -> Vec3 {
+    input_vector_with_rotation(
+        input,
+        speed,
+        trig::sin_cos(f64::from(yaw * trig::DEG_TO_RAD)),
+    )
+}
+
+/// `Entity.getInputVector` with the yaw's (sine, cosine) supplied by the mover.
+pub fn input_vector_with_rotation(input: Vec3, speed: f32, (sin, cos): (f32, f32)) -> Vec3 {
     let length = input.length_squared();
     if length < 1.0e-7 {
         return Vec3::ZERO;
@@ -90,9 +103,7 @@ pub fn input_vector(input: Vec3, speed: f32, yaw: f32) -> Vec3 {
         input
     };
     let input = input.scale(f64::from(speed));
-    let angle = f64::from(yaw * trig::DEG_TO_RAD);
-    let sin = f64::from(trig::sin(angle));
-    let cos = f64::from(trig::cos(angle));
+    let (sin, cos) = (f64::from(sin), f64::from(cos));
     Vec3::new(
         input.x * cos - input.z * sin,
         input.y,
@@ -104,7 +115,7 @@ pub fn move_relative<W: LivingAirWorld>(
     input: Vec3,
     speed: f32,
 ) -> Result<(), W::Error> {
-    let input = input_vector(input, speed, world.yaw()?);
+    let input = input_vector_with_rotation(input, speed, world.input_rotation()?);
     // 26.4 `Entity.addDeltaMovement` drops a non-finite delta entirely.
     if input.is_finite() {
         let old = world.velocity();

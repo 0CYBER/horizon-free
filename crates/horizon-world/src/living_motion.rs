@@ -12,6 +12,10 @@ pub trait LivingMotionWorld {
     fn jump_boost_amplifier(&mut self) -> Result<i32, Self::Error>;
     fn sprinting(&mut self) -> Result<bool, Self::Error>;
     fn yaw(&mut self) -> Result<f32, Self::Error>;
+    /// A client connected to an older server can use that release's yaw quantization.
+    fn jump_rotation(&mut self) -> Result<(f32, f32), Self::Error> {
+        Ok(trig::sin_cos(f64::from(self.yaw()? * trig::DEG_TO_RAD)))
+    }
     fn mark_needs_sync(&mut self);
     fn no_gravity(&mut self) -> Result<bool, Self::Error>;
     fn gravity_attribute(&mut self) -> Result<f64, Self::Error>;
@@ -63,14 +67,10 @@ pub fn jump_from_ground<W: LivingMotionWorld>(world: &mut W) -> Result<(), W::Er
     };
     world.set_velocity(velocity)?;
     if world.sprinting()? {
-        let angle = f64::from(world.yaw()? * trig::DEG_TO_RAD);
+        let (sin, cos) = world.jump_rotation()?;
         add_delta_movement(
             world,
-            Vec3::new(
-                f64::from(-trig::sin(angle)) * 0.2,
-                0.0,
-                f64::from(trig::cos(angle)) * 0.2,
-            ),
+            Vec3::new(f64::from(-sin) * 0.2, 0.0, f64::from(cos) * 0.2),
         )?;
     }
     world.mark_needs_sync();

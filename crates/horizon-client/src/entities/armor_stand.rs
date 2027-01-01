@@ -793,6 +793,7 @@ impl ArmorStand {
         let gliding = fall_flying && medium == StandMedium::Air && !climbable;
         if gliding {
             wanted = crate::motion::fall_flying_movement(
+                Default::default(),
                 wanted,
                 self.pitch,
                 self.yaw,

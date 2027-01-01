@@ -276,7 +276,9 @@ impl Game<'_> {
                 self.hurt_held_without_breaking(1);
             }
             let spin_stack = self.held().cloned();
-            let push = horizon_world::view_direction::riptide_push(self.pitch, self.yaw, strength);
+            let push = self
+                .movement_trig()
+                .riptide_push(self.pitch, self.yaw, strength);
             if let Some(p) = self.player.as_mut() {
                 p.velocity = p.velocity.add_vector(push);
                 // Player.startAutoSpinAttack(20, 8, stack).

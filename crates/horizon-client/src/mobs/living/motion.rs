@@ -36,8 +36,8 @@ impl Mob {
             v.y * f64::from(speed),
             v.z * f64::from(speed),
         );
-        let angle = f64::from(self.yaw * trig::DEG_TO_RAD);
-        let (s, c) = (f64::from(trig::sin(angle)), f64::from(trig::cos(angle)));
+        let (s, c) = self.extra.movement_trig.sin_cos(self.yaw);
+        let (s, c) = (f64::from(s), f64::from(c));
         // 26.4 `Entity.addDeltaMovement` drops a non-finite delta entirely.
         let rotated = Vec3::new(v.x * c - v.z * s, v.y, v.z * c + v.x * s);
         if rotated.is_finite() {
