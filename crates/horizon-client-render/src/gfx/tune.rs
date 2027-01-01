@@ -3,6 +3,8 @@
 //! - whether a native pack's solid terrain takes its depth pre-pass (`DepthPipelines`): it draws
 //!   the terrain twice so the material shades each pixel once, which pays where the material is
 //!   dear and costs where the terrain's vertices are the dearer part (`PREPASS`);
+//! - whether a `shaders/` pack's solid terrain takes its own (`Pass::depth_prepass`), on GPUs
+//!   other than Apple's tiled ones, which always take it (`PACK_PREPASS`);
 //! - whether an AMD or integrated GPU culls the solid draws' quads one by one (`quad_cull`,
 //!   `QUADS`).
 //!
@@ -77,6 +79,18 @@ const PREPASS: Rules = Rules {
     gain: 0.02,
     longest: Duration::from_secs(600),
     longest_other: Duration::from_secs(600),
+    revert: false,
+};
+
+/// A `shaders/` pack's terrain is drawn once until the pre-pass is measured faster. How much of
+/// the terrain hides behind other terrain changes with the view, so it is timed again more often
+/// than a native pack's.
+pub const PACK_PREPASS: Rules = Rules {
+    what: "shader pack terrain depth pre-pass",
+    first: false,
+    gain: 0.03,
+    longest: Duration::from_secs(120),
+    longest_other: Duration::from_secs(120),
     revert: false,
 };
 

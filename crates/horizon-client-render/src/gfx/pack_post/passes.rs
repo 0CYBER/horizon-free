@@ -501,8 +501,12 @@ impl PackPost {
                 let label = shared_label.as_deref().unwrap_or(solid.name.as_str());
                 let stages: SmallVec<[(&wgpu::RenderPipeline, &wgpu::RenderPipeline, bool); 2]> =
                     match (
-                        solid.depth_prepass_pipelines(),
-                        cutout.depth_prepass_pipelines(),
+                        solid
+                            .depth_prepass_pipelines()
+                            .filter(|_| self.prepass_on()),
+                        cutout
+                            .depth_prepass_pipelines()
+                            .filter(|_| self.prepass_on()),
                     ) {
                         (Some((sp, ss)), Some((cp, cs))) => {
                             smallvec::smallvec![(sp, cp, true), (ss, cs, false)]
@@ -649,6 +653,11 @@ impl PackPost {
         draw(rp, list, &page, geometry, &mut self.geometry_indices);
     }
 
+    /// Whether terrain that compiled a depth pre-pass takes it this frame.
+    fn prepass_on(&self) -> bool {
+        self.prepass_tune.as_ref().is_none_or(|tune| tune.on())
+    }
+
     pub(super) fn draw_terrain_part(
         &mut self,
         device: &wgpu::Device,
@@ -662,16 +671,16 @@ impl PackPost {
             return;
         };
         let group = self.bind(device, queue, encoder, &mut pass, size);
-        let stages: SmallVec<[(&wgpu::RenderPipeline, bool); 2]> = match (!list.translucent()
-            && !pass.group.shadow())
-        .then(|| pass.depth_prepass_pipelines())
-        .flatten()
-        {
-            Some((prepass_pso, shaded_pso)) => {
-                smallvec::smallvec![(prepass_pso, true), (shaded_pso, false)]
-            }
-            None => smallvec::smallvec![(pass.render(), false)],
-        };
+        let stages: SmallVec<[(&wgpu::RenderPipeline, bool); 2]> =
+            match (!list.translucent() && !pass.group.shadow() && self.prepass_on())
+                .then(|| pass.depth_prepass_pipelines())
+                .flatten()
+            {
+                Some((prepass_pso, shaded_pso)) => {
+                    smallvec::smallvec![(prepass_pso, true), (shaded_pso, false)]
+                }
+                None => smallvec::smallvec![(pass.render(), false)],
+            };
         for (pipeline, depth_only) in stages {
             let mut rp = if depth_only {
                 self.begin_depth_only(encoder, &pass.name)

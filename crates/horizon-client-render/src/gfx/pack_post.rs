@@ -537,7 +537,7 @@ struct Pass {
     no_depth_write: Option<Slot<wgpu::RenderPipeline>>,
     text_offset: Option<Slot<wgpu::RenderPipeline>>,
     /// Optional `[depth_prepass, early_depth_shaded]` pipeline pair for opaque terrain programs
-    /// with `Statement::Kill` on Apple tiled GPUs. Both slots must be filled before use; if
+    /// with `Statement::Kill`. Both slots must be filled before use; if
     /// either is refused by the driver, `draw_terrain_part` falls back to `self.pipeline`.
     depth_prepass: Option<[Slot<wgpu::RenderPipeline>; 2]>,
     layout: wgpu::BindGroupLayout,
@@ -809,6 +809,9 @@ pub struct PackPost {
     /// Cached label for the shared solid+cutout render pass when `terrain` and `terrain_cutout`
     /// both exist (`solid` or `solid+cutout`), avoiding a per-frame allocation.
     shared_terrain_label: Option<String>,
+    /// Whether terrain with a `Pass::depth_prepass` takes it this frame, by measured GPU time.
+    /// `None` on Apple's tiled GPUs: always.
+    prepass_tune: Option<super::tune::Tune>,
     /// What draws translucent terrain (`gbuffers_water` or its fallback), after `deferred`.
     water: Option<Pass>,
     /// What draws the sky (`gbuffers_skybasic` or its fallback), before terrain, and its vertices.

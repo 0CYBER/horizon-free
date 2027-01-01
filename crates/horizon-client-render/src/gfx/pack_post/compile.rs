@@ -177,7 +177,7 @@ pub(super) enum ExtraPipeline {
     /// `Pass::no_depth_write`, blending as `RenderPipelines.BANNER_PATTERN` does where the
     /// program has no `blend.*` of its own (`PostProgram::vanilla_translucent_parts`).
     TranslucentPart,
-    /// Optional `Pass::depth_prepass` pair for opaque terrain programs on Apple tiled GPUs.
+    /// Optional `Pass::depth_prepass` pair for opaque terrain programs.
     TerrainDepthPrepass,
 }
 

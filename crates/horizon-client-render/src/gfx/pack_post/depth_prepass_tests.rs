@@ -1,4 +1,4 @@
-//! GPU regression tests for kill-sliced terrain depth pre-passes on Apple tiled GPUs.
+//! GPU regression tests for kill-sliced terrain depth pre-passes.
 
 use super::depth_test::{Gpu, SIZE, VERTEX, fixture_frame};
 use super::*;
@@ -29,11 +29,9 @@ fn gpu_early_depth() -> Option<Gpu> {
 }
 
 fn expect_prepass(gpu: &Gpu) -> bool {
-    super::super::tiled_solid_gpu(&gpu.adapter.get_info())
-        && gpu
-            .device
-            .features()
-            .contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)
+    gpu.device
+        .features()
+        .contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)
 }
 
 fn quad(x0: f32, y0: f32, x1: f32, y1: f32, z: f32, col: [f32; 4]) -> [Vert; 6] {
@@ -170,6 +168,7 @@ fn run_scene(
     let (color, depth) = cleared_targets(gpu);
     let files = terrain_pack("blend.gbuffers_terrain=off\n", HEAVY_CUTOUT_FSH, read_depth);
     let mut post = load_pack(gpu, &color, files, false);
+    post.prepass_tune = None;
     mutate(&mut post);
     let (active, verts) = (post.terrain_depth_prepass_active(), layered_verts());
     let (vb, hud) = (vbuf(gpu, &verts), HudBatch::scratch(SIZE));
@@ -198,6 +197,13 @@ fn depth_prepass_matches_single_pass_color_and_depth_across_overlaps_and_coplana
         assert_eq!((ra, rc), ((false, false), 1));
         assert_eq!((pa, pc), ((expect, false), if expect { 2 } else { 1 }));
         assert_eq!(px, rx, "mismatch (read_depth={read_depth})");
+        // Measured GPUs draw it once until a trial finds the pre-pass faster.
+        let untimed = |post: &mut PackPost| {
+            post.prepass_tune = Some(crate::gfx::tune::Tune::new(&crate::gfx::tune::PACK_PREPASS));
+        };
+        let (ta, tc, tx) = run_scene(&pre_gpu, read_depth, untimed);
+        assert_eq!((ta, tc), ((expect, false), 1));
+        assert_eq!(tx, rx, "mismatch before a trial (read_depth={read_depth})");
         if !read_depth {
             let has = |f: fn(&[u8; 4]) -> bool| px.iter().any(f);
             assert!(has(|p| p[2] > 200 && p[0] < 30 && p[1] < 30));
@@ -238,6 +244,7 @@ fn depth_prepass_split_runs_per_part_and_excludes_blend_and_frag_depth() {
         ]);
         let (color, depth) = cleared_targets(gpu);
         let mut post = load_pack(gpu, &color, files, true);
+        post.prepass_tune = None;
         let active = post.terrain_depth_prepass_active();
         let vs = vbuf(gpu, &quad(-1.0, -1.0, 1.0, 1.0, 0.0, [0.0, 1.0, 0.0, 1.0]));
         let vc = vbuf(gpu, &quad(-1.0, -1.0, 1.0, 1.0, -0.5, [0.0, 1.0, 1.0, 0.5]));

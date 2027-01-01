@@ -1,6 +1,7 @@
 //! Frame points for a shader pack loaded from shaders/ (#14679).
 
 use super::super::external::{ExternalPipeline, FrameState, ShadowView};
+use super::super::tune::Key;
 use super::{PackPost, pack_uniforms};
 
 impl ExternalPipeline for PackPost {
@@ -23,6 +24,21 @@ impl ExternalPipeline for PackPost {
             view_casters: true,
             depth_planes: false,
         })
+    }
+
+    fn tune_prepass(&mut self, key: Key, now: std::time::Instant) -> Option<u32> {
+        let ready = [&self.terrain, &self.terrain_cutout]
+            .into_iter()
+            .flatten()
+            .any(|pass| pass.depth_prepass_pipelines().is_some());
+        let tune = self.prepass_tune.as_mut().filter(|_| ready)?;
+        tune.frame(key, now)
+    }
+
+    fn prepass_sample(&mut self, mark: u32, ms: f32) {
+        if let Some(tune) = &mut self.prepass_tune {
+            tune.sample(mark, ms);
+        }
     }
 
     /// The key is set as the shadow passes are recorded: a frame given up never ran them.

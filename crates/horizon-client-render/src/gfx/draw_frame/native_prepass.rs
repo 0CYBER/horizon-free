@@ -200,11 +200,21 @@ impl Renderer {
                 if let Some(native) = &mut self.external {
                     native.prepass_sample(mark, ms);
                 }
+                if let Some((_, Some(pack))) = &mut self.pack_post {
+                    external::ExternalPipeline::prepass_sample(pack, mark, ms);
+                }
                 if let Some(quads) = &mut self.quad_cull {
                     quads.sample(mark, ms);
                 }
             }
-            if let Some(native) = &mut self.external
+            // One of the two draws the world: a native pack, or a `shaders/` one.
+            let pack: Option<&mut dyn external::ExternalPipeline> =
+                match (&mut self.external, &mut self.pack_post) {
+                    (Some(native), _) => Some(&mut **native),
+                    (None, Some((_, Some(pack)))) => Some(pack),
+                    _ => None,
+                };
+            if let Some(pack) = pack
                 && !frame.title
             {
                 let size = world_depth.texture().size();
@@ -213,7 +223,7 @@ impl Renderer {
                     sections: self.sections.len() as f32,
                     msaa: msaa_on,
                 };
-                timer.mark(native.tune_prepass(key, Instant::now()));
+                timer.mark(pack.tune_prepass(key, Instant::now()));
             }
         }
         native_sky_pass

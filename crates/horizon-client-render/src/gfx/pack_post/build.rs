@@ -503,9 +503,7 @@ impl PackPost {
             camera: post.terrain.is_some() && post.terrain_cutout.is_some(),
             shadow: post.shadow.is_some() && post.shadow_cutout.is_some(),
         };
-        builder.extra = if crate::gfx::tiled_solid_gpu(&adapter.get_info())
-            && features.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST)
-        {
+        builder.extra = if features.contains(wgpu::Features::SHADER_EARLY_DEPTH_TEST) {
             ExtraPipeline::TerrainDepthPrepass
         } else {
             ExtraPipeline::None
@@ -681,6 +679,8 @@ impl PackPost {
             terrain: geometry.terrain,
             terrain_cutout: geometry.terrain_cutout,
             shared_terrain_label,
+            prepass_tune: (!crate::gfx::tiled_solid_gpu(&adapter.get_info()))
+                .then(|| crate::gfx::tune::Tune::new(&crate::gfx::tune::PACK_PREPASS)),
             water: geometry.water,
             sky: geometry.sky,
             entities: geometry.entities,
