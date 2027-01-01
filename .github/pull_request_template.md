@@ -1,8 +1,8 @@
 ## What and why
 
 <!-- What this changes, and why. Link the issue it fixes ("Fixes #123"). Over about 3000 lines of code
-     (docs, tests, translations and moved lines don't count): link the issue with its approved spec too ("Spec: #123"),
-     CONTRIBUTING.md "Large pull requests". -->
+     (docs, tests, translations and moved lines don't count): put a short plan in that issue (CONTRIBUTING.md
+     "Large pull requests"). -->
 
 ## Kind
 

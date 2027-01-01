@@ -13,7 +13,7 @@ else:
     import design_gate as gate
 
 REVIEW = "architecture-review"
-OPTIONS = {**gate.LABELS, REVIEW: ("0052cc", "Request one advisory Greptile architecture review")}
+OPTIONS = {**gate.LABELS, REVIEW: ("0052cc", "Optional AI opinion from Greptile. Decides nothing")}
 WIRE = "capability or wire contract"
 RECENT = """
 query($owner: String!, $name: String!, $label: String!, $after: String) {

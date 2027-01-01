@@ -25,7 +25,7 @@ else:
 LABELS = {
     "needs-design": ("fbca04", "Waiting for a mod-first design decision"),
     "design-approved": ("0e8a16", "Design approved for this revision"),
-    "needs-architecture": ("fbca04", "Waiting for an independent review of an internal integration"),
+    "needs-architecture": ("fbca04", "A person must approve this internal change on the PR"),
     "architecture-approved": ("0e8a16", "Internal integration reviewed for this PR revision"),
     "belongs-in-mod": ("5319e7", "Build this in a mod or shared library"),
 }
