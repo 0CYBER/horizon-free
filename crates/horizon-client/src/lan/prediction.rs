@@ -1118,7 +1118,7 @@ impl Replay {
     /// is long enough ago.
     fn recharging(&self) -> bool {
         (self.told.and_then(|told| told.began))
-            .is_some_and(|began| self.played - 1 < began + launch::CHARGED)
+            .is_some_and(|began| self.played - 1 < began + launch::CHARGE)
     }
 
     /// The first tick off after the moves agreed for a while: the next tick also tries the velocity

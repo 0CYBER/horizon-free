@@ -225,6 +225,81 @@ fn an_honest_riptide_launch_is_not_flagged() {
     assert!(dry.lines.is_empty(), "{}", dry.lines.join("\n"));
 }
 
+/// The trident let go of around the ten ticks a launch takes, from the water and from the ground,
+/// heard tick by tick, together or late: after nine the client launches nothing and swims on, after
+/// ten it launches, and neither is flagged.
+#[test]
+#[ignore = "daily"]
+fn a_trident_let_go_a_tick_early_launches_nothing_and_is_not_flagged() {
+    if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+        return;
+    }
+    let ground = Vec3::new(24.5, f64::from(FLOOR), 24.5);
+    let mut flagged = Vec::new();
+    for held in 8..=11_usize {
+        for (deep, at) in [(true, inside()), (false, ground)] {
+            for (lag, together) in [
+                (0, 0..0),
+                (0, 14..15),
+                (0, 10 + held - 1..10 + held + 3),
+                (6, 0..0),
+            ] {
+                let case = format!("held {held}, deep {deep}, lag {lag}, together {together:?}");
+                let run = run_on(
+                    &mut pool(deep),
+                    at,
+                    RIPTIDE,
+                    VANILLA,
+                    50,
+                    Server { lag, ..LIVE },
+                    &mut charge(10, held, together),
+                );
+                assert_eq!(run.launches, u32::from(held >= 10), "{case}");
+                if let Some(line) = run.lines.first() {
+                    flagged.push(format!("{case}: {} lines, {line}", run.lines.len()));
+                }
+            }
+        }
+    }
+    assert!(
+        flagged.is_empty(),
+        "{} flagged:\n{}",
+        flagged.len(),
+        flagged.join("\n")
+    );
+}
+
+/// A client before 1.21.2 doesn't say when its ticks end, only its moves do: held twelve ticks, three
+/// of them without a move or a look, the trident launches and is heard nine ticks long.
+#[test]
+#[ignore = "daily"]
+fn an_older_clients_charge_with_quiet_ticks_is_not_flagged() {
+    if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+        return;
+    }
+    let ground = Vec3::new(24.5, f64::from(FLOOR), 24.5);
+    let mut held = charge(10, 12, 0..0);
+    let run = run_on(
+        &mut pool(false),
+        ground,
+        RIPTIDE,
+        VANILLA,
+        50,
+        Server {
+            older: true,
+            ..LIVE
+        },
+        &mut |i, bench| {
+            let (keys, yaw, pitch, act, lie, heard) = held(i, bench);
+            // The look moves on every tick but three.
+            let turned = if (14..17).contains(&i) { 13 } else { i };
+            (keys, yaw + turned as f32 * 0.1, pitch, act, lie, heard)
+        },
+    );
+    assert_eq!(run.launches, 1);
+    assert!(run.lines.is_empty(), "{}", run.lines.join("\n"));
+}
+
 /// What a trident doesn't give is still a flight, and the blatant check counts it: a launch with
 /// no trident used, one on dry land, one let go out of the water, one after half a charge, one
 /// twice as strong as the trident's level or of a higher level's strength, one not along the
@@ -390,6 +465,7 @@ fn a_charge_given_up_does_not_slow_the_replay() {
             Server {
                 lag,
                 prediction: true,
+                ..LIVE
             },
             &mut move |i, _| {
                 let act = match i {
@@ -476,7 +552,7 @@ fn a_charge_the_server_began_anew_is_not_flagged() {
     }
     let (mut short, mut full, mut flagged) = (0, 0, Vec::new());
     for lag in 1..=5 {
-        for held in 10..=16 {
+        for held in 9..=16 {
             let run = run_on(
                 &mut pool(true),
                 inside(),
@@ -486,6 +562,7 @@ fn a_charge_the_server_began_anew_is_not_flagged() {
                 Server {
                     lag,
                     prediction: true,
+                    ..LIVE
                 },
                 &mut |i, _| {
                     let act = match i {
@@ -547,6 +624,7 @@ fn a_refused_charge_the_client_lost_does_not_slow_the_replay() {
     let server = Server {
         lag: 5,
         prediction: true,
+        ..LIVE
     };
     let lost = run_on(
         &mut strip(),
@@ -629,7 +707,11 @@ fn poured(prediction: bool) {
         RIPTIDE,
         VANILLA,
         60,
-        Server { lag: 8, prediction },
+        Server {
+            lag: 8,
+            prediction,
+            ..LIVE
+        },
         &mut |i, bench| {
             let mut step = real(i, bench);
             // After the release was heard: the water is no part of whether the client was wet.

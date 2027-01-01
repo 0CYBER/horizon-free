@@ -14,12 +14,15 @@
 //! the push's tick and the [`SPIN`] ticks after it one by one, with the lift's room on the first
 //! and what it leaves on the next two. Nothing more.
 
-/// The client ticks a charge lasts at least: ten on the client (`TridentItem.releaseUsing`), of
-/// which the release may be heard one short.
-pub const CHARGE: u64 = 9;
+/// The client ticks a charge lasts at least (`TridentItem.releaseUsing` launches nothing below).
+/// A client says when each of its ticks ends, so the ticks between the use and the release are
+/// counted as it counts them, however many of the server's they are heard in.
+pub const CHARGE: u64 = 10;
 
-/// The client ticks a full charge lasts on the client itself.
-pub const CHARGED: u64 = 10;
+/// The same for a client before 1.21.2, which says no tick's end: only its moves tell its ticks,
+/// so a tick in which it neither moved nor turned goes unheard. Nine forgives one such tick of a
+/// ten-tick charge; a player who stands still for longer is still heard too short.
+pub const CHARGE_BY_MOVES: u64 = 9;
 
 /// The client ticks a launch may explain (`Player.startAutoSpinAttack(20, ..)`).
 pub const SPIN: u8 = 20;
@@ -67,8 +70,10 @@ pub struct Charge {
 
 impl Charge {
     /// Whether a release heard when `ended` client ticks had ended lets go of a full charge.
-    pub fn full(&self, ended: u64) -> bool {
-        ended.saturating_sub(self.since) >= CHARGE
+    /// `ends_ticks`: the client says when its ticks end.
+    pub fn full(&self, ended: u64, ends_ticks: bool) -> bool {
+        let least = if ends_ticks { CHARGE } else { CHARGE_BY_MOVES };
+        ended.saturating_sub(self.since) >= least
     }
 }
 
@@ -284,14 +289,15 @@ mod tests {
     }
 
     #[test]
-    fn a_charge_is_nine_client_ticks_and_the_hub_follows_the_path() {
+    fn a_charge_is_ten_client_ticks_and_the_hub_follows_the_path() {
         let charge = Charge {
             since: 40,
             strength: 3.0,
             off_hand: false,
             wet: true,
         };
-        assert!(!charge.full(48) && charge.full(49) && charge.full(60));
+        assert!(!charge.full(49, true) && charge.full(50, true) && charge.full(60, true));
+        assert!(!charge.full(48, false) && charge.full(49, false));
         assert_eq!(stock_strength(1), 1.5);
         assert_eq!(stock_strength(3), 3.0);
         let told = Told {

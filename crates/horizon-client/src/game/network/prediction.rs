@@ -11,6 +11,7 @@ use horizon_client::lan::prediction::turn::Turn;
 use horizon_client::lan::recorder::{Level, Recorder, STOP_WAIT, play_turn};
 use horizon_client::motion::{MotionWorld, PlayerMotion};
 use horizon_core::geometry::Vec3;
+use horizon_protocol::adapter::ServerVersion;
 use std::sync::{Arc, PoisonError};
 
 impl Game<'_> {
@@ -674,7 +675,10 @@ impl Game<'_> {
             let Some(at) = g.record.as_deref().and_then(|record| record.released_at()) else {
                 return;
             };
-            if charge.full(at) {
+            // `ServerboundClientTickEndPacket` came with 1.21.2.
+            let ends_ticks = (g.sender.client_release())
+                .is_none_or(|version| !version.at_most(ServerVersion::V1_21_1));
+            if charge.full(at, ends_ticks) {
                 let (strength, lift) = (f64::from(high), g.on_ground);
                 // The hub's speed bound uses the upper bound, which any honest draw obeys.
                 g.riptide_launch = Some(Told {

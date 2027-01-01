@@ -22,6 +22,7 @@ use horizon_client::{
     world::World,
 };
 use horizon_core::geometry::{Aabb, Vec3};
+use horizon_protocol::adapter::ServerVersion;
 use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
 use horizon_world::entity_move::MoverType;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -238,16 +239,19 @@ pub(super) fn live(log: &std::path::Path) -> horizon_anticheat::Config {
 
 /// How a bench's server runs: the client hears it `lag` of its ticks late, and the prediction
 /// check runs (the live server's settings) or is off, the blatant check alone judging the replay.
+/// `older`: the client is a 1.21.1 one, whose ticks end with its moves and not by a packet.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Server {
     pub(super) lag: u64,
     pub(super) prediction: bool,
+    pub(super) older: bool,
 }
 
 /// The live server's, heard at once.
 pub(super) const LIVE: Server = Server {
     lag: 0,
     prediction: true,
+    older: false,
 };
 
 /// What a client does on a tick besides its keys, before the tick's move as a click is.
@@ -363,6 +367,8 @@ pub(super) struct Bench {
     /// Client ticks its answer to a ping waits after it handled it (a client that keeps them back).
     pub(super) pong_lag: u64,
     pub(super) pongs: VecDeque<(u64, horizon_protocol::packets::configuration::Ping)>,
+    /// The client sends no tick end of its own ([`Server::older`]).
+    older: bool,
     /// What the client last told the server.
     told_input: u8,
     told_sprint: bool,
@@ -492,6 +498,7 @@ impl Bench {
             lag: 0,
             waiting: VecDeque::new(),
             pong_lag: 0,
+            older: false,
             pongs: VecDeque::new(),
             told_input: 0,
             told_sprint: false,
@@ -1007,10 +1014,13 @@ impl Bench {
             (self.told_at, self.reminder) = (at, 0);
         }
         (self.told_look, self.told_ground) = ((yaw, pitch), ground);
+        let quiet = packet.is_none();
         if let Some(packet) = packet {
             Self::send(game, packet);
         }
-        Self::send(game, S::ClientTickEnd(Default::default()));
+        if !(self.older && quiet) {
+            Self::send(game, S::ClientTickEnd(Default::default()));
+        }
         // FireworkRocketEntity.tick on the client, which runs after the player's: a glide is
         // boosted towards the look.
         let c = &mut self.client;
@@ -1666,6 +1676,13 @@ pub(super) fn run_on(
                 bench.give(game, held, Hand::Main);
             }
             (bench.rule, bench.lag) = (rule, server.lag);
+            if server.older {
+                bench.older = true;
+                let hub = &mut game.lan.as_mut().unwrap().hub;
+                hub.update_guest(CONN, |g| {
+                    g.sender.older_client = Some(ServerVersion::V1_21_1);
+                });
+            }
             if !server.prediction {
                 bench.configure(game, |c| c.prediction.enabled = false);
             }
