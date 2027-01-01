@@ -225,7 +225,7 @@ public final class VanillaRecipeBookScreenOracle {
 
     /**
      * The widget's tooltip stays unsent this frame: 26.4's holder delay is zero, so a
-     * hovered tab or recipe button would emit its tooltip lines here. Those lines are
+     * hovered recipe button would emit its tooltip lines here. Those lines are
      * compared by the tooltip harnesses (the hovered button is recorded below as its
      * display stack, as before), so keep them out of this frame's draws.
      */
@@ -296,7 +296,7 @@ public final class VanillaRecipeBookScreenOracle {
             button.setY(yo + 3 + 27 * n++);
             if (tab.get("selected").getAsBoolean()) selectedInfo = info;
             put(button, ItemTabButton.class, "animationTime", tab.get("anim").getAsFloat());
-            delayed(button);
+            settled(button);
             tabButtons.add(button);
         }
         if (selectedInfo != null) put(tabManager, TabManager.class, "currentTab", selectedInfo);

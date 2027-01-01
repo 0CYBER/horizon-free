@@ -69,8 +69,10 @@ pub fn main() -> horizon_client::Result<()> {
             .into_iter()
             .flatten()
             .map(|t| {
-                let (a, b) = tab_list[t["tab"].as_u64().unwrap_or(0) as usize].icons();
+                let tab = tab_list[t["tab"].as_u64().unwrap_or(0) as usize];
+                let (a, b) = tab.icons();
                 TabView {
+                    name: tab.name_key(),
                     icons: (a.to_owned(), b.map(str::to_owned)),
                     selected: t["selected"].as_bool().unwrap_or(false),
                     anim: t["anim"].as_f64().unwrap_or(0.0) as f32,

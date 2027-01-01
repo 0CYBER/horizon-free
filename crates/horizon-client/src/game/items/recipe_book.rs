@@ -2291,13 +2291,14 @@ impl Game<'_> {
             .key(key_of(&(group, "filter")))
             .in_group(group)
         });
-        for n in 0..ui.view.tabs.len() {
+        for (n, tab) in ui.view.tabs.iter().enumerate() {
             let (x, y) = self.tab_pos(xo, yo, n);
             let index = (n + 1).to_string();
             let total = ui.view.tabs.len().to_string();
             let pos = tr("narrator.position.tab", &[&index, &total]);
             widgets::narratable(|| {
-                Narratable::button("", [x, y, 35.0, 27.0], true)
+                let name = tr("gui.narrate.tab", &[&tr(&tab.name_key(), &[])]);
+                Narratable::named(name, [x, y, 35.0, 27.0], true)
                     .hint(pos.clone())
                     .key(key_of(&(group, "tab", n)))
                     .in_group(group)
@@ -2421,6 +2422,7 @@ impl Game<'_> {
             .map(|tab| {
                 let (a, b) = tab.icons();
                 TabView {
+                    name: tab.name_key(),
                     icons: (a.to_owned(), b.map(str::to_owned)),
                     selected: *tab == current,
                     anim: ui
@@ -2982,6 +2984,7 @@ mod screen_room_tests {
                 assert_eq!(game.inventory_origin(&batch), (259.0, 37.0));
                 let search = Search::default();
                 let tabs = [screen::TabView {
+                    name: String::new(),
                     icons: ("minecraft:stone".into(), None),
                     selected: true,
                     anim: 0.0,

@@ -582,6 +582,7 @@ mod tests {
     fn overflow_tabs_are_reachable_without_moving_search_offscreen() {
         let tabs = (0..14)
             .map(|_| TabView {
+                name: String::new(),
                 icons: ("minecraft:stone".into(), None),
                 selected: false,
                 anim: 0.0,
@@ -619,6 +620,7 @@ mod tests {
         ui.presentation = Some(ModPresentation {
             tab_ids: vec!["test:search".into()],
             tabs: vec![TabView {
+                name: String::new(),
                 icons: ("minecraft:compass".into(), None),
                 selected: true,
                 anim: 0.0,

@@ -169,6 +169,13 @@ pub enum Tab {
     Category(Category),
 }
 impl Tab {
+    /// The translation key of the tab's name (`TabInfo.name`).
+    pub fn name_key(self) -> String {
+        match self {
+            Self::Search => "gui.recipebook.tab.all".to_owned(),
+            Self::Category(c) => format!("recipe_book_category.minecraft.{}", c.name()),
+        }
+    }
     /// The tab's icon items (`TabInfo`).
     pub fn icons(self) -> (&'static str, Option<&'static str>) {
         use Category::*;

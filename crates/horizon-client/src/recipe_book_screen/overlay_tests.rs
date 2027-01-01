@@ -92,6 +92,7 @@ fn extreme_cell_coordinates_do_not_overflow() {
 fn explicit_origin_moves_widgets_but_not_absolute_overlay_or_ghosts() {
     let search = Search::default();
     let tabs = [TabView {
+        name: "gui.recipebook.tab.all".into(),
         icons: ("minecraft:stone".into(), None),
         selected: true,
         anim: 0.0,

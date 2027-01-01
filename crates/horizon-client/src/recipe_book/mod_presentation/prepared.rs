@@ -140,6 +140,7 @@ impl PreparedBook {
                 .iter()
                 .enumerate()
                 .map(|(index, icon)| TabView {
+                    name: String::new(),
                     icons: (icon.clone(), None),
                     selected: if index == 0 {
                         category.is_none()

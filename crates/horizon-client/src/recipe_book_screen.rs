@@ -127,9 +127,11 @@ pub struct Search {
     pub blink_ms: u64,
 }
 
-/// A visible tab, in order: its icons, whether selected, its squeeze time left.
+/// A visible tab, in order: the translation key of its name (`TabInfo.name`, empty for a mod's
+/// tab), its icons, whether selected, its squeeze time left.
 #[derive(Clone, Debug)]
 pub struct TabView {
+    pub name: String,
     pub icons: (String, Option<String>),
     pub selected: bool,
     pub anim: f32,
@@ -269,6 +271,13 @@ pub fn draw(s: &Screen) -> Vec<Drawn> {
                 put(fake(second, x + 14 + left), pose);
             }
             None => put(fake(&tab.icons.0, x + 9 + left), pose),
+        }
+        // `ItemTabButton`'s tooltip is its message.
+        if !tab.name.is_empty() && mouse_active && s.hovered(x, y, 35, 27) {
+            put(
+                Call::Tooltip(vec![vec![Run::plain((s.translate)(&tab.name))]]),
+                IDENTITY,
+            );
         }
     }
     search_box(
