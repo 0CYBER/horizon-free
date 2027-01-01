@@ -171,6 +171,8 @@ impl Options {
                 horizon_client::auth::set_current(session);
                 // The chat key pair, ready before the first join.
                 horizon_client::auth::prepare_chat_keys(true);
+                // And the keys a world's server checks it with.
+                horizon_client::lan::SecureChat::integrated();
             }
             Ok(None) => {}
             Err(e) => eprintln!("Horizon: not signed in: {e}"),

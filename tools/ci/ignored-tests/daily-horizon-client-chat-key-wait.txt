@@ -1,0 +1,1 @@
+horizon-client game::lan_chat::chat_command_tests::chat_behind_a_signed_command_keeps_its_place_once_the_services_keys_arrive lib daily resources

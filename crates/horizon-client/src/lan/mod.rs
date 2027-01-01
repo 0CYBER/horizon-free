@@ -90,7 +90,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr, TcpListener, TcpStream},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering},
         mpsc::{Receiver, channel},
     },
@@ -480,13 +480,12 @@ impl OwnerProfile {
 
 /// A server's secure chat (DedicatedServer.enforceSecureProfile,
 /// Services.profileKeySignatureValidator): the services' profile-key keys,
-/// fetched in the background from startup and waited for by their first
-/// use, as authlib's RetryableFetch does.
+/// fetched in the background from startup.
 pub struct SecureChat {
     /// enforce-secure-profile, in online mode.
     pub enforce: bool,
-    keys: std::sync::OnceLock<Vec<horizon_protocol::rsa::RsaPublicKey>>,
-    fetch: Mutex<Option<JoinHandle<Vec<horizon_protocol::rsa::RsaPublicKey>>>>,
+    keys: Arc<std::sync::OnceLock<Vec<horizon_protocol::rsa::RsaPublicKey>>>,
+    started: std::time::Instant,
 }
 
 impl SecureChat {
@@ -494,23 +493,60 @@ impl SecureChat {
         enforce: bool,
         fetch: impl FnOnce() -> Vec<horizon_protocol::rsa::RsaPublicKey> + Send + 'static,
     ) -> Self {
-        let handle = std::thread::Builder::new()
+        let keys = Arc::new(std::sync::OnceLock::new());
+        let slot = keys.clone();
+        let spawned = std::thread::Builder::new()
             .name("Services keys".into())
-            .spawn(fetch)
-            .ok();
+            .spawn(move || {
+                // A fetch that panics has no keys: `keys` would wait for it forever.
+                let fetched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(fetch));
+                let _ = slot.set(fetched.unwrap_or_default());
+            });
+        if spawned.is_err() {
+            let _ = keys.set(Vec::new());
+        }
         Self {
             enforce,
-            keys: std::sync::OnceLock::new(),
-            fetch: Mutex::new(handle),
+            keys,
+            started: std::time::Instant::now(),
         }
     }
-    /// The keys players' chat keys must be signed by (none when the
-    /// services couldn't be reached).
-    pub fn keys(&self) -> &[horizon_protocol::rsa::RsaPublicKey] {
-        self.keys.get_or_init(|| {
-            let handle = self.fetch.lock().ok().and_then(|mut h| h.take());
-            handle.and_then(|h| h.join().ok()).unwrap_or_default()
+    /// The integrated server's, one for the whole game as `Minecraft.services()` is: fetched from
+    /// the first call (at launch, so a world rarely finds it still out), and again for a world
+    /// opened after a fetch that got no keys or a day after the last one.
+    pub fn integrated() -> Arc<Self> {
+        static SHARED: Mutex<Option<Arc<SecureChat>>> = Mutex::new(None);
+        Self::shared(&SHARED, || {
+            use horizon_server_files::profiles;
+            profiles::fetch_profile_key_keys(&profiles::discovery_url()).unwrap_or_else(|e| {
+                log::error!("{e}");
+                Vec::new()
+            })
         })
+    }
+    fn shared(
+        slot: &Mutex<Option<Arc<Self>>>,
+        fetch: impl FnOnce() -> Vec<horizon_protocol::rsa::RsaPublicKey> + Send + 'static,
+    ) -> Arc<Self> {
+        const REFRESH: Duration = Duration::from_secs(24 * 60 * 60);
+        let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(chat) = slot.as_ref().filter(|chat| {
+            chat.keys.get().is_none_or(|keys| !keys.is_empty()) && chat.started.elapsed() < REFRESH
+        }) {
+            return chat.clone();
+        }
+        // IntegratedServer keeps MinecraftServer.enforceSecureProfile's false.
+        slot.insert(Arc::new(Self::new(false, fetch))).clone()
+    }
+    /// Whether [`Self::keys`] answers without waiting for the services.
+    pub fn ready(&self) -> bool {
+        self.keys.get().is_some()
+    }
+    /// The keys players' chat keys must be signed by (none when the
+    /// services couldn't be reached). Waits for the fetch, as authlib's
+    /// RetryableFetch does.
+    pub fn keys(&self) -> &[horizon_protocol::rsa::RsaPublicKey] {
+        self.keys.wait()
     }
     /// enforceSecureProfile: enforced, and able to check keys.
     pub fn enforced(&self) -> bool {

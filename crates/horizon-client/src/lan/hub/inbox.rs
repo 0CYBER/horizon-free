@@ -231,6 +231,7 @@ impl Hub {
                     g.use_on_waits.clear();
                 }
             });
+            self.release_chat(i);
         }
         // An action the game runs after this pass has a move queued behind it: the
         // move waits for the next tick, but what the client sent right after the
@@ -302,6 +303,9 @@ impl Hub {
                     continue;
                 }
                 InboxItem::Kept(packet, credit) => {
+                    let Some((packet, credit)) = self.hold_chat(i, packet, credit, events) else {
+                        continue;
+                    };
                     credits.extend(credit);
                     packet
                 }
@@ -311,6 +315,9 @@ impl Hub {
                         self.hear_or_keep(heard_conn, packet, credit, &mut credits, events)
                     else {
                         return true;
+                    };
+                    let Some((packet, credit)) = self.hold_chat(i, packet, credit, events) else {
+                        continue;
                     };
                     credits.extend(credit);
                     packet

@@ -5,6 +5,7 @@ mod anticheat_stream_tests;
 mod block_send_bench;
 mod bundle_sound_tests;
 mod cave_air_tests;
+mod chat_key_wait_tests;
 mod chunk_ready_tests;
 mod collision_exclusion_tests;
 mod command_tree_order_tests;
@@ -1309,7 +1310,15 @@ fn a_list_name_replaces_the_tab_list_name_and_goes_back() {
 
 /// [`hub_with_a_guest`] over a sync the test built.
 fn hub_with_sync(sync: SyncData) -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
+    hub_with_secure_chat(sync, None)
+}
+
+fn hub_with_secure_chat(
+    sync: SyncData,
+    secure_chat: Option<std::sync::Arc<crate::lan::SecureChat>>,
+) -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
     let config = crate::lan::NetConfig {
+        secure_chat,
         announce: false,
         listen: false,
         ..crate::lan::NetConfig::loopback(0, "EffectSyncTest".into(), 2)

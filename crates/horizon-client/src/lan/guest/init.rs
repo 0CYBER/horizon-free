@@ -340,6 +340,7 @@ impl Guest {
             waypoint_icon: Default::default(),
             sent_selected: 0,
             inbox: VecDeque::new(),
+            chat_waits: VecDeque::new(),
             joined_tick: 0,
             pullbacks: Default::default(),
             ticks: 0,

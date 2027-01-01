@@ -201,7 +201,12 @@ impl Hub {
         if !self.guests[i].left_reason.is_empty()
             || self.guests[i].sender.payload_transport().closed()
         {
-            let discarded = self.guests.update(i, |g| std::mem::take(&mut g.inbox));
+            let discarded = self.guests.update(i, |g| {
+                (
+                    std::mem::take(&mut g.inbox),
+                    std::mem::take(&mut g.chat_waits),
+                )
+            });
             drop(discarded);
             true
         } else {

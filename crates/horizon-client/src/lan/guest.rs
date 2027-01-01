@@ -128,8 +128,9 @@ pub enum InboxItem {
         Box<crate::raw_payloads::Delivery>,
         Option<crate::net::ingress::ReceiveLease<super::NetEvent>>,
     ),
-    /// An acknowledgement retained while the player was frozen in a handover: the engine
-    /// handles it without asking the `serverbound_packet` listeners, which never hear it.
+    /// An acknowledgement retained while the player was frozen in a handover, which the
+    /// `serverbound_packet` listeners never hear, or chat they heard before it was held
+    /// (`Guest::chat_waits`): the engine handles it without asking them.
     Kept(
         play::Serverbound,
         Option<crate::net::ingress::ReceiveLease<super::NetEvent>>,
@@ -754,6 +755,10 @@ pub struct Guest {
     pub sent_selected: usize,
     /// Packets waiting for the player's next turn, and their bytes on the wire.
     pub inbox: VecDeque<InboxItem>,
+    /// The player's chat session and the chat after it, in order, while the services' keys that
+    /// check the session are still being fetched, or behind a signed command the game has yet to
+    /// run (`Hub::hold_chat`).
+    pub(super) chat_waits: VecDeque<InboxItem>,
     pub joined_tick: u64,
     /// What sent this guest back, and how often (diagnostics, `lan::pullback`).
     pub(super) pullbacks: super::pullback::Tally,

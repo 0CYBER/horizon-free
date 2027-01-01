@@ -1467,15 +1467,9 @@ impl Game<'_> {
         // is opened to the LAN. IntegratedServer keeps MinecraftServer.enforceSecureProfile's
         // false: unsigned chat is still relayed. Offline, no login is the account's profile,
         // so no chat key could validate and nothing is fetched.
-        let secure_chat = online.is_some().then(|| {
-            Arc::new(horizon_client::lan::SecureChat::new(false, || {
-                use horizon_server_files::profiles;
-                profiles::fetch_profile_key_keys(&profiles::discovery_url()).unwrap_or_else(|e| {
-                    log::error!("{e}");
-                    Vec::new()
-                })
-            }))
-        });
+        let secure_chat = online
+            .is_some()
+            .then(horizon_client::lan::SecureChat::integrated);
         let net = NetConfig {
             // No network until it is opened to the LAN; the memory connection
             // is not compressed (`Connection.isMemoryConnection`).

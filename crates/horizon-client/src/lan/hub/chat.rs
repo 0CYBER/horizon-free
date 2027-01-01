@@ -3,10 +3,12 @@
 //! messages checked link by link, the acknowledged window, and messages
 //! relayed with each connection's numbering and signature cache.
 use super::{HostEvent, Hub, string};
+use crate::lan::{NetEvent, guest::InboxItem};
+use crate::net::ingress::ReceiveLease;
 use crate::text::Text;
 use horizon_core::nbt::{JavaString, Tag};
 use horizon_protocol::{
-    packets::play::{self, Clientbound as C},
+    packets::play::{self, Clientbound as C, Serverbound as S},
     secure_chat::{self, Body, Chain, ChatSession, DecodeError, ProfileKey, Signature, Unpacked},
     text::{literal, translatable},
 };
@@ -323,6 +325,62 @@ impl Hub {
             // The list of every hub: the players of other regions read the key too.
             self.broadcast_tab(&C::PlayerInfoUpdate(update));
         }
+    }
+
+    /// Whether the services' keys are still being fetched.
+    fn chat_keys_pending(&self) -> bool {
+        let secure = self.lan.shared.config.secure_chat.as_deref();
+        secure.is_some_and(|secure| !secure.ready())
+    }
+
+    /// Keeps back a chat session that nothing can check yet, so that the server ticks on while the
+    /// services answer, and what is handled on the player's `chatMessageChain` after it. The same
+    /// goes for what follows a signed command: the game takes its arguments through the chain once
+    /// it runs `events`, so later chat waits for the next tick. An unsigned command takes no part in
+    /// the chain, but waits behind them for its turn. The packet is returned when it need not wait.
+    /// Its credit waits with it.
+    pub(super) fn hold_chat(
+        &mut self,
+        i: usize,
+        packet: S,
+        credit: Option<ReceiveLease<NetEvent>>,
+        events: &[HostEvent],
+    ) -> Option<(S, Option<ReceiveLease<NetEvent>>)> {
+        let guest = &self.guests[i];
+        let command_ahead = || {
+            events.iter().any(|event| {
+                matches!(event, HostEvent::Packet(conn, packet)
+                    if *conn == guest.conn && matches!(**packet, S::ChatCommandSigned(_)))
+            })
+        };
+        let waits = match &packet {
+            S::ChatSessionUpdate(_) => {
+                !guest.chat_waits.is_empty() || self.chat_keys_pending() || command_ahead()
+            }
+            S::Chat(_) | S::ChatAck(_) => !guest.chat_waits.is_empty() || command_ahead(),
+            S::ChatCommand(_) | S::ChatCommandSigned(_) => !guest.chat_waits.is_empty(),
+            _ => false,
+        };
+        if !waits {
+            return Some((packet, credit));
+        }
+        self.guests.update(i, |g| {
+            g.chat_waits.push_back(InboxItem::Kept(packet, credit));
+        });
+        None
+    }
+
+    /// Puts what [`Self::hold_chat`] kept back ahead of the player's other packets, at the start
+    /// of their turn, once the keys are here (or the services could not be reached).
+    pub(super) fn release_chat(&mut self, i: usize) {
+        if self.guests[i].chat_waits.is_empty() || self.chat_keys_pending() {
+            return;
+        }
+        self.guests.update(i, |g| {
+            let mut inbox = std::mem::take(&mut g.chat_waits);
+            inbox.append(&mut g.inbox);
+            g.inbox = inbox;
+        });
     }
 
     /// handleChatSessionUpdate: a new profile key, validated against the

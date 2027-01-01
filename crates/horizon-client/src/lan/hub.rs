@@ -1453,7 +1453,22 @@ impl Hub {
     /// here in arrival order: the client counts them as acknowledged, and its next
     /// message after the freeze would not validate otherwise.
     pub(crate) fn keep_acknowledgements(&mut self, i: usize, events: &mut Vec<HostEvent>) {
-        let inbox = self.guests.update(i, |g| std::mem::take(&mut g.inbox));
+        // Chat waiting for the services' keys came first; only the session goes on waiting.
+        let inbox = self.guests.update(i, |g| {
+            let mut inbox = std::collections::VecDeque::new();
+            for entry in std::mem::take(&mut g.chat_waits) {
+                match entry {
+                    InboxItem::Kept(packet, credit)
+                        if !matches!(packet, S::ChatSessionUpdate(_)) =>
+                    {
+                        inbox.push_back(InboxItem::Packet(packet, credit));
+                    }
+                    session => g.chat_waits.push_back(session),
+                }
+            }
+            inbox.append(&mut g.inbox);
+            inbox
+        });
         let mut credits = Vec::new();
         let mut inbox = inbox.into_iter();
         while let Some(entry) = inbox.next() {

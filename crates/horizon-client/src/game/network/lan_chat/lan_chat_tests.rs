@@ -2,7 +2,11 @@
 //! `COMMANDS_ENTITY_SELECTORS` (level 2 and up) its selectors become the names of the players
 //! around the *sender*, and a plain player keeps them literal.
 use super::*;
-use horizon_client::lan::{Joined, NetConfig, Out, PlayerSender, guest::Guest, hub::HubConfig};
+use horizon_client::lan::{
+    Joined, NetConfig, Out, PlayerSender, SecureChat,
+    guest::{Guest, InboxItem},
+    hub::HubConfig,
+};
 use horizon_protocol::packets::{configuration::ClientInformation, play::Clientbound};
 use std::sync::{Arc, atomic::AtomicI32, mpsc};
 
@@ -12,6 +16,14 @@ const BOB: u32 = 7;
 /// A server with an operator at the origin and a plain player eight blocks away.
 fn server<'a>(
     resources: &'a mut Option<Arc<crate::game::Resources>>,
+) -> (Game<'a>, mpsc::Receiver<Out>, mpsc::Receiver<Out>) {
+    server_with(resources, None)
+}
+
+/// [`server`] whose players' chat sessions are checked by `secure_chat`.
+fn server_with<'a>(
+    resources: &'a mut Option<Arc<crate::game::Resources>>,
+    secure_chat: Option<Arc<SecureChat>>,
 ) -> (Game<'a>, mpsc::Receiver<Out>, mpsc::Receiver<Out>) {
     let mut game = crate::game::native_machines::tests::server_game(resources);
     game.build_registries();
@@ -23,6 +35,7 @@ fn server<'a>(
         },
         NetConfig {
             announce: false,
+            secure_chat,
             ..NetConfig::loopback(0, "test-lan-chat".into(), 4)
         },
         HubConfig {
@@ -154,4 +167,137 @@ fn a_message_command_resolves_selectors_only_for_a_source_that_may_use_them() {
     // A plain player has no COMMANDS_ENTITY_SELECTORS: the text stays literal.
     run(&mut game, BOB, "me waves at @p");
     assert_eq!(shown(&alice), ["waves at @p"]);
+}
+
+/// The signed chat a client was shown, and the replies to its `/list`.
+fn signed_lines(rx: &mpsc::Receiver<Out>) -> Vec<String> {
+    let mut out = Vec::new();
+    for sent in rx.try_iter() {
+        let bodies = match sent {
+            Out::Packet(p) => vec![p],
+            Out::Packets(p) => p,
+            Out::Disconnect(_) => continue,
+        };
+        for body in bodies {
+            let mut reader = horizon_protocol::buf::Reader::new(&body);
+            let Ok(id) = reader.varint() else {
+                continue;
+            };
+            match Clientbound::decode(id, reader.rest()) {
+                Ok(Clientbound::PlayerChat(p)) if p.signature.is_some() => out.push(p.content),
+                Ok(Clientbound::SystemChat(p)) => {
+                    let json = horizon_client::scoreboard::tag_to_json(&p.content);
+                    if json["translate"] == "commands.list.players" {
+                        out.push("/list".into());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// A signed command's arguments join the sender's chain when the game runs it, after the hub's
+/// pass: the chat behind it, held with it for the services' keys, must not go first. Nor may an
+/// unsigned command sent after it.
+#[test]
+#[ignore = "daily"]
+fn chat_behind_a_signed_command_keeps_its_place_once_the_services_keys_arrive() {
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+    use horizon_protocol::rsa::{RsaPrivateKey, SignatureHash};
+    use horizon_protocol::secure_chat::{Body, Encoder};
+    const SESSION: u128 = 77;
+
+    let services = RsaPrivateKey::generate(1024).unwrap();
+    let player = RsaPrivateKey::generate(2048).unwrap();
+    let (answer, fetched) = mpsc::channel();
+    let secure = Arc::new(SecureChat::new(false, move || {
+        fetched.recv().unwrap_or_default()
+    }));
+    let mut resources = None;
+    let (mut game, alice, bob) = server_with(&mut resources, Some(secure.clone()));
+    // Or `/list` is an unknown command to a player who is no operator.
+    game.set_allow_commands(true);
+
+    let (expires_at, key) = (i64::MAX / 2, player.public_der());
+    let mut owned = u128::from(BOB).to_be_bytes().to_vec();
+    owned.extend(expires_at.to_be_bytes());
+    owned.extend(&key);
+    let session = S::ChatSessionUpdate(play::ChatSessionUpdate {
+        session: SESSION,
+        expires_at,
+        key,
+        key_signature: services.sign(SignatureHash::Sha1, &owned).unwrap(),
+    });
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let last_seen = || play::LastSeenUpdate {
+        offset: 0,
+        acknowledged: [0; 3],
+        checksum: 0,
+    };
+    let mut encoder = Encoder::new(u128::from(BOB), SESSION);
+    let mut sign = |content: &str| {
+        let body = Body {
+            content,
+            timestamp,
+            salt: 5,
+            last_seen: &[],
+        };
+        encoder.sign(&player, &body).unwrap().to_vec()
+    };
+    let mut me = |action: &str| {
+        S::ChatCommandSigned(play::ChatCommandSigned {
+            command: format!("me {action}"),
+            timestamp,
+            salt: 5,
+            arguments: vec![("action".into(), sign(action))],
+            last_seen: last_seen(),
+        })
+    };
+    let waves = me("waves");
+    let bows = me("bows");
+    let mut say = |text: &str| {
+        S::Chat(play::Chat {
+            message: text.into(),
+            timestamp,
+            salt: 5,
+            signature: Some(sign(text)),
+            last_seen: last_seen(),
+        })
+    };
+    let (hello, bye) = (say("hello"), say("bye"));
+    let list = S::ChatCommand(play::ChatCommand {
+        command: "list".into(),
+    });
+
+    let tick = |game: &mut Game<'_>, packets: Vec<S>| {
+        game.lan.as_mut().unwrap().hub.update_guest(BOB, |g| {
+            g.inbox
+                .extend(packets.into_iter().map(|p| InboxItem::Packet(p, None)));
+        });
+        game.level_pass.packets_drained = false;
+        game.tick_lan_packets();
+        for guest in &game.lan.as_ref().unwrap().hub.guests {
+            guest.sender.flush();
+        }
+    };
+    // Each on its own tick, all before the keys.
+    for packet in [session, waves, list, bows, hello] {
+        tick(&mut game, vec![packet]);
+    }
+    assert!(signed_lines(&alice).is_empty());
+    assert!(signed_lines(&bob).is_empty());
+    answer.send(vec![services.public.clone()]).unwrap();
+    assert_eq!(secure.keys().len(), 1);
+    tick(&mut game, Vec::new());
+    tick(&mut game, vec![bye]);
+    assert_eq!(signed_lines(&alice), ["waves", "bows", "hello", "bye"]);
+    assert_eq!(
+        signed_lines(&bob),
+        ["waves", "/list", "bows", "hello", "bye"]
+    );
 }
