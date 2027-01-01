@@ -145,8 +145,21 @@ fn singleton_death_fight_scan_and_resets_discard_owners() {
         game.tick_dragon_death();
         assert!(game.dragon.is_none(), "death completion");
         game.spawn_remote_dragon(602, [1.0, 80.0, 1.0], 0.0);
+        let holder = horizon_client::save::uuid_text(game.uuid_for(602));
+        game.set_allow_commands(true);
+        for command in [
+            "scoreboard objectives add points dummy".to_owned(),
+            "team add red".to_owned(),
+            format!("scoreboard players set {holder} points 5"),
+            format!("team join red {holder}"),
+        ] {
+            assert!(game.run_command(&command), "{command}");
+        }
         game.scan_state();
         assert!(game.dragon.is_none(), "fight scan without exit portal");
+        let board = &game.score.board;
+        assert!(board.score(&holder, "points").is_none(), "its score goes");
+        assert!(board.players_team(&holder).is_none(), "its team goes");
         game.spawn_remote_dragon(603, [1.0, 80.0, 1.0], 0.0);
         game.clear_entities();
         assert!(game.dragon.is_none(), "world reset");

@@ -146,14 +146,14 @@ impl Game<'_> {
     /// `noPhysics` write stored for a shulker bullet leaves with it.
     pub(super) fn remove_projectile(&mut self, id: u32) {
         self.creatures.projectiles.retain(|p| p.id != id);
-        self.forget_entity(id);
+        self.forget_destroyed_entity(id);
     }
 
     /// A player's blow takes a projectile out at `i` (`hit_shulker_bullet`):
     /// the `noPhysics` write stored for a shulker bullet leaves with it.
     pub(super) fn remove_projectile_at(&mut self, i: usize) -> Projectile {
         let p = self.creatures.projectiles.remove(i);
-        self.forget_entity(p.id);
+        self.forget_destroyed_entity(p.id);
         p
     }
 
@@ -161,14 +161,14 @@ impl Game<'_> {
     /// leaves with it.
     pub(super) fn remove_ominous_spawner(&mut self, id: u32) {
         self.ominous_spawners.retain(|s| s.id != id);
-        self.forget_entity(id);
+        self.forget_destroyed_entity(id);
     }
 
     /// A command drops one breath cloud: its stored `noPhysics` write leaves
     /// with it.
     pub(super) fn remove_breath_cloud(&mut self, id: u32) {
         self.breath_clouds.retain(|c| c.id != id);
-        self.forget_entity(id);
+        self.forget_destroyed_entity(id);
     }
 
     /// Drop every breath cloud the predicate rejects and forget each one's
@@ -186,21 +186,21 @@ impl Game<'_> {
             kept
         });
         for id in gone {
-            self.forget_entity(id);
+            self.forget_destroyed_entity(id);
         }
     }
 
     /// A breath cloud expiring inside a `retain_mut`: forget its stored
     /// `noPhysics` write and refuse it, in one call.
     pub(super) fn forget_expired_cloud(&mut self, id: u32) -> bool {
-        self.forget_entity(id);
+        self.forget_destroyed_entity(id);
         false
     }
 
     /// An ominous item spawner finishing inside a `retain_mut`: forget its
     /// stored `noPhysics` write and refuse it, in one call.
     pub(super) fn forget_finished_spawner(&mut self, id: u32) -> bool {
-        self.forget_entity(id);
+        self.forget_destroyed_entity(id);
         false
     }
 }

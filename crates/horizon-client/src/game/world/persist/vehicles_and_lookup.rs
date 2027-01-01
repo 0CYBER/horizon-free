@@ -305,6 +305,15 @@ impl Game<'_> {
     pub(in crate::game) fn mob_tree_nbt(&mut self, i: usize) -> Tag {
         self.mob_object_tree_nbt(MobObject::Resident(i))
     }
+    /// [`Self::forget_entity`] for one that was destroyed (killed, discarded or used up), not
+    /// unloaded: `Scoreboard.entityRemoved` first, since `score_destroyed_entities` looks for
+    /// the holders among the remembered UUIDs.
+    pub(super) fn forget_destroyed_entity(&mut self, id: u32) {
+        if self.remote.is_none() {
+            self.score_destroyed_vehicle_once(id);
+        }
+        self.forget_entity(id);
+    }
     /// Forget an entity that left the world (its UUID and loaded compound).
     pub(super) fn forget_entity(&mut self, id: u32) {
         self.persist.uuids.remove(&id);

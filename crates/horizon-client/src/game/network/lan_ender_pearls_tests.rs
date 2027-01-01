@@ -95,7 +95,8 @@ fn pearls_of(game: &Game<'_>, owner: [i32; 4]) -> Vec<[f64; 3]> {
 }
 
 /// A guest who leaves takes the pearl they threw out of the world and into
-/// their file, with its level; another player's pearl stays.
+/// their file, with its level; another player's pearl stays. The pearl that
+/// left was unloaded, not destroyed: it keeps its scores and its team.
 #[test]
 #[ignore = "daily"]
 fn a_leaving_guests_pearl_goes_into_their_file() {
@@ -108,6 +109,21 @@ fn a_leaving_guests_pearl_goes_into_their_file() {
         None,
     );
     assert_eq!(pearls_of(&game, OWNER), vec![[4.5, 101.0, 4.5]]);
+    let holder = "00000007-0000-0007-0000-000700000001";
+    let board = &mut game.score.board;
+    assert!(board.add_objective(
+        "points",
+        "dummy",
+        serde_json::json!("points"),
+        horizon_client::scoreboard::RenderType::Integer,
+        false,
+        None,
+    ));
+    board.set(holder, "points", 5);
+    board.add_team("red");
+    assert!(board.add_to_team(holder, "red"));
+    game.score_destroyed_entities();
+    assert!(game.score.board.score(holder, "points").is_some());
 
     let mut guest = game.lan.as_mut().unwrap().hub.guests.remove(0);
     game.take_ender_pearls(&mut guest);
@@ -116,6 +132,13 @@ fn a_leaving_guests_pearl_goes_into_their_file() {
         pearls_of(&game, OWNER).is_empty(),
         "the pearl left the world"
     );
+    game.score_destroyed_entities();
+    let board = &game.score.board;
+    assert!(
+        board.score(holder, "points").is_some(),
+        "it keeps its score"
+    );
+    assert!(board.players_team(holder).is_some(), "it keeps its team");
     assert_eq!(
         pearls_of(&game, [9; 4]).len(),
         1,

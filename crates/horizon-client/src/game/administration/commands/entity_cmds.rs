@@ -170,7 +170,7 @@ impl Game<'_> {
             }
             Target::Other(id) => {
                 self.others.retain(|o| o.id != id);
-                self.forget_entity(id);
+                self.forget_destroyed_entity(id);
             }
             Target::Fangs(id) => self.fangs.list.retain(|f| f.id != id),
             Target::Crystal(id) => self.kill_crystal(id),
@@ -186,6 +186,27 @@ impl Game<'_> {
             Target::Knot(_) => {}
             // No command names a part, and `kill` on one would not stop its dragon.
             Target::DragonPart(_) => {}
+        }
+        // `ServerLevel.EntityCallbacks.onDestroyed`: their scores and team leave with them, so
+        // the next command of the same tick no longer sees those.
+        if let Target::Item(id)
+        | Target::Orb(id)
+        | Target::Stand(id)
+        | Target::Frame(id)
+        | Target::Painting(id)
+        | Target::Boat(id)
+        | Target::Cart(id)
+        | Target::Fangs(id)
+        | Target::Crystal(id)
+        | Target::Cushion(id)
+        | Target::Dragon(id)
+        | Target::Tnt(id)
+        | Target::Falling(id)
+        | Target::Rocket(id)
+        | Target::Trident(id)
+        | Target::Hook(id) = t
+        {
+            self.score_destroyed_vehicle_once(id);
         }
         if let Some((id, y)) = vehicle {
             self.dismount_removed_passengers(id, Some(y));

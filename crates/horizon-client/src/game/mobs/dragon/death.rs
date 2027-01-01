@@ -59,6 +59,8 @@ impl Game<'_> {
                 self.spawn_orbs([p.x, p.y, p.z], (xp as f32 * 0.2) as u32);
             }
             let (id, at) = self.dragon.as_ref().map_or((0, p), |d| (d.id, d.position));
+            // `Entity.remove(KILLED)`: `Scoreboard.entityRemoved`, before the UUID is forgotten.
+            self.score_destroyed_vehicle_once(id);
             self.remove_resident_dragon(id);
             if fight {
                 self.dragon_killed();

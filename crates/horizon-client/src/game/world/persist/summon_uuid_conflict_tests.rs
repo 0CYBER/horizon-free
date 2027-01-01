@@ -1253,3 +1253,52 @@ fn minecart_root_refused_by_its_passenger_uuid_stays_off_level_through_travel() 
         vehicle_root_travel(&MINECART_TRAVEL, dismount);
     }
 }
+
+/// `ServerLevel.EntityCallbacks.onDestroyed`: a killed entity's scores and team go before the
+/// next command, whatever its kind. An unloaded one keeps them.
+#[test]
+#[ignore = "daily"]
+fn killed_entities_leave_the_scoreboard_and_unloaded_ones_stay() {
+    with_game(|game, _| {
+        assert!(game.run_command("scoreboard objectives add points dummy"));
+        assert!(game.run_command("team add red"));
+        let kinds = [
+            "marker",
+            "item_display",
+            "interaction",
+            "area_effect_cloud",
+            "eye_of_ender",
+            "armor_stand",
+            "minecart",
+            "oak_boat",
+            "tnt",
+            "end_crystal",
+            "arrow",
+        ];
+        for unloaded in [false, true] {
+            for (n, kind) in kinds.into_iter().enumerate() {
+                let uuid = [1, 2, i32::from(unloaded), n as i32];
+                let holder = uuid_text(uuid);
+                assert!(game.run_command(&format!(
+                    "summon {kind} 2.5 200 2.5 {{UUID:[I;{},{},{},{}],NoGravity:1b}}",
+                    uuid[0], uuid[1], uuid[2], uuid[3]
+                )));
+                assert!(game.run_command(&format!("scoreboard players set {holder} points 5")));
+                assert!(game.run_command(&format!("team join red {holder}")));
+                if unloaded {
+                    let mut ids = game.persist.uuids.iter();
+                    let (&id, _) = ids.find(|(_, u)| **u == uuid).unwrap();
+                    game.forget_entity(id);
+                } else {
+                    assert!(game.run_command(&format!("kill {holder}")));
+                }
+                let board = &game.score.board;
+                let left = (
+                    board.score(&holder, "points").is_some(),
+                    board.players_team(&holder).is_some(),
+                );
+                assert_eq!(left, (unloaded, unloaded), "{kind}, unloaded: {unloaded}");
+            }
+        }
+    });
+}

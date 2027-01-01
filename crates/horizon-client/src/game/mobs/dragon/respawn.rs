@@ -586,6 +586,8 @@ impl Game<'_> {
                 self.fight.dragon_uuid = Some(self.uuid_for(id));
                 self.fight.killed = false;
                 if !active {
+                    // `Entity.discard`: `Scoreboard.entityRemoved`, before the UUID is forgotten.
+                    self.score_destroyed_vehicle_once(id);
                     self.remove_resident_dragon(id);
                     self.fight.dragon_uuid = None;
                 }

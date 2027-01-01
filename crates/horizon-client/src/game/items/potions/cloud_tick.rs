@@ -461,7 +461,7 @@ impl Game<'_> {
         }
         // A cloud a dose used up takes its `noPhysics` write with it.
         for id in std::mem::take(&mut doses.removed) {
-            self.forget_entity(id);
+            self.forget_destroyed_entity(id);
         }
         for (name, mob, amp, new) in std::mem::take(&mut doses.added) {
             self.mod_effect_added(name, Some(mob as i32), amp, new);

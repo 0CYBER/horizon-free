@@ -228,6 +228,8 @@ impl Game<'_> {
                 }
                 saved.push(tag);
             }
+            // `RemovalReason.UNLOADED_WITH_PLAYER`: it keeps its scores and its team.
+            self.forget_entity(id);
             self.remove_projectile(id);
         }
         saved
