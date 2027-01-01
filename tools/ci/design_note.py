@@ -88,16 +88,17 @@ def publish(api, event, mode):
     item = event.get("issue") or event["pull_request"]
     n = item["number"]
     is_pr = "pull_request" in event or "pull_request" in item
-    signals = []
+    signals, optional = [], False
     if is_pr:
         decision, item, comments, signals = api.evaluate(n)
     else:
         item, comments = api.issue(n)
         command = gate.latest(comments, api.reviewers, {item["user"]["id"]})
         decision = gate.issue_decision(item, comments, api.reviewers) if gate.proposal(item) or command else gate.Decision()
+        optional = gate.optional_design(item, command)
     if item["state"] != "open":
         return
-    sync_labels(gate.pr_labels.Api(api.repo), n, gate.labels(item), decision)
+    sync_labels(gate.pr_labels.Api(api.repo), n, gate.labels(item), gate.Decision() if optional else decision)
     old = next((c for c in comments if (c.get("user") or {}).get("id") == gate.ACTIONS_ID
                 and (c.get("body") or "").endswith(gate.MARK)), None)
     if not decision.label and old is None:
@@ -107,6 +108,9 @@ def publish(api, event, mode):
             print("review=true", file=out)
     info = [f"🤖 Agent: **Mod-first review** · `{decision.label}`", decision.message] if decision.label else [
         "🤖 Agent: **Mod-first review** · The change that prompted this review is gone."]
+    if optional:
+        info = ["🤖 Agent: **Mod-first review** · A design is only needed for new features or mod API. Other work can be "
+                "claimed as it is.", decision.message]
     if signals:
         info.append("Detected " + ", ".join(signals) + ".")
     if is_pr and decision.label in ("needs-architecture", "architecture-approved"):

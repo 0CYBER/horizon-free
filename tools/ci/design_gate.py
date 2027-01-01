@@ -31,7 +31,7 @@ LABELS = {
 }
 QUESTIONS = ("Limitation", "Existing API", "Mod or library", "Smallest primitive",
              "Other uses", "Compatibility", "Performance")
-LINK = re.compile(r"^Design:[ \t]*#([1-9][0-9]{0,8})[ \t]*$", re.I | re.M)
+LINK = re.compile(r"^(Design|Spec):[ \t]*#([1-9][0-9]{0,8})[ \t]*$", re.I | re.M)  # `Spec:` is the old word.
 ARCHITECTURE = re.compile(r"^Architecture:[ \t]*#([1-9][0-9]{0,8})[ \t]*$", re.I | re.M)
 INTERNAL = "internal integration point"
 GAME_KINDS = {"feature", "extra"}
@@ -71,8 +71,14 @@ def labels(item):
 
 
 def proposal(issue):
-    return bool(re.match(r"^(mod api|design)\s*:", issue.get("title", "").strip(), re.I)
+    return bool(re.match(r"^(mod api|design|spec)\s*:", issue.get("title", "").strip(), re.I)
                 or "### Smallest primitive" in visible(issue.get("body")))
+
+
+def optional_design(issue, command):
+    """An old `Spec:` title alone: big refactors used it too, so it gets the bot's hint and holds nothing up."""
+    return bool(not command and re.match(r"^spec\s*:", issue.get("title", "").strip(), re.I)
+                and "### Smallest primitive" not in visible(issue.get("body")))
 
 
 def game_change(path, patch):
@@ -379,8 +385,9 @@ def reasons(pr, files, growth=False, read_blob=None):
 # The crates a published mod is built against or called through. Bundled providers register elsewhere.
 # The mod API also names types of these horizon-core modules (tests/test_design_gate.py compares the list).
 CORE_MODULES = {"bounding_box", "connection_kind", "convention_tags", "dimension", "equipment_slot", "game_mode",
-                "geometry", "identifier", "jmath", "json_nbt", "level_id", "level_key", "nbt", "neighbour_update",
-                "position", "provenance", "random", "snbt_text", "text", "trading", "use_animation"}
+                "geometry", "identifier", "jmath", "json_nbt", "level_id", "level_key", "nbt", "nbt_snbt",
+                "neighbour_update", "position", "provenance", "random", "snbt_text", "text", "trading",
+                "use_animation"}
 CONTRACT_PATH = re.compile(r"crates/horizon-mod-(?:vocab|api|api-gen|api-macros|render|runtime|wasm|points)/"
                            r"|crates/horizon-core/src/(?:random\.rs$|(?:"  # random/ holds world generation's own.
                            + "|".join(sorted(CORE_MODULES - {"random"})) + r")(?:\.rs$|/))")
@@ -552,7 +559,8 @@ def architecture_decision(pr, comments, reviewers, issue_lookup, n):
 def pull_decision(pr, signals, comments, reviewers, issue_lookup, contract=lambda: True):
     author = pr["user"]["id"]
     body = visible(pr.get("body"))
-    links = LINK.findall(body)
+    named = LINK.findall(body)
+    links = {n for word, n in named if word.lower() == "design"}
     architecture = ARCHITECTURE.findall(body)
     if not (signals or links or architecture):
         command = restriction(comments, reviewers, {author})
@@ -562,6 +570,11 @@ def pull_decision(pr, signals, comments, reviewers, issue_lookup, contract=lambd
         command = latest(comments, reviewers, {author})
     if command == "mod":
         return decide(command, "")
+    # Big refactors linked their plan with the old word too, so on its own it never asks for a design.
+    # A hold does, also once lifted: the approval that lifts it belongs to the linked design.
+    if links or restriction(comments, reviewers, {author}) == "hold" or set(signals) - REFACTOR_SIGNALS:
+        links = {n for _, n in named}
+        command = latest(comments, reviewers, {author}) if links else command
     if not links and (architecture or signals) and set(signals) <= REFACTOR_SIGNALS and command != "hold":
         if len(architecture) != 1:
             return Decision("needs-architecture", "Check the PR kind. For an internal change, link one open task "
@@ -572,7 +585,7 @@ def pull_decision(pr, signals, comments, reviewers, issue_lookup, contract=lambd
                         "`Design: #123` line linking the approved proposal.")
     if len(links) != 1:
         return Decision("needs-design", "Add one line `Design: #123` linking the approved proposal.")
-    n = int(links[0])
+    n = int(links.pop())
     issue, discussion = issue_lookup(n)
     design = issue_decision(issue, discussion, reviewers, author)
     if design.blocked:
@@ -672,7 +685,8 @@ class Github:
 def claim_refusal(repo, issue, claimant):
     api = Github(repo)
     comments = api.comments(issue["number"])
-    if not proposal(issue) and not latest(comments, api.reviewers, {issue["user"]["id"]}):
+    command = latest(comments, api.reviewers, {issue["user"]["id"]})
+    if not proposal(issue) and not command or optional_design(issue, command):
         return None
     result = issue_decision(issue, comments, api.reviewers, claimant)
     if result.blocked:

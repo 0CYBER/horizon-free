@@ -531,6 +531,60 @@ class ApprovedOnce(unittest.TestCase):
         self.assertIn("identifier", named)
         self.assertLessEqual(named, gate.CORE_MODULES)
 
+    def test_the_old_word_spec_works_like_design(self):
+        for body, blocked in [("Spec: #17", False), ("design: #17\nSpec: #17", False), ("Design: #17\nSpec: #18", True)]:
+            with self.subTest(body=body):
+                self.pr = dict(self.pr, body=body)
+                self.assertEqual(self.decide().blocked, blocked)
+        self.pr, self.discussion = dict(self.pr, body="Spec: #17"), []
+        self.assertIn("Resolve the design on #17", self.decide().message)
+        self.assertTrue(gate.proposal({"title": "Spec: sample terrain"}))
+
+    def test_a_hold_on_a_pr_with_only_the_old_word_can_be_lifted(self):
+        refactor = dict(PR, title="refactor: split the world", labels=[], body="Spec: #17")
+        for files in ([self.game], [InternalReviewTests.hook],
+                      [file("crates/horizon-mod-vocab/src/world.rs", "-pub struct Motion {", "removed")]):
+            with self.subTest(files=files):
+                self.pr, self.files, self.comments = refactor, files, [comment("/design hold")]
+                held = self.decide()
+                self.assertEqual(held.label, "needs-design")
+                self.comments.append(approve(held))
+                self.assertEqual(self.decide().label, "design-approved")
+
+    def test_an_old_spec_title_gets_a_hint_but_blocks_no_claim(self):
+        plain = dict(ISSUE, title="Spec: split the world", body="Move the world into a crate.", labels=[])
+        history = []
+        self.api.comments, self.api.issue = lambda n: history, lambda n: (self.issue, history)
+        with mock.patch.object(gate, "Github", return_value=self.api):
+            for issue, comments, refused in [
+                (plain, [], False),
+                (dict(plain, title="Design: split the world"), [], True),
+                (dict(ISSUE, title="Spec: sample terrain"), [], True),  # It answers the design questions.
+                (plain, [comment("/design hold")], True),
+            ]:
+                history[:] = comments
+                with self.subTest(issue=issue["title"], comments=comments):
+                    self.assertEqual(bool(gate.claim_refusal("example/repo", issue, 9)), refused)
+                    self.issue = issue
+                    with mock.patch.object(gate.pr_labels, "Api") as labels, mock.patch.object(gate.ns, "gh") as gh:
+                        labels.return_value.existing_labels.return_value = set(gate.LABELS)
+                        design_note.publish(self.api, {"issue": issue}, "")
+                        self.assertEqual(labels.return_value.add.called, refused)
+                        note = gh.call_args.args[-1]
+                        self.assertEqual("only needed for new features" in note, not refused)
+                        self.assertEqual("Limitation" in note, bool(gate.missing(issue["body"])))
+
+    def test_the_old_word_alone_does_not_ask_for_a_design(self):
+        self.discussion, refactor = [], dict(PR, title="refactor: split the world", labels=[])
+        self.pr = dict(refactor, body="Spec: #17")
+        self.assertFalse(self.decide().label)
+        self.files = [InternalReviewTests.hook]
+        for body in ("Spec: #17", "Architecture: #17\nSpec: #18"):
+            self.pr = dict(refactor, body=body)
+            self.assertEqual(self.decide().label, "needs-architecture")
+        self.pr, self.files, self.comments = dict(refactor, body="Spec: #17"), [self.game], [comment("/design hold")]
+        self.assertIn("Resolve the design on #17", self.decide().message)
+
     def test_growth_found_by_the_sdk_comparison_needs_the_pr_approval(self):
         self.assertFalse(self.decide().blocked)
         self.assertTrue(self.decide(growth=True).blocked)
