@@ -831,6 +831,16 @@ pub fn with_icon(attributes: winit::window::WindowAttributes) -> winit::window::
     #[cfg(target_os = "windows")]
     let attributes =
         winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(attributes, icon);
+    // The game is played sideways, without the clock over it, also in an app that turns (the
+    // launcher, which loads the game into its own process).
+    #[cfg(target_os = "ios")]
+    let attributes = {
+        use winit::platform::ios::{ValidOrientations, WindowAttributesExtIOS};
+        attributes
+            .with_valid_orientations(ValidOrientations::Landscape)
+            .with_prefers_status_bar_hidden(true)
+            .with_prefers_home_indicator_hidden(true)
+    };
     attributes
 }
 

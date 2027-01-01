@@ -18,9 +18,10 @@ horizon-mod-host = { path = "../../../crates/horizon-mod-host", default-features
 horizon-mod-package = { path = "../../../crates/horizon-mod-package", default-features = false }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-# The alert that says why loading failed (notice.rs); already in the tree through wgpu.
+# The alert that says why loading failed (notice.rs) and the phone's sound (sound.rs); already in
+# the tree through wgpu.
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDictionary", "NSError", "NSString"] }
 
 [lints]
 workspace = true

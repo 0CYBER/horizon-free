@@ -21,6 +21,7 @@ shorter. The remaining files are upstream's but for an embedded mode in `src/pla
 - `event_loop.rs`: when the host app already runs `UIApplicationMain`, `EventLoop::run` replays the
   launch and keeps the main run loop turning instead of starting one. Focus follows the app.
 - `window.rs`: windows attach to the app's active `UIWindowScene`, which the iOS 27 SDK requires.
+  `safe_area_size` (also in `src/platform/ios.rs`) says how much of the screen nothing covers.
 - `app_state.rs`: `ActiveEventLoop::exit`, which winit ignores on iOS, ends the loop and the process.
 - `view.rs`: the keyboard's keys, text and Hide and Esc buttons.
 

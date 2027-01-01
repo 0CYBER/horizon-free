@@ -1621,6 +1621,10 @@ impl Loading {
                 .options
                 .draw_overlays(batch, &gui.atlas, self.menu.cursor.pixel());
         } else if let Some(title) = &mut self.menu.title {
+            #[cfg(target_os = "ios")]
+            if let Some(window) = &self.window {
+                super::touch_input::inset_title(window);
+            }
             title.mods = self.settings.mods.installed.len();
             title.poll_backup();
             if self.window.as_ref().is_none_or(|w| w.has_focus()) && title.take_onboarding_prompt()

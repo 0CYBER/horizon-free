@@ -151,6 +151,9 @@ pub trait WindowExtIOS {
     /// is also called for you.
     fn set_prefers_status_bar_hidden(&self, hidden: bool);
 
+    /// Horizon iOS: the size of what no corner, Dynamic Island or home indicator covers.
+    fn safe_area_size(&self) -> crate::dpi::PhysicalSize<u32>;
+
     /// Sets the preferred status bar style for the [`Window`].
     ///
     /// The default is system-defined.
@@ -215,6 +218,11 @@ impl WindowExtIOS for Window {
         self.window.maybe_queue_on_main(move |w| {
             w.set_preferred_screen_edges_deferring_system_gestures(edges)
         })
+    }
+
+    #[inline]
+    fn safe_area_size(&self) -> crate::dpi::PhysicalSize<u32> {
+        self.window.maybe_wait_on_main(|w| w.safe_area_size())
     }
 
     #[inline]

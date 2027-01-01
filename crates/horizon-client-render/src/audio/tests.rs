@@ -119,6 +119,23 @@ fn a_failed_reopening_retries_a_few_times_then_stops() {
     assert_eq!(reopen.tries, Reopen::TRIES);
 }
 
+/// An output refused at the start is really asked for again, and stays due when refused once more.
+#[cfg(feature = "audio")]
+#[test]
+fn an_output_refused_at_the_start_is_opened_by_a_retry() {
+    let mut audio = Audio::silent(&ResourceSource::indexed(Default::default()));
+    audio.reopen = Reopen::first();
+    let (asked_tx, asked) = std::sync::mpsc::channel();
+    let opened = audio.reopen_output_with(true, move |_, _| {
+        asked_tx.send(()).unwrap();
+        Err("refused again".into())
+    });
+    assert!(asked.try_recv().is_ok(), "the retry opens the output");
+    assert!(!opened);
+    let due = (0..1000).filter(|_| audio.reopen.due()).count();
+    assert!(due > 0, "the next try is still to come");
+}
+
 #[test]
 fn reload_isolates_pending_decodes_from_the_new_resource_cache() {
     let source = ResourceSource::indexed(Default::default());

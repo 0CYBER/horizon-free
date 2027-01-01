@@ -10,6 +10,8 @@
 
 #[cfg(target_os = "ios")]
 mod notice;
+#[cfg(target_os = "ios")]
+mod sound;
 
 use std::ffi::{CStr, c_char, c_int};
 
@@ -38,6 +40,8 @@ pub unsafe extern "C" fn horizon_ios_run(argc: c_int, argv: *const *const c_char
     horizon_client::entry::set_args(args);
     #[cfg(target_os = "ios")]
     horizon_client::entry::set_notice(notice::show);
+    #[cfg(target_os = "ios")]
+    sound::play_in_silent_mode();
     // As horizon-game's `main` starts it, minus the main-stack check: UIKit owns this thread's
     // stack, and no compile child runs on iOS.
     horizon_game::give_menu_look();

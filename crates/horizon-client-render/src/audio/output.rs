@@ -80,6 +80,14 @@ impl Reopen {
     const TRIES: u32 = 5;
     /// Two seconds of client ticks.
     const TICKS: u32 = 40;
+    /// The output didn't open at the start: the tries a lost one gets.
+    #[cfg(feature = "audio")]
+    fn first() -> Self {
+        Self {
+            tries: Self::TRIES,
+            ticks: 0,
+        }
+    }
     /// The output failed to open: whether to keep trying.
     fn failed(&mut self, retrying: bool) -> bool {
         self.ticks = 0;

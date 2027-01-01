@@ -224,8 +224,8 @@ impl Inner {
         self.outer_size()
     }
 
-    #[allow(dead_code)]
-    fn safe_area_size(&self) -> PhysicalSize<u32> {
+    /// Horizon iOS: the size of what no corner, Dynamic Island or home indicator covers.
+    pub fn safe_area_size(&self) -> PhysicalSize<u32> {
         let scale_factor = self.scale_factor();
         let safe_area = self.safe_area_screen_space();
         let size = LogicalSize {

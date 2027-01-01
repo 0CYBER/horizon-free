@@ -152,6 +152,19 @@ pub enum StemIssue {
 static SKIP_EXPERIMENTAL_WARNING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// The part of the window's width each side's round corners take (`set_side_inset`), as bits.
+static SIDE_INSET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Keeps the texts in the title screens' corners this part of the window's width further from its
+/// sides than vanilla's 2 pixels: a phone's screen is rounded there. 0 unless set.
+pub fn set_side_inset(part: f32) {
+    SIDE_INSET.store(part.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+/// `set_side_inset` in a GUI `width` wide, in whole GUI pixels.
+fn side_inset(width: f32) -> f32 {
+    (f32::from_bits(SIDE_INSET.load(std::sync::atomic::Ordering::Relaxed)) * width).ceil()
+}
+
 /// `--no-experimental-warning`: opening a world with experimental settings skips both the
 /// "not supported" question and its backup prompt. Off by default (vanilla behaviour); a
 /// title built after this call follows it. Customized worlds, file fixes and downgrades
@@ -867,7 +880,7 @@ impl Title {
                 "Not affiliated with Mojang or Microsoft",
             );
             let tw = HudBatch::text_width(atlas, &notice).ceil();
-            let rect = [cw - tw - 2.0, ch - 10.0, tw, 10.0];
+            let rect = [cw - tw - 2.0 - side_inset(cw), ch - 10.0, tw, 10.0];
             self.credits_button.set(rect);
             children.push(mod_api::ScreenChild::new(
                 Self::NOTICE_CHILD_ID,
