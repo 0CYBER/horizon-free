@@ -325,6 +325,9 @@ pub(super) fn tag_paths(
 /// Threads rewriting the tables at once. Each holds a whole table as a tree
 /// (gameplay-facts.json's is over a gigabyte with ATM10's mods), so more
 /// would mostly add memory.
+#[cfg(target_os = "ios")]
+pub(super) const TABLE_THREADS: usize = 1;
+#[cfg(not(target_os = "ios"))]
 pub(super) const TABLE_THREADS: usize = 3;
 
 /// The base's per-state tables, the largest first, with their directories
