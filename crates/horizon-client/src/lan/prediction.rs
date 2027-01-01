@@ -56,6 +56,16 @@ const MOST_WEIGHT: f64 = 5.0;
 /// walk, so a start counts at once, as the client's use packet comes before its tick's move.
 const USE_WINDOW: u8 = 10;
 
+/// The client ticks after a told end of a use ([`ToldUse`]) that cost nothing while the server has
+/// the client using an item again, if the server's word of that is as far behind the end: a client
+/// starts a use before it hears the end of the last one only within its ping, here up to 600 ms.
+const TOLD_GAP: u64 = 12;
+
+/// What each tick after those, up to [`USE_WINDOW`] past the server's word, takes from
+/// [`Replay::lag_credit`] where the use would slow it. A longer or uneven ping needs a few of them
+/// at a time, and answers that keep coming late are bounded by the credit.
+const TOLD_COST: u32 = 4 * LAG_COST;
+
 /// The ticks of a catch-up that landed farther than the tolerance, none of them excused.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Over {
@@ -387,6 +397,36 @@ impl Played {
     }
 }
 
+/// What the server told the client of its item use ([`Change::Using`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ToldUse {
+    pub using: bool,
+    /// The server tick that sent it.
+    pub sent: u64,
+    /// For an end: the client ticks it has played unslowed since, while the server had the client
+    /// using an item, and the server ticks until the server told it of that use, or until now.
+    pub ticks: u64,
+    pub gap: u64,
+    /// For a start that followed an end: the replay's ticks played before it, where the client's
+    /// use began anew with no packet of its own.
+    pub began: Option<u64>,
+    /// For an end: the client has clicked since, so a use of its own may be what it goes on with.
+    pub clicked: bool,
+}
+
+impl ToldUse {
+    fn new(sent: u64, using: bool) -> Self {
+        Self {
+            using,
+            sent,
+            ticks: 0,
+            gap: 0,
+            began: None,
+            clicked: false,
+        }
+    }
+}
+
 /// A player as its client moves it.
 #[derive(Clone)]
 pub struct Replay {
@@ -405,6 +445,9 @@ pub struct Replay {
     /// What the client's last use played slows, as the server judged it when it heard the use (the
     /// speed, and whether it stops a sprint).
     seen_use: Option<(f32, bool)>,
+    /// What the server last told the client of its item use ([`Change::Using`]), until the client's
+    /// next use or release.
+    told: Option<ToldUse>,
     /// The record's ticks played so far.
     played: u64,
     /// The record's server changes applied so far.
@@ -532,6 +575,7 @@ impl Replay {
             launch: None,
             held: None,
             seen_use: None,
+            told: None,
             lids: None,
             lid_met: 0,
             heard: None,
@@ -571,6 +615,8 @@ impl Replay {
         for worn in record.worn_at(self.applied) {
             self.wear(worn, None);
         }
+        self.told = (record.told_use(self.applied, self.played))
+            .map(|(sent, using)| ToldUse::new(sent, using));
         self
     }
 
@@ -688,8 +734,8 @@ impl Replay {
             return false;
         };
         let left = usize::try_from(restart.changed.saturating_sub(self.applied)).unwrap_or(0);
-        for &(_, change) in changes.take(left) {
-            self.apply(change, record.worn(self.applied, change), server);
+        for &(sent, change) in changes.take(left) {
+            self.apply(sent, change, record.worn(self.applied, change), server);
             self.applied += 1;
         }
         self.kept = true;
@@ -727,7 +773,7 @@ impl Replay {
                 {
                     self.shoved = SHOVED;
                 }
-                self.apply(change, record.worn(self.applied, change), server);
+                self.apply(sent, change, record.worn(self.applied, change), server);
                 match change {
                     Change::Velocity(v) => plain = v[1],
                     Change::Knockback(k) => plain += k[1],
@@ -737,6 +783,13 @@ impl Replay {
                 changes.next();
             }
             self.blow_otherwise(&record.geysers, plain, tick.seen);
+            if let Some(told) = self.told.as_mut().filter(|told| !told.using) {
+                let again = (changes.clone())
+                    .find(|(_, change)| *change == Change::Using(true))
+                    .map(|&(sent, _)| sent);
+                let until = again.or(record.pinged).unwrap_or(told.sent);
+                told.gap = until.saturating_sub(told.sent);
+            }
             let agreed_before = self.agreed;
             let boundary_before = self.boundaries.agreed;
             let before_use = record.before_use(self.played);
@@ -1040,6 +1093,34 @@ impl Replay {
         self.gross_quiet = 0;
     }
 
+    /// One more client tick that the server has using an item, after the client was told its use is
+    /// over: whether it uses nothing still. That lasts until the server's word of the use reaches
+    /// it, as many ticks as lay between the two and the [`USE_WINDOW`] of an uneven ping, of which
+    /// those past [`TOLD_GAP`] are paid for ([`TOLD_COST`]). Nothing is paid for a tick the use
+    /// doesn't slow (`slows`).
+    fn told_to_stop(&mut self, slows: bool) -> bool {
+        let Some(told) = self.told.as_mut().filter(|told| !told.using) else {
+            return false;
+        };
+        told.ticks += 1;
+        if told.ticks <= told.gap.min(TOLD_GAP) {
+            return true;
+        }
+        if told.ticks <= told.gap + u64::from(USE_WINDOW) && self.lag_credit >= TOLD_COST {
+            self.lag_credit -= if slows { TOLD_COST } else { 0 };
+            return true;
+        }
+        false
+    }
+
+    /// Whether the client's charge began anew less than a full one ago, with the use the server told
+    /// it of: what it lets go of in the tick being played launches nothing, though the use it sent
+    /// is long enough ago.
+    fn recharging(&self) -> bool {
+        (self.told.and_then(|told| told.began))
+            .is_some_and(|began| self.played - 1 < began + launch::CHARGED)
+    }
+
     /// The first tick off after the moves agreed for a while: the next tick also tries the velocity
     /// the client was left with (up to [`MOST_MET`], across only), and keeps it if it lands closer. A
     /// single slip (a hit the replay missed) then counts once, not on every tick its velocity
@@ -1086,7 +1167,7 @@ impl Replay {
     /// own by now where that isn't kept. Two changes of the player's effects two ticks apart,
     /// both on their way to the client, each gave the replay the later one's: Slow Falling the
     /// client didn't have yet, a landing a tick late and the jump from it missed, which is gross.
-    fn apply(&mut self, change: Change, worn: Option<&Worn>, server: &PlayerMotion) {
+    fn apply(&mut self, sent: u64, change: Change, worn: Option<&Worn>, server: &PlayerMotion) {
         match (change, worn) {
             (Change::Attributes { sprint }, Some(worn @ Worn::Attributes(_))) => {
                 return self.wear(worn, sprint);
@@ -1114,6 +1195,17 @@ impl Replay {
             // `sync` takes them every tick, but for the flight of a player that may fly, which the
             // client takes as sent (ClientPacketListener.handlePlayerAbilities).
             Change::Abilities => body.flying = server.flying,
+            Change::Using(using) => {
+                let ended = self.told.is_some_and(|told| !told.using && !told.clicked);
+                let began = match self.told {
+                    Some(told) if told.using => told.began,
+                    _ => ended.then_some(self.played),
+                };
+                self.told = Some(ToldUse {
+                    began: began.filter(|_| using),
+                    ..ToldUse::new(sent, using)
+                });
+            }
             // Never kept (`Record::changed`).
             Change::Teleport => {}
         }
@@ -1173,6 +1265,7 @@ impl Replay {
         if let Some((strength, lift)) = tick
             .launch
             .filter(|&(strength, _)| strength.is_finite() && strength > 0.0)
+            .filter(|_| !self.recharging())
         {
             let launch = launch::Launch::new(strength, tick.yaw, tick.pitch, lift);
             let push = launch.push();
@@ -1208,6 +1301,16 @@ impl Replay {
         // the next use already.
         if tick.used.is_some() {
             self.held = tick.used;
+            // Its clicks come after the packets it handled before the tick. A click that started no
+            // use (a pearl thrown) leaves a told end as it was.
+            if tick.used == Some(false)
+                || tick.slowed.is_some()
+                || self.told.is_some_and(|told| told.using)
+            {
+                self.told = None;
+            } else if let Some(told) = self.told.as_mut() {
+                told.clicked = true;
+            }
         }
         // What that use slows, as the server judged it when it heard it: an earlier use's own item,
         // not the one the server has by the time it plays a burst.
@@ -1223,6 +1326,14 @@ impl Replay {
             .item_use_speed
             .filter(|_| (self.using.is_some() || !before_use) && self.held != Some(false))
             .or(marked.map(|(speed, _)| speed));
+        // Told since that its use is over, it uses nothing, though the server has it using: the end
+        // of a meal reaches a client that has raised its shield meanwhile, and stops that.
+        let slows = tick.input & 0x0f != 0 && server_use.is_some_and(|speed| speed < 1.0);
+        let (marked, server_use) = if server_use.is_some() && self.told_to_stop(slows) {
+            (None, None)
+        } else {
+            (marked, server_use)
+        };
         if let Some((speed, slows)) = marked {
             (self.body.item_use_speed, self.body.item_use_slows_sprint) = (Some(speed), slows);
         } else if server_use.is_none() {
@@ -1234,9 +1345,15 @@ impl Replay {
         } else {
             self.use_window = self.use_window.saturating_sub(1);
         }
+        // Told since its release that it uses an item, it has started again, and is slowed by it
+        // until it lets go (a screen is open) or is told of the end.
+        let restarted = server_use.is_none() && self.told.is_some_and(|told| told.using);
+        if restarted && self.used.is_none() {
+            self.used = self.seen_use.map(|(speed, _)| speed);
+        }
         let used = self.used;
-        let use_unsure =
-            using != server_use || self.use_window > 0 && server_use.is_none() && used.is_some();
+        let use_unsure = using != server_use
+            || (self.use_window > 0 || restarted) && server_use.is_none() && used.is_some();
         let said = tick.position.map(|p| Vec3::new(p[0], p[1], p[2]));
         let keys = keys(tick.input);
         let sprinting = self.sprints(tick, keys);

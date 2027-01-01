@@ -179,7 +179,7 @@ impl Game<'_> {
         });
         let _ = self.guest_use_item(conn, gi, hand, Some((p.yaw, p.pitch)));
         // What the use slows, for the prediction's replay of the tick it came in.
-        self.guest_use_judged(conn, p.sequence);
+        self.guest_use_judged(conn, p.sequence, hand);
     }
 
     // handleSetCreativeModeSlot's drop: a slot below 0 is a stack thrown out of the

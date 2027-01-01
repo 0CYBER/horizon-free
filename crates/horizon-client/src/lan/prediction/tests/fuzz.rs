@@ -959,6 +959,8 @@ pub(super) fn fly(sim: &mut Sim<'_>, rng: &mut Rng, flight: &Flight) -> Flown {
                         client.set_sprint_modifier(sprint).unwrap();
                     }
                     Change::Gliding(gliding) => client.fall_flying = gliding,
+                    // The scripted server tells of no use.
+                    Change::Using(_) => {}
                     Change::Effects => {
                         if let Some(kit) = kits.iter().rev().find(|kit| kit.0 <= at) {
                             kit.1.effects_on(client);

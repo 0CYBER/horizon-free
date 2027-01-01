@@ -88,6 +88,9 @@ impl Game<'_> {
         if !self.player_refresh(player) {
             return false;
         }
+        // The client's new player uses nothing and its loading screen lets go of the keys: the use
+        // ends here too, as a change of level ends it, so that no bow is shot when that closes.
+        self.native_as_player_handle(player, |game| game.stop_active_item_use());
         let active_sea_level = self.end.locator().map_or(63, |terrain| terrain.sea_level());
         let Some(host) = self.lan.as_mut() else {
             return false;

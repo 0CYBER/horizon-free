@@ -253,18 +253,37 @@ impl Guest {
                     .map(|a| a.modifiers.iter().any(|m| m.id == "minecraft:sprinting"));
                 Change::Attributes { sprint }
             }
-            // Entity.DATA_SHARED_FLAGS_ID: its sprinting bit (0x08).
-            C::SetEntityData(p) if own(p.id) => match p.values.iter().find(|v| v.0 == 0) {
-                Some(&(_, _, horizon_protocol::entity_data::Value::Byte(flags))) => {
-                    // Its gliding bit (0x80) is a change of its own.
+            C::SetEntityData(p) if own(p.id) => {
+                let flags = |index: u8| {
+                    p.values.iter().find_map(|v| match v {
+                        (at, _, horizon_protocol::entity_data::Value::Byte(flags))
+                            if *at == index =>
+                        {
+                            Some(*flags)
+                        }
+                        _ => None,
+                    })
+                };
+                let also = |change: Change| {
                     self.changes
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push((Change::Gliding(flags < 0), None));
-                    Change::Sprinting(flags & 0x08 != 0)
+                        .push((change, None));
+                };
+                // LivingEntity.DATA_LIVING_ENTITY_FLAGS: its using bit (0x01).
+                if let Some(flags) = flags(8) {
+                    also(Change::Using(flags & 1 != 0));
                 }
-                _ => return,
-            },
+                // Entity.DATA_SHARED_FLAGS_ID: its sprinting bit (0x08).
+                let Some(flags) = flags(0) else {
+                    return;
+                };
+                // Its gliding bit (0x80) is a change of its own.
+                also(Change::Gliding(flags < 0));
+                Change::Sprinting(flags & 0x08 != 0)
+            }
+            // USE_ITEM_COMPLETE: the client completes whatever it uses by then.
+            C::EntityEvent(p) if own(p.id) && p.event == 9 => Change::Using(false),
             C::UpdateMobEffect(p) if own(p.id) => Change::Effects,
             C::RemoveMobEffect(p) if own(p.id) => Change::Effects,
             C::PlayerAbilities(_) => Change::Abilities,
@@ -295,6 +314,34 @@ impl Guest {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push((change, worn));
+    }
+    /// When its client last said it uses an item and last let go of one, for the anticheat's log
+    /// lines; empty for one that never used any.
+    pub fn use_heard_text(&self, now: u64) -> String {
+        let ago = |at: Option<u64>| match at {
+            Some(at) => format!("heard {} ticks ago", now.saturating_sub(at)),
+            None => "never heard".to_owned(),
+        };
+        match self.use_heard {
+            Some(_) => format!(
+                " (last use {}, last release {})",
+                ago(self.use_heard),
+                ago(self.release_heard)
+            ),
+            None => String::new(),
+        }
+    }
+    /// Tells its own client its item use and Riptide spin (DATA_LIVING_ENTITY_FLAGS).
+    pub fn tell_living(&mut self, flags: i8) {
+        self.sent_living = Some(flags);
+        self.send(&play::Clientbound::SetEntityData(play::SetEntityData {
+            id: self.entity_id,
+            values: vec![(
+                8,
+                horizon_protocol::entity_data::serializer::BYTE,
+                horizon_protocol::entity_data::Value::Byte(flags),
+            )],
+        }));
     }
     pub fn send_all(&self, packets: &[play::Clientbound]) {
         for p in packets {

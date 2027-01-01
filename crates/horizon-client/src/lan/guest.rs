@@ -525,6 +525,9 @@ pub struct Guest {
     /// The hand of the client's last item use the hub heard (ServerboundUseItemPacket; true for
     /// the off hand), until it let go: another item in that hand stops it on the client.
     pub heard_use: Option<bool>,
+    /// The server ticks its last item use and its last release were heard on, for the log.
+    pub use_heard: Option<u64>,
+    pub release_heard: Option<u64>,
     /// What the server sent this tick that changes how the client moves, each with what it left
     /// the client with (only while it records).
     pub changes: std::sync::Mutex<Vec<(Change, Option<Worn>)>>,
@@ -713,6 +716,10 @@ pub struct Guest {
     /// The shared flags (Entity.DATA_SHARED_FLAGS_ID) the player's client was
     /// last sent about itself.
     pub sent_shared: i8,
+    /// The [`Guest::living_flags`] its own client was last told. None: it is to be told again
+    /// whatever they are, as after a finished use (entity event 9), which ends any use the client
+    /// has started since.
+    pub sent_living: Option<i8>,
     /// `updateFallFlying` ended the glide this tick. Vanilla's ServerPlayer.doTick ends it after the level tick's
     /// ServerEntity.sendChanges, so the cleared flag reaches the client with the next tick's data: a landing glide
     /// lasts one more tick on its ground, and a jump then keeps the speed (the elytra hop).

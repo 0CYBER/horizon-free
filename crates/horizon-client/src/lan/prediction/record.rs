@@ -60,6 +60,11 @@ pub enum Change {
     /// ends a glide of its own (LocalPlayer leaves it to the server): one that lands glides on
     /// along the ground, without the ground's friction, until the server's flag reaches it.
     Gliding(bool),
+    /// ClientboundSetEntityDataPacket for the player itself with its living flags: their using bit,
+    /// which starts or stops the client's item use (LocalPlayer.onSyncedDataUpdated), whatever it
+    /// sent since. Also ClientboundEntityEventPacket USE_ITEM_COMPLETE (false): the client completes
+    /// the use it has by then, a shield raised after the meal the server finished included.
+    Using(bool),
     /// ClientboundUpdateMobEffectPacket or ClientboundRemoveMobEffectPacket for the player itself:
     /// the server's effects as they were with it ([`Worn`]). (Their attribute modifiers are the
     /// server's: they reach the client as attributes.)
@@ -456,6 +461,31 @@ impl Record {
         if let Some(tick) = tick {
             tick.launch = Some((strength, lift));
         }
+    }
+
+    /// What the first `changed` changes last told the client of its item use, and the server tick
+    /// that sent it. None where the client used or let go of an item after it heard, in the first
+    /// `played` ticks.
+    pub fn told_use(&self, changed: u64, played: u64) -> Option<(u64, bool)> {
+        let later = usize::try_from(self.changed.saturating_sub(changed)).ok()?;
+        let told = |&(sent, change): &(u64, Change)| match change {
+            Change::Using(using) => Some((sent, using)),
+            _ => None,
+        };
+        let (sent, using) = self.changes.iter().rev().skip(later).find_map(told)?;
+        let unplayed = usize::try_from(self.ended.saturating_sub(played)).ok()?;
+        let acted = (self.ticks.iter().rev().skip(unplayed)).find(|t| t.used.is_some());
+        acted
+            .is_none_or(|t| t.seen.is_none_or(|seen| seen < sent))
+            .then_some((sent, using))
+    }
+
+    /// Whether the client, by its last tick, had heard that the use it last sent is over, and has
+    /// not clicked since. Not for a use whose tick is no longer kept.
+    pub fn use_ended(&self) -> bool {
+        self.current.used.is_none()
+            && self.ticks.iter().any(|t| t.used.is_some())
+            && (self.told_use(self.changes_seen(), self.ended)).is_some_and(|(_, using)| !using)
     }
 
     /// Whether the tick that came after the first `played` ended before the client last used an

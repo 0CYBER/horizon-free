@@ -1,0 +1,11 @@
+# A shield raised and let go through the anticheat's packet bench: the server's item use follows the
+# client's, and a client the shield doesn't slow is counted; needs prepared client resources.
+horizon-client game::prediction_shield_tests::a_shield_lost_in_any_way_is_let_go lib daily resources
+horizon-client game::prediction_shield_tests::a_shield_tapped_as_a_meal_ends_is_let_go lib daily resources
+horizon-client game::prediction_shield_tests::a_shield_that_slows_nobody_is_counted lib daily resources
+horizon-client game::prediction_shield_tests::an_honest_client_with_a_shield_is_never_flagged lib daily resources
+horizon-client game::prediction_shield_tests::a_use_finished_and_started_again_in_a_tick_is_told_again lib daily resources
+horizon-client game::prediction_shield_tests::a_click_that_starts_nothing_leaves_a_lost_shield_lost lib daily resources
+horizon-client game::prediction_riptide_tests::a_charge_the_server_began_anew_is_not_flagged lib daily resources
+horizon-client game::prediction_shield_tests::an_honest_client_that_taps_within_a_long_ping_is_never_flagged lib daily resources
+horizon-client game::prediction_riptide_tests::a_refused_charge_the_client_lost_does_not_slow_the_replay lib daily resources

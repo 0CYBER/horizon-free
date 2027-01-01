@@ -186,8 +186,9 @@ intent, actual gain, independence or the probability of cheating.
 ## Flag windows
 
 `prediction` logs only by default because real players can hit edge cases that synthetic fuzzers do not model. The recorder keeps bounded movement windows around flags (off by default).
-Window format 11 includes nearby solid mod boxes for each turn so replay can reproduce wall escape
-and movement even after the entities move or disappear. The reader also accepts formats 7 through 10.
+Window format 12 includes nearby solid mod boxes for each turn so replay can reproduce wall escape
+and movement even after the entities move or disappear, and the item use the client was told of. The
+reader also accepts formats 7 through 11.
 
 ```toml
 [anticheat.recorder]

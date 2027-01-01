@@ -1916,6 +1916,8 @@ impl Hub {
         let Some(i) = self.guests.iter().position(|g| g.conn == conn) else {
             return events;
         };
+        // With the client's own word on it: a use it never let go of may be one it lost.
+        let using = &format!("{using}{}", self.guests[i].use_heard_text(self.ticks));
         if over.gross > 0 && runs_blatant {
             let gdetail = blatant_detail(over, dimension, using);
             let exp_speed = if eff_blatant_speed.is_finite() {

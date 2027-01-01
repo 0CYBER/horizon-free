@@ -215,7 +215,10 @@ impl Game<'_> {
 
     /// The guests' items in use and Riptide spins, for the players around
     /// (`LivingEntity.startUsingItem`, `stopUsingItem` and `startAutoSpinAttack`
-    /// set DATA_LIVING_ENTITY_FLAGS).
+    /// set DATA_LIVING_ENTITY_FLAGS), and for the guest's own client
+    /// (`ServerEntity.sendDirtyEntityData` sends to the player too): it starts and
+    /// stops its use by them (`LocalPlayer.onSyncedDataUpdated`), which is what
+    /// brings the two together again after they disagree.
     pub(in crate::game) fn lan_living_flags(&mut self) {
         let Some(host) = self.lan.as_mut() else {
             return;
@@ -227,6 +230,9 @@ impl Game<'_> {
                 .as_ref()
                 .is_some_and(|m| m.auto_spin_attack_ticks > 0);
             g.living_flags = crate::game::lan::living_flags(using, spinning);
+            if g.sent_living != Some(g.living_flags) {
+                g.tell_living(g.living_flags);
+            }
         });
     }
 

@@ -89,6 +89,11 @@ impl GuestFeedback {
         let entity_id = host.hub.guests[i].entity_id;
         let outgoing_events = std::mem::replace(&mut game.guest_entity_events, self.entity_events);
         if host.hub.guests[i].receives_packets() {
+            // A finished use ends the one its client may have started since (a shield raised while
+            // the end of the meal was on its way), which only the flags start again.
+            if outgoing_events.contains(&crate::game::consume::USE_ITEM_COMPLETE_EVENT) {
+                host.hub.guests.update(i, |g| g.sent_living = None);
+            }
             for event in outgoing_events {
                 host.hub.send_to(
                     conn,

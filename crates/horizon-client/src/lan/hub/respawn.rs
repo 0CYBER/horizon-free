@@ -217,6 +217,7 @@ impl Hub {
             g.sent_air = (300, 0.0);
             g.sent_frozen = 0;
             g.sent_shared = 0;
+            g.sent_living = Some(0);
             g.sent_pose = crate::pose::Pose::Standing;
             g.sent_main_hand = 1;
             g.sent_skin = 0;

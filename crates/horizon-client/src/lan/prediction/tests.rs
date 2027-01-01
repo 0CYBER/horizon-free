@@ -30,6 +30,15 @@ fn replay_keyframes_keep_the_air_hover_streak() {
     record.teleported([at.x, at.y, at.z], false);
     let mut replay = Replay::new(&body, &record.take_restart().unwrap());
     replay.air_hover_ticks = AIR_HOVER_TICKS - 1;
+    let told = ToldUse {
+        using: true,
+        sent: 7,
+        ticks: 0,
+        gap: 0,
+        began: Some(3),
+        clicked: false,
+    };
+    replay.told = Some(told);
     let mut encoded = window::codec::W::default();
     window::codec::put_replay(&mut encoded, &replay);
     let restored = window::codec::get_replay(
@@ -37,6 +46,7 @@ fn replay_keyframes_keep_the_air_hover_streak() {
         PlayerMotion::new(&fixture.motion, Vec3::ZERO).unwrap(),
     )
     .unwrap();
+    assert_eq!(restored.told, Some(told));
     assert_eq!(restored.air_hover_ticks, AIR_HOVER_TICKS - 1);
 }
 

@@ -16,7 +16,7 @@ pub(in crate::game) struct GuestPlay {
     pub(in crate::game) boosted: Option<u64>,
     /// The last ping the guest had answered at that replay's turn before.
     pub(in crate::game) answered: Option<u64>,
-    using: Option<(usize, u32)>,
+    pub(in crate::game) using: Option<(usize, u32)>,
     use_duration: i32,
     use_start: super::using_item::UseStart,
     use_delay: u32,

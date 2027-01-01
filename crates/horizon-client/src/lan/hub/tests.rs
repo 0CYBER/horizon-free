@@ -5262,6 +5262,21 @@ fn the_own_respawn_for_a_skin_names_the_level_the_player_is_in() {
     assert_eq!(named.as_deref(), Some("minecraft:the_nether"));
 }
 
+/// The respawn for a skin gives the client a new player that uses nothing but keeps the old one's
+/// flags: they are to be sent again, and no use heard before counts any longer.
+#[test]
+fn the_own_respawn_for_a_skin_forgets_the_item_use() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| {
+        g.load_timeout = 0;
+        g.tell_living(1);
+        g.heard_use = Some(false);
+    });
+    assert!(hub.resend_own_respawn(1, 32));
+    assert_eq!(hub.guests[0].sent_living, None);
+    assert_eq!(hub.guests[0].heard_use, None);
+}
+
 /// The permission level before a player has a handle: a connected guest's record, else the ops list.
 #[test]
 fn the_permission_level_is_known_before_the_player_is_placed() {

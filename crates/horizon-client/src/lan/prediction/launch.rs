@@ -18,6 +18,9 @@
 /// which the release may be heard one short.
 pub const CHARGE: u64 = 9;
 
+/// The client ticks a full charge lasts on the client itself.
+pub const CHARGED: u64 = 10;
+
 /// The client ticks a launch may explain (`Player.startAutoSpinAttack(20, ..)`).
 pub const SPIN: u8 = 20;
 

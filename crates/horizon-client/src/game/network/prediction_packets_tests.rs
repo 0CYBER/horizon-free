@@ -261,7 +261,8 @@ pub(super) enum Act {
     /// only where the slot holds the same one (`LivingEntity.updatingUsingItem`).
     Slot(u8),
     /// The hands swapped (ServerboundPlayerActionPacket SWAP_ITEM_WITH_OFFHAND): the main hand
-    /// holds what the off hand did (nothing here), and the use stops.
+    /// holds what the off hand did, and the use stops. With something in the off hand, once the
+    /// server's slots say so.
     Swap,
     /// The server's, not the client's: what the main hand holds is taken (a command, a plugin),
     /// and the client stops using it. Here it hears so at once.
@@ -287,6 +288,8 @@ pub(super) enum Held {
     Riptide(u8),
     /// The same, one use from breaking: a vanilla client doesn't raise it (`TridentItem.use`).
     Worn(u8),
+    /// A shield: slowed to a fifth while it is raised, until let go.
+    Shield,
     /// A spear: its use doesn't slow the client, which sprints on (`use_effects`).
     Spear,
     /// Food whose stack has `use_effects` of its own: slowed to half, sprinting on.
@@ -356,7 +359,10 @@ pub(super) struct Bench {
     pub(super) ticks: u64,
     /// Client ticks a server packet waits before the client handles it.
     pub(super) lag: u64,
-    waiting: VecDeque<(u64, C)>,
+    pub(super) waiting: VecDeque<(u64, C)>,
+    /// Client ticks its answer to a ping waits after it handled it (a client that keeps them back).
+    pub(super) pong_lag: u64,
+    pub(super) pongs: VecDeque<(u64, horizon_protocol::packets::configuration::Ping)>,
     /// What the client last told the server.
     told_input: u8,
     told_sprint: bool,
@@ -372,6 +378,19 @@ pub(super) struct Bench {
     slot: usize,
     hotbar: [Option<Held>; 9],
     use_of: Option<Held>,
+    /// The use under way is the off hand's, and what that holds.
+    use_off: bool,
+    pub(super) offhand: Option<Held>,
+    /// The use key is down: a use with it up is let go at the next tick, however it started.
+    key: Option<Hand>,
+    /// It uses again while the key stays down (`Minecraft.handleKeybinds`), after this many ticks
+    /// (`rightClickDelay`).
+    pub(super) repeats: bool,
+    click_delay: u8,
+    /// The client tick until which its shield is on cooldown.
+    cooling: u64,
+    /// The hands are swapped once the server's slots come.
+    swapping: bool,
     /// The client ticks block changes from the server reached the client on.
     pub(super) heard_blocks: Vec<u64>,
     pub(super) wet: bool,
@@ -472,6 +491,8 @@ impl Bench {
             ticks: 0,
             lag: 0,
             waiting: VecDeque::new(),
+            pong_lag: 0,
+            pongs: VecDeque::new(),
             told_input: 0,
             told_sprint: false,
             told_ground: false,
@@ -484,6 +505,13 @@ impl Bench {
             slot: 0,
             hotbar: [None; 9],
             use_of: None,
+            use_off: false,
+            offhand: None,
+            key: None,
+            repeats: false,
+            click_delay: 0,
+            cooling: 0,
+            swapping: false,
             heard_blocks: Vec::new(),
             wet: false,
             rule: (true, 10, 1.0),
@@ -533,6 +561,7 @@ impl Bench {
     /// The server's stack of `held`.
     fn stack(game: &Game<'_>, held: Held) -> ItemStack {
         match held {
+            Held::Shield => ItemStack::new("minecraft:shield", 1),
             Held::Food => ItemStack::new("minecraft:bread", 64),
             Held::Spear => ItemStack::new("minecraft:wooden_spear", 1),
             Held::Rocket => ItemStack::new("minecraft:firework_rocket", 64),
@@ -582,6 +611,9 @@ impl Bench {
             })
             .unwrap();
         self.held = Some(held);
+        if hand == Hand::Off {
+            self.offhand = Some(held);
+        }
         if hand == Hand::Main {
             self.slot = selected;
             self.hotbar[selected] = Some(held);
@@ -658,11 +690,22 @@ impl Bench {
 
     /// The client handles what the server sent it by now, in order.
     pub(super) fn handle(&mut self, game: &mut Game<'_>) {
+        while self
+            .pongs
+            .front()
+            .is_some_and(|(due, _)| *due <= self.ticks)
+        {
+            let (_, pong) = self.pongs.pop_front().unwrap();
+            Self::send(game, S::Pong(pong));
+        }
         while let Some((due, _)) = self.waiting.front()
             && *due <= self.ticks
         {
             let (_, packet) = self.waiting.pop_front().unwrap();
             match packet {
+                C::Ping(p) if self.pong_lag > 0 => {
+                    self.pongs.push_back((self.ticks + self.pong_lag, p));
+                }
                 C::Ping(p) => Self::send(game, S::Pong(p)),
                 C::PlayerPosition(p) => {
                     let rel = |bit: i32| p.relatives & bit != 0;
@@ -718,6 +761,32 @@ impl Bench {
                         // Its gliding bit: only the server ends a client's glide.
                         self.client.fall_flying = flags < 0;
                         self.told_glide = flags < 0;
+                    }
+                    // LocalPlayer.onSyncedDataUpdated(DATA_LIVING_ENTITY_FLAGS): the server's
+                    // flags start a use the client isn't in, and stop one it is.
+                    if let Some(&(_, _, horizon_protocol::entity_data::Value::Byte(flags))) =
+                        p.values.iter().find(|v| v.0 == 8)
+                    {
+                        let off = flags & 2 != 0;
+                        let item = if off { self.offhand } else { self.holding() };
+                        if flags & 1 == 0 {
+                            self.using = None;
+                        } else if self.using.is_none() && item.is_some() {
+                            (self.using, self.use_of, self.use_off) = (Some(0), item, off);
+                        }
+                    }
+                }
+                C::Cooldown(p) if p.group == "minecraft:shield" => {
+                    self.cooling = self.ticks + p.duration as u64;
+                }
+                // The off hand's slot after a swap.
+                C::ContainerSetSlot(p) if self.swapping && p.container == 0 && p.slot == 45 => {
+                    self.swapping = false;
+                    let used = |b: &Self| if b.use_off { b.offhand } else { b.holding() };
+                    let before = used(self);
+                    (self.hotbar[self.slot], self.offhand) = (self.offhand, self.holding());
+                    if used(self) != before {
+                        self.using = None;
                     }
                 }
                 // FireworkRocketEntity.DATA_ATTACHED_TO_TARGET: the glider's id plus 1.
@@ -802,135 +871,8 @@ impl Bench {
     ) {
         self.handle(game);
         (self.client.yaw, self.client.pitch) = (yaw, pitch);
-        // The click, before the tick's move.
-        match act {
-            Some(Act::Use(hand)) if self.using.is_none() => {
-                Self::send(
-                    game,
-                    S::UseItem(play::UseItem {
-                        hand: i32::from(hand == Hand::Off),
-                        sequence: self.ticks as i32 + 1,
-                        yaw,
-                        pitch,
-                    }),
-                );
-                // TridentItem.use: a Riptide trident is not raised dry, nor one use from breaking.
-                let held = if hand == Hand::Main {
-                    self.holding()
-                } else {
-                    self.held
-                };
-                let starts = match held {
-                    Some(Held::Riptide(_)) => self.wet || !self.rule.0,
-                    Some(Held::Worn(_)) => !self.rule.0,
-                    Some(Held::Food | Held::Spear | Held::HalfSpeed) => true,
-                    Some(Held::Rocket) | None => false,
-                };
-                if starts {
-                    (self.using, self.use_of) = (Some(0), held);
-                }
-            }
-            Some(Act::Release) if self.using.is_some() => {
-                Self::send(
-                    game,
-                    S::PlayerAction(play::PlayerAction {
-                        action: 6,
-                        pos: [0; 3],
-                        direction: 0,
-                        sequence: 0,
-                    }),
-                );
-                let used = self.using.take().unwrap();
-                if let Some(Held::Riptide(level) | Held::Worn(level)) = self.holding()
-                    && used >= self.rule.1
-                    && (self.wet || !self.rule.0)
-                {
-                    self.launch(game, level);
-                }
-            }
-            Some(Act::Slot(slot)) => {
-                Self::send(
-                    game,
-                    S::SetCarriedItem(play::SetCarriedItem {
-                        slot: i16::from(slot),
-                    }),
-                );
-                self.slot = usize::from(slot);
-                if self.hotbar[self.slot] != self.use_of {
-                    self.using = None;
-                }
-            }
-            Some(Act::Swap) => {
-                Self::send(
-                    game,
-                    S::PlayerAction(play::PlayerAction {
-                        action: 8,
-                        pos: [0; 3],
-                        direction: 0,
-                        sequence: 0,
-                    }),
-                );
-                (self.hotbar[self.slot], self.using) = (None, None);
-            }
-            Some(Act::Taken) => {
-                game.lan
-                    .as_mut()
-                    .unwrap()
-                    .hub
-                    .update_guest(CONN, |g| {
-                        let selected = g.selected;
-                        g.inventory[selected] = None;
-                    })
-                    .unwrap();
-                (self.hotbar[self.slot], self.using) = (None, None);
-            }
-            Some(Act::Stocked(slot)) => {
-                game.lan
-                    .as_mut()
-                    .unwrap()
-                    .hub
-                    .update_guest(CONN, |g| {
-                        g.inventory[usize::from(slot)] = g.inventory[g.selected].clone();
-                    })
-                    .unwrap();
-                self.hotbar[usize::from(slot)] = self.hotbar[self.slot];
-            }
-            Some(Act::Put(slot, held)) => {
-                let stack = Self::stack(game, held);
-                game.lan
-                    .as_mut()
-                    .unwrap()
-                    .hub
-                    .update_guest(CONN, |g| g.inventory[usize::from(slot)] = Some(stack))
-                    .unwrap();
-                self.hotbar[usize::from(slot)] = Some(held);
-            }
-            Some(Act::Elytra(on)) => {
-                let elytra = on.then(|| ItemStack::new("minecraft:elytra", 1));
-                game.lan
-                    .as_mut()
-                    .unwrap()
-                    .hub
-                    .update_guest(CONN, |g| g.armor[1] = elytra)
-                    .unwrap();
-                self.client.glider = on;
-            }
-            Some(Act::Fill(from, to, name)) => {
-                let state = game.pack.assets.registry.default_state(name).unwrap();
-                // Sent to the players as the game sends its own changes.
-                if game.world.block_log.is_none() {
-                    game.world.block_log = Some(Vec::new());
-                }
-                for x in from[0]..=to[0] {
-                    for y in from[1]..=to[1] {
-                        for z in from[2]..=to[2] {
-                            game.world.set(x, y, z, state).unwrap();
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
+        self.click_delay = self.click_delay.saturating_sub(1);
+        self.act(game, act);
         if let Some(Lie::Launch(at, v)) = lie
             && at as u64 == self.ticks
         {
@@ -1084,6 +1026,164 @@ impl Bench {
             }
         }
         self.ticks += 1;
+    }
+
+    /// What the client does with its keys in a tick, after the packets it handled.
+    pub(super) fn act(&mut self, game: &mut Game<'_>, act: Option<Act>) {
+        // Minecraft.handleKeybinds: with the key up a use is let go, and with it down one is
+        // started again.
+        let act = match act {
+            Some(Act::Use(hand)) => {
+                self.key = Some(hand);
+                act
+            }
+            Some(Act::Release) => {
+                self.key = None;
+                act
+            }
+            None if self.using.is_some() && self.key.is_none() => Some(Act::Release),
+            None if self.repeats && self.using.is_none() && self.click_delay == 0 => {
+                self.key.map(Act::Use)
+            }
+            _ => act,
+        };
+        // The click, before the tick's move.
+        match act {
+            Some(Act::Use(hand)) if self.using.is_none() => {
+                Self::send(
+                    game,
+                    S::UseItem(play::UseItem {
+                        hand: i32::from(hand == Hand::Off),
+                        sequence: self.ticks as i32 + 1,
+                        yaw: self.client.yaw,
+                        pitch: self.client.pitch,
+                    }),
+                );
+                self.click_delay = 4;
+                // TridentItem.use: a Riptide trident is not raised dry, nor one use from breaking.
+                let held = if hand == Hand::Main {
+                    self.holding()
+                } else {
+                    self.offhand
+                };
+                let starts = match held {
+                    Some(Held::Riptide(_)) => self.wet || !self.rule.0,
+                    Some(Held::Worn(_)) => !self.rule.0,
+                    Some(Held::Food | Held::Spear | Held::HalfSpeed) => true,
+                    Some(Held::Shield) => self.ticks >= self.cooling,
+                    Some(Held::Rocket) | None => false,
+                };
+                if starts {
+                    (self.using, self.use_of) = (Some(0), held);
+                    self.use_off = hand == Hand::Off;
+                }
+            }
+            Some(Act::Release) if self.using.is_some() => {
+                Self::send(
+                    game,
+                    S::PlayerAction(play::PlayerAction {
+                        action: 6,
+                        pos: [0; 3],
+                        direction: 0,
+                        sequence: 0,
+                    }),
+                );
+                let used = self.using.take().unwrap();
+                if let Some(Held::Riptide(level) | Held::Worn(level)) = self.holding()
+                    && used >= self.rule.1
+                    && (self.wet || !self.rule.0)
+                {
+                    self.launch(game, level);
+                }
+            }
+            Some(Act::Slot(slot)) => {
+                Self::send(
+                    game,
+                    S::SetCarriedItem(play::SetCarriedItem {
+                        slot: i16::from(slot),
+                    }),
+                );
+                self.slot = usize::from(slot);
+                if !self.use_off && self.hotbar[self.slot] != self.use_of {
+                    self.using = None;
+                }
+            }
+            Some(Act::Swap) => {
+                Self::send(
+                    game,
+                    S::PlayerAction(play::PlayerAction {
+                        action: 8,
+                        pos: [0; 3],
+                        direction: 0,
+                        sequence: 0,
+                    }),
+                );
+                if self.offhand.is_some() {
+                    self.swapping = true;
+                } else {
+                    self.offhand = self.hotbar[self.slot].take();
+                    self.using = None;
+                }
+            }
+            Some(Act::Taken) => {
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(CONN, |g| {
+                        let selected = g.selected;
+                        g.inventory[selected] = None;
+                    })
+                    .unwrap();
+                (self.hotbar[self.slot], self.using) = (None, None);
+            }
+            Some(Act::Stocked(slot)) => {
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(CONN, |g| {
+                        g.inventory[usize::from(slot)] = g.inventory[g.selected].clone();
+                    })
+                    .unwrap();
+                self.hotbar[usize::from(slot)] = self.hotbar[self.slot];
+            }
+            Some(Act::Put(slot, held)) => {
+                let stack = Self::stack(game, held);
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(CONN, |g| g.inventory[usize::from(slot)] = Some(stack))
+                    .unwrap();
+                self.hotbar[usize::from(slot)] = Some(held);
+            }
+            Some(Act::Elytra(on)) => {
+                let elytra = on.then(|| ItemStack::new("minecraft:elytra", 1));
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(CONN, |g| g.armor[1] = elytra)
+                    .unwrap();
+                self.client.glider = on;
+            }
+            Some(Act::Fill(from, to, name)) => {
+                let state = game.pack.assets.registry.default_state(name).unwrap();
+                // Sent to the players as the game sends its own changes.
+                if game.world.block_log.is_none() {
+                    game.world.block_log = Some(Vec::new());
+                }
+                for x in from[0]..=to[0] {
+                    for y in from[1]..=to[1] {
+                        for z in from[2]..=to[2] {
+                            game.world.set(x, y, z, state).unwrap();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// TridentItem.releaseUsing on the client: the push along the look, the lift off the ground,
@@ -1732,6 +1832,13 @@ fn the_log_names_the_item_in_use() {
             .filter(|l| l.contains(", using minecraft:bread "))
             .count()
             >= 5,
+        "{}",
+        noslow.lines.join("\n")
+    );
+    assert!(
+        noslow.lines.iter().any(|l| l.contains(
+            ", using minecraft:bread 6 (last use heard 5 ticks ago, last release never heard)"
+        )),
         "{}",
         noslow.lines.join("\n")
     );

@@ -505,6 +505,9 @@ impl Hub {
             g.sent_score = 0;
             g.sent_air = (300, 0.0);
             g.sent_frozen = 0;
+            // It uses nothing, whatever flags it took from the old player: those are sent again.
+            g.sent_living = None;
+            (g.riptide_charge, g.riptide_launch, g.heard_use) = (None, None, None);
             g.sent_shoulders = [None; 2];
             g.sent_stuck = (0, 0);
             // `PlayerList.respawn` sends the post effects: the new client player starts without them.

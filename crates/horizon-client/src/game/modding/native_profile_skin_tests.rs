@@ -94,8 +94,12 @@ fn a_skin_is_applied_and_the_level_is_known_before_login() {
     with_guests(|game| {
         let a = game.player(12).unwrap();
         assert!(game.player_set_profile_property(a, "textures", "new", Some("signed")));
+        let host = game.lan.as_mut().unwrap();
+        host.play.entry(12).or_default().using = Some((0, 5));
         assert!(game.player_apply_skin(a));
-        let hub = &game.lan.as_ref().unwrap().hub;
+        let host = game.lan.as_ref().unwrap();
+        assert_eq!(host.play[&12].using, None, "the new player uses nothing");
+        let hub = &host.hub;
         assert!(!hub.sees(4, 12), "sent to the others again");
         assert_eq!(game.pre_login_permission_level(12), Some(0));
         assert_eq!(game.pre_login_permission_level(0xdead), Some(0));

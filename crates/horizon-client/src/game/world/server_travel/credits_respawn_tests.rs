@@ -117,6 +117,7 @@ fn the_credits_respawn_waits_for_the_client_to_load() {
     let play = host.play.entry(2).or_default();
     play.respawn_requested = true;
     play.cooldowns.add("minecraft:ender_pearl".into(), 20);
+    play.using = Some((0, 5));
     assert!(host.hub.guests[0].client_loaded());
 
     game.lan = Some(host);
@@ -127,6 +128,7 @@ fn the_credits_respawn_waits_for_the_client_to_load() {
         host.play[&2].cooldowns.is_empty(),
         "PlayerList.respawn's new player keeps no item cooldown"
     );
+    assert_eq!(host.play[&2].using, None, "nor the use of an item");
     let guest = &host.hub.guests[0];
     assert!(
         guest

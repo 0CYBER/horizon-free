@@ -193,12 +193,9 @@ impl Hub {
     }
     /// The client started a use the server ignores: it is told again that it uses nothing
     /// (`LocalPlayer.onSyncedDataUpdated` stops it), or it would go on, slowed, until the key is let go.
-    pub(super) fn refuse_use(&self, i: usize) {
-        let g = &self.guests[i];
-        g.send(&C::SetEntityData(play::SetEntityData {
-            id: g.entity_id,
-            values: vec![(8, serializer::BYTE, Value::Byte(g.living_flags & !1))],
-        }));
+    pub(super) fn refuse_use(&mut self, i: usize) {
+        self.guests
+            .update(i, |g| g.tell_living(g.living_flags & !1));
     }
     pub(super) fn process_inbox(
         &mut self,
@@ -793,7 +790,7 @@ impl Hub {
                 // (lunge_motion, every jump phase).
                 S::PlayerAction(p) => {
                     self.anticheat_dig_packet(i, p.action, p.pos);
-                    let stab = p.action == 9;
+                    let (stab, now) = (p.action == 9, self.ticks);
                     // RELEASE_USE_ITEM and CANCEL_USE_ITEM, for the prediction's record: in the
                     // tick being heard. SWAP_ITEM_WITH_OFFHAND gives the hand in use the other's
                     // item, and the client goes on using only the same item
@@ -803,6 +800,9 @@ impl Hub {
                         main.map(|s| &s.item) != g.offhand.as_ref().map(|s| &s.item)
                     };
                     self.guests.update(i, |g| {
+                        if matches!(p.action, 6 | 7) {
+                            g.release_heard = Some(now);
+                        }
                         let stops = p.action == 6 || p.action == 7 || (p.action == 8 && swapped(g));
                         if g.heard_use.is_some() && stops {
                             g.heard_use = None;
@@ -820,10 +820,10 @@ impl Hub {
                 // handleUseItem uses the player's position and known movement now:
                 // a later move must not overtake a throw before the game runs it.
                 S::UseItem(p) => {
-                    let (off_hand, sequence) = (p.hand == 1, p.sequence);
+                    let (off_hand, sequence, now) = (p.hand == 1, p.sequence, self.ticks);
                     events.push(HostEvent::Packet(conn, Box::new(S::UseItem(p))));
                     self.guests.update(i, |g| {
-                        g.heard_use = Some(off_hand);
+                        (g.heard_use, g.use_heard) = (Some(off_hand), Some(now));
                         if let Some(record) = g.record.as_mut() {
                             record.used(sequence);
                         }

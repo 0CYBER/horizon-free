@@ -108,6 +108,7 @@ impl Game<'_> {
     /// Guest `conn`'s client ticks since the server's last tick, played again, before the server
     /// moves the guest's own body.
     pub(super) fn guest_replay(&mut self, conn: u32) {
+        let unused = self.guest_using(conn).is_none();
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -167,6 +168,16 @@ impl Game<'_> {
             }
         });
         let item_use = self.guest_use_slowdown(conn);
+        // So is one the server told it the end of (of the use before, as it turned out) and has not
+        // in use itself: nothing starts it again there, and with the key up the client says nothing
+        // more of it. It slows the ticks heard now all the same, which may be from before that.
+        if unused && let Some(host) = self.lan.as_mut() {
+            let _ = host.hub.update_guest(conn, |g| {
+                if g.record.as_deref().is_some_and(Record::use_ended) {
+                    g.riptide_charge = None;
+                }
+            });
+        }
         let mut mod_boxes = Vec::new();
         if let Some(g) = self.lan.as_ref().and_then(|host| host.hub.guest(conn))
             && !g.spectator()
@@ -523,9 +534,18 @@ impl Game<'_> {
 
     /// What the server made of guest `conn`'s use packet `sequence`, once it handled it: the
     /// record's tick of that use slows as the item now in use does ([`Self::guest_use_slowdown`]),
-    /// or not at all.
-    pub(super) fn guest_use_judged(&mut self, conn: u32, sequence: i32) {
-        let slowed = self.guest_use_slowdown(conn);
+    /// or not at all: a pearl thrown while the other hand's shield is raised starts nothing.
+    pub(super) fn guest_use_judged(
+        &mut self,
+        conn: u32,
+        sequence: i32,
+        hand: horizon_client::first_person::Hand,
+    ) {
+        let off_hand = hand == horizon_client::first_person::Hand::Off;
+        let others = self
+            .guest_using(conn)
+            .is_some_and(|slot| (slot == super::shield::OFFHAND_SLOT) != off_hand);
+        let slowed = (!others).then(|| self.guest_use_slowdown(conn)).flatten();
         if let Some(host) = self.lan.as_mut() {
             let _ = host.hub.update_guest(conn, |g| {
                 if let Some(record) = g.record.as_deref_mut() {
@@ -558,9 +578,10 @@ impl Game<'_> {
                 .is_some_and(|slot| (slot == super::shield::OFFHAND_SLOT) == off_hand);
         let slowed = started.then(|| self.guest_use_slowdown(conn)).flatten();
         if let Some(host) = self.lan.as_mut() {
+            let now = host.hub.ticks;
             let _ = host.hub.update_guest(conn, |g| {
                 if started {
-                    g.heard_use = Some(off_hand);
+                    (g.heard_use, g.use_heard) = (Some(off_hand), Some(now));
                 }
                 if let Some(record) = g.record.as_deref_mut() {
                     record.judged(sequence, slowed);

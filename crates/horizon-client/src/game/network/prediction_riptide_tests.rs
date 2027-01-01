@@ -378,14 +378,19 @@ fn a_charge_given_up_does_not_slow_the_replay() {
     }
     let shallow = Vec3::new(24.5, f64::from(FLOOR), 24.5);
     // A second trident in slot 1, raised at tick 10, given up (or not) at 15, a walk out of the
-    // water from 16.
-    let walk = |stop: Act, release: Option<usize>, pitch: f32| {
-        run(
+    // water from 16. The server ends the use at another slot whatever it holds; a client that finds
+    // the same item there charges on until it hears so, `lag` ticks later.
+    let walk = |stop: Act, release: Option<usize>, pitch: f32, lag: u64| {
+        run_on(
             &mut strip(),
             shallow,
             RIPTIDE,
             VANILLA,
             60,
+            Server {
+                lag,
+                prediction: true,
+            },
             &mut move |i, _| {
                 let act = match i {
                     5 => Some(Act::Stocked(1)),
@@ -425,12 +430,12 @@ fn a_charge_given_up_does_not_slow_the_replay() {
     );
     let mut flagged = Vec::new();
     for (name, run, launches) in [
-        ("put away", walk(Act::Slot(2), None, 0.0), 0),
-        ("the hands swapped", walk(Act::Swap, None, 0.0), 0),
-        ("taken by the server", walk(Act::Taken, None, 0.0), 0),
+        ("put away", walk(Act::Slot(2), None, 0.0, 0), 0),
+        ("the hands swapped", walk(Act::Swap, None, 0.0, 0), 0),
+        ("taken by the server", walk(Act::Taken, None, 0.0, 0), 0),
         (
             "another Riptide trident in the slot",
-            walk(Act::Slot(1), Some(24), -80.0),
+            walk(Act::Slot(1), Some(24), -80.0, 12),
             1,
         ),
         ("given up and raised again, heard together", again, 1),
@@ -457,6 +462,124 @@ fn a_charge_given_up_does_not_slow_the_replay() {
         flagged.len(),
         flagged.join("\n")
     );
+}
+
+/// A charge given up and raised again before the client hears that the first is over: the server's
+/// flags stop the second on the client and start it anew when they come, with no packet of the
+/// client's. Let go of too soon after that it launches nothing, though the use it sent is long
+/// enough ago, and a full one launches: nothing is flagged either way.
+#[test]
+#[ignore = "daily"]
+fn a_charge_the_server_began_anew_is_not_flagged() {
+    if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+        return;
+    }
+    let (mut short, mut full, mut flagged) = (0, 0, Vec::new());
+    for lag in 1..=5 {
+        for held in 10..=16 {
+            let run = run_on(
+                &mut pool(true),
+                inside(),
+                RIPTIDE,
+                VANILLA,
+                60,
+                Server {
+                    lag,
+                    prediction: true,
+                },
+                &mut |i, _| {
+                    let act = match i {
+                        10 | 17 => Some(Act::Use(Hand::Main)),
+                        15 => Some(Act::Release),
+                        _ if i == 17 + held => Some(Act::Release),
+                        _ => None,
+                    };
+                    (0, 20.0, -80.0, act, None, true)
+                },
+            );
+            if run.launches == 0 {
+                short += 1;
+            } else {
+                full += 1;
+            }
+            if let Some(line) = run.lines.first() {
+                flagged.push(format!(
+                    "lag {lag}, held {held}: {} launches, {} lines, the first:\n{line}",
+                    run.launches,
+                    run.lines.len()
+                ));
+            }
+        }
+    }
+    println!("{short} short by what the client heard, {full} launches");
+    assert!(
+        flagged.is_empty(),
+        "{} flagged:\n{}",
+        flagged.len(),
+        flagged.join("\n")
+    );
+    assert!(short >= 5 && full >= 15, "{short} short, {full} launches");
+}
+
+/// A trident raised on the tick that falls into the water, which the server's copy, still dry,
+/// refuses, while the end of a shield's use is on its way: the client hears that end, stops
+/// charging, and with the key up by then never says so. It walks out of the water at its own speed,
+/// and nothing is flagged.
+#[test]
+#[ignore = "daily"]
+fn a_refused_charge_the_client_lost_does_not_slow_the_replay() {
+    if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+        return;
+    }
+    let over = Vec3::new(24.5, f64::from(FLOOR) + 22.0, 27.0);
+    // The ticks that reach the water are heard together with the one that enters it.
+    let high = |bench: &Bench| bench.client.position.y >= f64::from(FLOOR) + 3.0;
+    let mut entry = None;
+    run(&mut strip(), over, RIPTIDE, VANILLA, 60, &mut |i, bench| {
+        if bench.wet && entry.is_none() {
+            entry = Some(i);
+        }
+        (0, 0.0, 0.0, None, None, entry.is_some() || high(bench))
+    });
+    let entry = entry.expect("it falls into the water");
+    // The client hears of the shield's use (tick 2) before it lets go of it.
+    assert!(entry >= 11, "{entry} ticks of fall");
+    let server = Server {
+        lag: 5,
+        prediction: true,
+    };
+    let lost = run_on(
+        &mut strip(),
+        over,
+        RIPTIDE,
+        VANILLA,
+        entry + 150,
+        server,
+        &mut |i, bench| {
+            let act = match i {
+                0 => Some(Act::Put(1, Held::Shield)),
+                1 => Some(Act::Slot(1)),
+                2 => Some(Act::Use(Hand::Main)),
+                _ if i == entry - 3 => Some(Act::Release),
+                _ if i == entry - 2 => Some(Act::Slot(0)),
+                _ if i == entry => Some(Act::Use(Hand::Main)),
+                _ if i == entry + 4 => Some(Act::Release),
+                _ => None,
+            };
+            let keys = if i > entry + 4 { FORWARD } else { 0 };
+            // Straight onto the bare floor, and round in a circle there.
+            let yaw = i.saturating_sub(entry + 40) as f32 * 5.0 % 360.0;
+            (keys, yaw, 0.0, act, None, i >= entry || high(bench))
+        },
+    );
+    println!(
+        "{} launches, {} server ticks with a use, {} lines",
+        lost.launches,
+        lost.server_uses,
+        lost.lines.len()
+    );
+    assert_eq!(lost.launches, 0);
+    assert!(lost.lines.is_empty(), "{}", lost.lines.join("\n"));
 }
 
 /// Water poured into a launch's path while the client hears the server eight ticks late: the
