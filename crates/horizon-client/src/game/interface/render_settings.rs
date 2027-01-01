@@ -208,10 +208,15 @@ impl Game<'_> {
         // These settings change the mesh itself, so resident sections need rebuilding.
         let leaf_culling = self.effective_leaf_culling();
         let (s, st) = (&self.settings, &self.streaming);
-        let greedy_meshing = s
-            .horizon
-            .greedy_meshing_effective(s.smooth_lighting, s.biome_blend);
         let prev_greedy = horizon_client_render::mesher::greedy_meshing();
+        // The mesher is the process's, so it follows P1's settings: a splitscreen player
+        // meshes as P1 does.
+        let greedy_meshing = if self.options.split_guest {
+            prev_greedy
+        } else {
+            s.horizon
+                .greedy_meshing_effective(s.smooth_lighting, s.biome_blend)
+        };
         let reload = (
             s.biome_blend,
             s.smooth_lighting,
@@ -244,9 +249,6 @@ impl Game<'_> {
         if greedy_meshing != prev_greedy {
             horizon_client_render::mesher::set_greedy_meshing(greedy_meshing);
         }
-        horizon_client_render::mesher::set_distant_merging(
-            self.streaming.distant_detail.from > 0 || self.streaming.distant_light.from > 0,
-        );
         if reload {
             self.all_sections_changed();
         }

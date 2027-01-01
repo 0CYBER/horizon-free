@@ -204,6 +204,10 @@ impl Game<'_> {
     }
     /// The narrator option changed, on the options screen or by its hotkey.
     pub(super) fn narrator_status_changed(&mut self) {
+        // Splitscreen: the narrator is P1's (`apply_settings`).
+        if self.options.split_guest {
+            return;
+        }
         let mut toast = self.narrator_toast.take();
         update_status(self.settings.narrator(), &mut toast, |toast| {
             self.add_system_toast(toast)

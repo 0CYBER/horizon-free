@@ -1,0 +1,2 @@
+# A splitscreen player's narrator option leaves P1's narrator alone.
+horizon-client game::split::players::narrator_tests::a_guests_narrator_option_leaves_p1s_narrator lib daily resources

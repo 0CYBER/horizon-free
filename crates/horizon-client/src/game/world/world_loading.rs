@@ -2066,9 +2066,6 @@ pub(super) fn make_streaming(
     streaming.opaque_ice = settings.horizon.opaque_ice;
     streaming.distant_detail.from = settings.horizon.simple_distant_chunks;
     streaming.distant_light.from = settings.horizon.simple_distant_lighting;
-    horizon_client_render::mesher::set_distant_merging(
-        settings.horizon.simple_distant_chunks > 0 || settings.horizon.simple_distant_lighting > 0,
-    );
     horizon_client_render::mesher::set_greedy_meshing(
         settings
             .horizon

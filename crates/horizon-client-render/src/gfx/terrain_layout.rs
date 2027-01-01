@@ -106,6 +106,13 @@ impl Renderer {
         self.follow_packed_layout(looks);
     }
 
+    /// Whether this renderer's game merges the faces of distant sections, so that a change in
+    /// whether merged faces can be read drops its sections. Per renderer: splitscreen
+    /// players keep their own distances.
+    pub fn set_distant_merging(&mut self, on: bool) {
+        self.distant_merging = on;
+    }
+
     pub(super) fn follow_packed_layout(&mut self, looks: terrain_layout::Looks) {
         if self.world_held {
             return;
@@ -130,8 +137,12 @@ impl Renderer {
         // Rays store corners with 16-bit UVs: no repeats. The first frame with a
         // pack also needs sources missing from sections uploaded before it ran.
         let material = self.executor.is_some_and(|c| c.material);
-        let greedy_changed =
-            packed::set_greedy_decodable(!self.pack_needs_solid_sources() && !material && !rays);
+        self.greedy_veto
+            .set(self.pack_needs_solid_sources() || material || rays);
+        // What the workers, shared with other views, mesh by; changed for this renderer only
+        // since it last looked, so views that differ don't undo each other every frame.
+        let greedy = packed::greedy_decodable();
+        let greedy_changed = std::mem::replace(&mut self.greedy_followed, greedy) != greedy;
         narrow::source_quads(pack);
         let entering_pack = pack && !self.pack_laid_out;
         self.pack_laid_out = pack;
@@ -149,7 +160,7 @@ impl Renderer {
         }
         // Widening the set of supported formats needs no remesh. On the reverse
         // transition only inspect groups whose old records can no longer be read.
-        if (greedy_changed && crate::mesher::merges_faces())
+        if (greedy_changed && (crate::mesher::greedy_meshing() || self.distant_merging))
             || (entering_pack && !self.sections.is_empty())
             || (old.packed()
                 && !next.packed()

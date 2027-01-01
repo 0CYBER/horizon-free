@@ -743,6 +743,11 @@ impl Game<'_> {
     /// thread reported since the last frame, each in `SystemToast.addOrUpdate`
     /// (a toast still shown is reset, else a new one).
     fn add_chunk_io_toasts(&mut self) {
+        // The reports are the process's and the server is P1's: a splitscreen player that draws
+        // first leaves them for P1.
+        if self.options.split_guest {
+            return;
+        }
         let pending = horizon_client::chunk_io::take();
         let toasts = [
             pending

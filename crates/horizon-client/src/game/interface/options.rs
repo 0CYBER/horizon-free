@@ -871,11 +871,11 @@ impl Game<'_> {
         }
         let mut volumes = s.volumes;
         volumes[0] = 1.0;
-        // Splitscreen: the speakers are P1's, and so are their volumes.
+        // Splitscreen: the speakers are P1's, and so are their volumes and the narrator.
         if !self.options.split_guest {
             horizon_client::settings::set_source_volumes(volumes);
+            super::narrator::sync(s);
         }
-        super::narrator::sync(s);
         let chat = s.chat_options();
         let rescale = {
             let o = &self.ui.chat.options;

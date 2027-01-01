@@ -45,7 +45,7 @@
 //! followed by W's extent minus one, axis, starting corner and winding.
 use super::TerrainVertex;
 use glam::Vec3A;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// A solid quad's tint the mesher does not know (fluids): only untinted colours pack.
 pub const UNKNOWN_TINT: u32 = u32::MAX;
@@ -84,17 +84,41 @@ pub fn packing() -> bool {
     PACK.load(Ordering::Relaxed)
 }
 
-/// Whether every consumer can read `GREEDY`. The GLSL decoder in `gfx/pack_atlas.rs`
-/// cannot, so a pack that draws solid terrain keeps individual block faces.
-static GREEDY_DECODABLE: AtomicBool = AtomicBool::new(true);
+/// How many views hold a [`GreedyVeto`].
+static GREEDY_VETOES: AtomicUsize = AtomicUsize::new(0);
 
+/// Whether every consumer can read `GREEDY`: no live view holds a [`GreedyVeto`]. The GLSL
+/// decoder in `gfx/pack_atlas.rs` cannot, so a pack that draws solid terrain keeps individual
+/// block faces.
 pub fn greedy_decodable() -> bool {
-    GREEDY_DECODABLE.load(Ordering::Relaxed)
+    GREEDY_VETOES.load(Ordering::Relaxed) == 0
 }
 
-/// Sets `greedy_decodable`, replying whether that changed it.
-pub fn set_greedy_decodable(on: bool) -> bool {
-    GREEDY_DECODABLE.swap(on, Ordering::Relaxed) != on
+/// One view's say in `greedy_decodable`, held by its renderer and given up when dropped.
+/// Meshing workers are shared by every view (splitscreen's players), so none merges faces
+/// while any view cannot read them.
+#[derive(Debug, Default)]
+pub struct GreedyVeto(bool);
+
+impl GreedyVeto {
+    /// Whether this view cannot read merged faces.
+    pub fn set(&mut self, vetoes: bool) {
+        if vetoes == self.0 {
+            return;
+        }
+        self.0 = vetoes;
+        if vetoes {
+            GREEDY_VETOES.fetch_add(1, Ordering::Relaxed);
+        } else {
+            GREEDY_VETOES.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for GreedyVeto {
+    fn drop(&mut self) {
+        self.set(false);
+    }
 }
 
 /// The order corners go round a face: (du, dw) of each step.

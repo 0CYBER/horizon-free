@@ -64,18 +64,6 @@ pub fn greedy_meshing() -> bool {
     GREEDY_MESHING.load(Ordering::Relaxed)
 }
 
-static DISTANT_MERGING: AtomicBool = AtomicBool::new(false);
-
-/// Whether Simplify Chunks Past or Simplify Lighting Past is on, whose sections merge their faces.
-pub fn set_distant_merging(on: bool) {
-    DISTANT_MERGING.store(on, Ordering::Relaxed);
-}
-
-/// Whether some sections' faces are merged where the renderer can read that.
-pub(crate) fn merges_faces() -> bool {
-    greedy_meshing() || DISTANT_MERGING.load(Ordering::Relaxed)
-}
-
 include!("mesher/vertex.rs");
 
 pub struct SectionMesh {

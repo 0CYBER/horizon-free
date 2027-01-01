@@ -1,0 +1,2 @@
+# A splitscreen player drawing first leaves P1 the server's chunk and disk toasts.
+horizon-client game::split::players::chunk_toast_tests::a_guest_drawing_first_leaves_p1_the_chunk_toast lib daily resources

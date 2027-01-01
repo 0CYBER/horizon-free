@@ -666,6 +666,26 @@ mod logout_tests;
 mod shared_parts_tests;
 
 #[cfg(test)]
+#[path = "players/chunk_toast_tests.rs"]
+mod chunk_toast_tests;
+
+#[cfg(test)]
+#[path = "players/narrator_tests.rs"]
+mod narrator_tests;
+
+#[cfg(test)]
+#[path = "players/distant_merge_tests.rs"]
+mod distant_merge_tests;
+
+#[cfg(test)]
+#[path = "players/decode_loop_tests.rs"]
+mod decode_loop_tests;
+
+#[cfg(test)]
+#[path = "players/mesher_tests.rs"]
+mod mesher_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{LOCAL_ONLY, ONLINE_ONLY, folder_name, local_server, server_gate};
 

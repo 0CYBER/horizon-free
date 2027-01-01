@@ -3647,3 +3647,7 @@ horizon_client::game::state_digest::vec3  kind=fn  cfg=feature = "state-digest" 
 # Unsaved logouts and the region that holds a player are kept in the shared state now, not per hub or report.
 horizon_client::game::regions::slots::AwayPlayer::id  kind=field  #32537
 horizon_client_lib::lan::hub::Hub::pending_logouts  kind=field  #32537
+# Distant face merging is tracked per renderer now, not in a process-wide switch.
+horizon_client_render::mesher::DISTANT_MERGING  #32531
+horizon_client_render::mesher::merges_faces  #32531
+horizon_client_render::mesher::set_distant_merging  #32531

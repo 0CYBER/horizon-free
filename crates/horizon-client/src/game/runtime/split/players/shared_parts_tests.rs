@@ -62,7 +62,7 @@ impl Hooks for Mod {
 
 /// A game on a server's connection, its mods' parts resolved; a splitscreen player's is
 /// made as `start_guest` makes it.
-fn connected(name: &str, split_guest: bool) -> Game<'static> {
+pub(super) fn connected(name: &str, split_guest: bool) -> Game<'static> {
     let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
     let settings = Settings::default();
     let loaded = load_resources(

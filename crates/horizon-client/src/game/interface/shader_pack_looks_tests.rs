@@ -2,7 +2,7 @@
 //! offscreen renderer: what its arenas hold of a section, read back, is what the mesher handed
 //! over.
 use crate::game::native_entity_refs::tests::{run_fresh_cases, with_client_game};
-use crate::game::native_hooks::particle_count_tests::frame_scene;
+use crate::game::native_hooks::particle_count_tests::{frame_event_loop, frame_scene_on};
 use horizon_client::chunk::Chunk;
 use horizon_client::mesher::{Mesher, SectionMesh};
 use std::time::Duration;
@@ -27,7 +27,7 @@ fn pack(shadow: bool) -> horizon_shader_api::Report {
     check(&Pack::from_files(files.into_iter().collect()).unwrap()).unwrap()
 }
 
-fn install(game: &mut super::Game<'_>, shadow: bool) {
+pub(in crate::game) fn install(game: &mut super::Game<'_>, shadow: bool) {
     let renderer = game.renderer.as_mut().unwrap();
     let pack = (
         pack(shadow),
@@ -76,7 +76,7 @@ fn mesh(game: &super::Game<'_>, sy: i32) -> SectionMesh {
 }
 
 /// A frame drawn, after the game's own work before it (the pack's inputs).
-fn frame(game: &mut super::Game<'_>) {
+pub(in crate::game) fn frame(game: &mut super::Game<'_>) {
     game.render_and_flip(Duration::from_secs_f64(1.0 / 60.0))
         .unwrap();
 }
@@ -112,8 +112,20 @@ fn held_as_handed(game: &mut super::Game<'_>, key: (i32, i32, i32), case: &str) 
 
 /// The offscreen game with a section of stone, water, glass, a torch and a lantern, whose
 /// uploads the renderer keeps copies of: the event loop holding the window, and the section.
-fn scene(game: &mut super::Game<'_>) -> (winit::event_loop::EventLoop<()>, (i32, i32, i32)) {
-    let event_loop = frame_scene(game);
+pub(in crate::game) fn scene(
+    game: &mut super::Game<'_>,
+) -> (winit::event_loop::EventLoop<()>, (i32, i32, i32)) {
+    let event_loop = frame_event_loop();
+    let key = scene_on(game, &event_loop);
+    (event_loop, key)
+}
+
+/// [`scene`] in a window of `event_loop`.
+pub(in crate::game) fn scene_on(
+    game: &mut super::Game<'_>,
+    event_loop: &winit::event_loop::EventLoop<()>,
+) -> (i32, i32, i32) {
+    frame_scene_on(game, event_loop);
     for x in -1..=1 {
         for z in -1..=1 {
             let mut chunk = Chunk::empty(x, z);
@@ -143,11 +155,11 @@ fn scene(game: &mut super::Game<'_>) -> (winit::event_loop::EventLoop<()>, (i32,
     game.world.set(12, 63, 10, lantern).unwrap();
     let sy = (62 - game.world.bottom_y()).div_euclid(16);
     game.renderer.as_mut().unwrap().keep_capture_copies(true);
-    (event_loop, (0, sy, 0))
+    (0, sy, 0)
 }
 
 /// Section `key` meshed as the game asks now, uploaded, and a frame drawn.
-fn upload(game: &mut super::Game<'_>, key: (i32, i32, i32)) {
+pub(in crate::game) fn upload(game: &mut super::Game<'_>, key: (i32, i32, i32)) {
     let mesh = mesh(game, key.1);
     game.renderer.as_mut().unwrap().upload(key, &mesh);
     frame(game);

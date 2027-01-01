@@ -1,0 +1,2 @@
+# Splitscreen views that differ in reading merged faces don't drop each other's sections every frame (#32532).
+horizon-client game::split::players::decode_loop_tests::views_that_differ_keep_their_sections_until_a_real_change lib daily resources

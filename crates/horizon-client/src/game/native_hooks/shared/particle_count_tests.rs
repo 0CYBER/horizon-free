@@ -301,6 +301,13 @@ fn with_frame_scene(
 /// A real offscreen renderer and a world for it to draw; the event loop that returns
 /// holds the window.
 pub(in crate::game) fn frame_scene(game: &mut super::Game<'_>) -> winit::event_loop::EventLoop<()> {
+    let event_loop = frame_event_loop();
+    frame_scene_on(game, &event_loop);
+    event_loop
+}
+
+/// The one event loop a test process has, for the windows of its offscreen games.
+pub(in crate::game) fn frame_event_loop() -> winit::event_loop::EventLoop<()> {
     let mut builder = winit::event_loop::EventLoop::builder();
     #[cfg(target_os = "linux")]
     {
@@ -312,7 +319,14 @@ pub(in crate::game) fn frame_scene(game: &mut super::Game<'_>) -> winit::event_l
         use winit::platform::windows::EventLoopBuilderExtWindows;
         builder.with_any_thread(true);
     }
-    let event_loop = builder.build().unwrap();
+    builder.build().unwrap()
+}
+
+/// [`frame_scene`] in a window of `event_loop`.
+pub(in crate::game) fn frame_scene_on(
+    game: &mut super::Game<'_>,
+    event_loop: &winit::event_loop::EventLoop<()>,
+) {
     #[allow(deprecated)]
     let window = std::sync::Arc::new(
         event_loop
@@ -360,7 +374,6 @@ pub(in crate::game) fn frame_scene(game: &mut super::Game<'_>) -> winit::event_l
             )
             .unwrap(),
         );
-    event_loop
 }
 
 fn add_frame_particles(game: &mut super::Game<'_>) {

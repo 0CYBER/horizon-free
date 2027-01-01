@@ -278,11 +278,12 @@ impl Game<'_> {
         {
             return self.render_entry_progress(prepare, &mut pr);
         }
-        let Some(size) = self
-            .renderer
-            .as_ref()
-            .map(|r| [r.config.width, r.config.height])
-        else {
+        let merges_distant =
+            self.streaming.distant_detail.from > 0 || self.streaming.distant_light.from > 0;
+        let Some(size) = self.renderer.as_mut().map(|r| {
+            r.set_distant_merging(merges_distant);
+            [r.config.width, r.config.height]
+        }) else {
             return Ok(false);
         };
         self.blur_regions.begin_frame();

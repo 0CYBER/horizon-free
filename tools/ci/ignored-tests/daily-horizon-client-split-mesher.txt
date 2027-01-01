@@ -1,0 +1,2 @@
+# A splitscreen player's video settings leave P1's meshing alone.
+horizon-client game::split::players::mesher_tests::a_guests_video_settings_leave_p1s_meshing lib daily resources
