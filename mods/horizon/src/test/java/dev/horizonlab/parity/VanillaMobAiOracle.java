@@ -152,6 +152,7 @@ public final class VanillaMobAiOracle {
     static final UUID PLAYER_UUID = new UUID(0x1234L, 0x5678L);
     /** A player who is not on the server. */
     static final UUID ABSENT_UUID = new UUID(0x1234L, 0x9999L);
+    static final UUID PLAYER2_UUID = new UUID(0x1234L, 0x5679L);
 
     static final class MobSpec {
         String type;
@@ -171,6 +172,8 @@ public final class VanillaMobAiOracle {
         int originX, originZ;
         List<String[]> blocks = new ArrayList<>();
         double[] player;
+        /** A second player (`player2`) where its line says: survival, empty-handed, never ticked. */
+        double[] player2;
         boolean creative;
         /** The player's `Entity.isInvulnerableToPiercingWeapon` (permanent flag). */
         boolean piercingInvulnerable;
@@ -243,6 +246,8 @@ public final class VanillaMobAiOracle {
                 case "owner" -> s.owners.add(new int[] {Integer.parseInt(f[1]), Integer.parseInt(f[2]), f[3].equals("here") ? 1 : 0});
                 case "hurt" -> s.hurts.add(new int[] {Integer.parseInt(f[1]), Integer.parseInt(f[2])});
                 case "feed", "interact" -> s.feeds.add(new Object[] {Integer.parseInt(f[1]), Integer.parseInt(f[2]), f[3]});
+                case "player2" ->
+                    s.player2 = new double[] {Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3])};
                 case "player" -> {
                     s.player = new double[] {Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3])};
                     for (int i = 4; i < f.length; i++) {
@@ -343,6 +348,7 @@ public final class VanillaMobAiOracle {
         /** The light engine's post-update tasks queued after the scene was built. */
         final List<java.util.concurrent.CompletableFuture<?>> lit = new ArrayList<>();
         ServerPlayer player;
+        ServerPlayer player2;
         int failures = 0;
 
         static Server create(Thread thread, LevelStorageSource.LevelStorageAccess access, PackRepository packs) {
@@ -618,6 +624,25 @@ public final class VanillaMobAiOracle {
             } else if (player != null) {
                 player.snapTo(s.originX + 5000, -60, s.originZ, 0.0F, 0.0F);
             }
+            if (s.player2 != null) {
+                if (player2 == null) {
+                    CommonListenerCookie cookie = CommonListenerCookie.createInitial(new GameProfile(PLAYER2_UUID, "horizon-ai2"), false);
+                    player2 = new ServerPlayer(this, level, cookie.gameProfile(), cookie.clientInformation());
+                    Connection connection = new Connection(PacketFlow.SERVERBOUND);
+                    new EmbeddedChannel(new io.netty.channel.ChannelOutboundHandlerAdapter(), connection);
+                    this.getPlayerList().placeNewPlayer(connection, player2, cookie);
+                    method(player2.connection.getClass(), "markClientLoaded").invoke(player2.connection);
+                }
+                player2.setGameMode(GameType.SURVIVAL);
+                player2.snapTo(s.player2[0], s.player2[1], s.player2[2], 0.0F, 0.0F);
+                player2.setYHeadRot(0.0F);
+                player2.yHeadRotO = 0.0F;
+                player2.setYBodyRot(0.0F);
+                method(Entity.class, "updateFluidInteraction").invoke(player2);
+                player2.setDeltaMovement(Vec3.ZERO);
+            } else if (player2 != null) {
+                player2.snapTo(s.originX + 5000, -60, s.originZ, 0.0F, 0.0F);
+            }
             ENTS.clear();
             LABELS.clear();
             List<Brain<?>> brains = new ArrayList<>();
@@ -843,6 +868,10 @@ public final class VanillaMobAiOracle {
                 level.environmentAttributes().invalidateTickCache();
                 level.updateSkyBrightness();
                 tickTime.invoke(level);
+                if (player2 != null && s.player2 != null) {
+                    player2.snapTo(s.player2[0], s.player2[1], s.player2[2], 0.0F, 0.0F);
+                    player2.setDeltaMovement(Vec3.ZERO);
+                }
                 if (player != null && s.player != null) {
                     player.setHealth(player.getMaxHealth());
                     player.setInvulnerableTime(s.piercingInvulnerableWindow ? 100000 : 0);

@@ -20,7 +20,10 @@ use horizon_client::{
     },
     mobs::{
         Mob, MobData, MobEvent, MobTypes, MobWorld, PlayerView, Seen, Species, Who,
-        control::Operation, seen_grid::SeenGrid, spawning::LocalDifficulty,
+        control::Operation,
+        player_selection::{PlayerSelection, TickPlayer},
+        seen_grid::SeenGrid,
+        spawning::LocalDifficulty,
     },
     settings::{SOUND_SOURCES, sound_source},
     world::World,
@@ -59,6 +62,8 @@ struct Scenario {
     blocks: Vec<Vec<String>>,
     block_changes: Vec<(i32, [i32; 3], String)>,
     player: Option<[f64; 3]>,
+    /// A second player (`player2`), a guest of connection 7.
+    player2: Option<[f64; 3]>,
     creative: bool,
     /// `Entity.isInvulnerableToPiercingWeapon` of the player (its permanent
     /// flag or its window), apart from the abilities `creative` names.
@@ -139,6 +144,13 @@ fn parse(text: &str) -> Vec<Scenario> {
                 f[2].parse().unwrap(),
                 Some(f[3].to_owned()),
             )),
+            "player2" => {
+                s.player2 = Some([
+                    f[1].parse().unwrap(),
+                    f[2].parse().unwrap(),
+                    f[3].parse().unwrap(),
+                ]);
+            }
             "player" => {
                 s.player = Some([
                     f[1].parse().unwrap(),
@@ -511,6 +523,30 @@ fn villager_events(
 
 /// The player's UUID (the oracle's `PLAYER_UUID`).
 const PLAYER_UUID: [i32; 4] = [0, 0x1234, 0, 0x5678];
+/// The second player's (the oracle's `PLAYER2_UUID`), and the entity ids the tick knows them by.
+const PLAYER2_UUID: [i32; 4] = [0, 0x1234, 0, 0x5679];
+const PLAYER_ID: u32 = 1_000_001;
+const PLAYER2_ID: u32 = 1_000_002;
+
+/// The player a mob's tick starts on with two players in the level and the mob bound to neither
+/// (`lan_mobs::choose`): the nearer one alive and in survival, the first in the level's order on a tie.
+fn initial_player(selection: &PlayerSelection, at: Vec3) -> u32 {
+    let targetable = |p: &PlayerView| p.alive && !p.creative && !p.spectator && !p.hidden;
+    let first = &selection.players()[0];
+    selection
+        .players()
+        .iter()
+        .filter(|p| targetable(&p.view))
+        .min_by(|a, b| {
+            a.view
+                .position
+                .distance_squared(at)
+                .total_cmp(&b.view.position.distance_squared(at))
+        })
+        .unwrap_or(first)
+        .entity_id
+}
+
 /// A player who is not on the server (the oracle's `ABSENT_UUID`).
 const ABSENT_UUID: [i32; 4] = [0, 0x1234, 0, 0x9999];
 
@@ -1309,6 +1345,22 @@ pub fn main() -> horizon_client::Result<()> {
                 vehicle: None,
             }
         });
+        // The second player: the first one's view, standing where `player2` says and holding nothing.
+        let player2 = s.player2.map(|p| {
+            let mut view = player.clone().expect("player2 comes with player");
+            view.position = Vec3::new(p[0], p[1], p[2]);
+            view.bounds = Aabb::new(
+                Vec3::new(p[0] - 0.3, p[1], p[2] - 0.3),
+                Vec3::new(p[0] + 0.3, p[1] + 1.8, p[2] + 0.3),
+            );
+            view.eye = [p[0], p[1] + f64::from(1.62_f32), p[2]];
+            view.main_hand = None;
+            view.uuid = PLAYER2_UUID;
+            view
+        });
+        // With two players every mob tick sees them through a selection, as the game's ticks do
+        // (`mobs/level_players.rs`); it is rebuilt each tick from the views as they stand then.
+        let mut selection: Option<PlayerSelection> = None;
         // The level's random (`Level.random`), which mobs and their hits draw from.
         let mut test_level = horizon_client::health::TestLevel::new(0);
         // The level random for eating sounds: only goats and sniffers draw
@@ -1350,7 +1402,7 @@ pub fn main() -> horizon_client::Result<()> {
                     player: player.clone(),
                     // The probe lends no goal view: no identity to capture.
                     player_identity: None,
-                    player_selection: None,
+                    player_selection: selection.as_ref(),
                     controlling_player_movement: None,
                     nearest_player: player.as_ref().filter(|p| !p.spectator).map(|p| p.position),
                     fake_despawn_distance_sqr: None,
@@ -1477,6 +1529,23 @@ pub fn main() -> horizon_client::Result<()> {
                 p.look = [f64::from(sin), -0.0, f64::from(cos)];
                 p.yaw = yaw;
             }
+            if let (Some(p1), Some(p2)) = (player.as_ref(), player2.as_ref()) {
+                selection = PlayerSelection::new(
+                    vec![
+                        TickPlayer {
+                            entity_id: PLAYER_ID,
+                            connection: None,
+                            view: p1.clone(),
+                        },
+                        TickPlayer {
+                            entity_id: PLAYER2_ID,
+                            connection: Some(7),
+                            view: p2.clone(),
+                        },
+                    ],
+                    Some(PLAYER_ID),
+                );
+            }
             // The snapshot by position, kept as the game keeps it.
             let mut grid = SeenGrid::new(snapshot.iter().map(|e| e.bounds));
             let w = mob_world!(&snapshot);
@@ -1596,6 +1665,9 @@ pub fn main() -> horizon_client::Result<()> {
             for i in 0..mobs.len() {
                 if mobs[i].removed {
                     continue;
+                }
+                if let Some(s) = &selection {
+                    s.reset(initial_player(s, mobs[i].position), false);
                 }
                 let w = mob_world!(&snapshot, Some(&grid));
                 let m = &mut mobs[i];

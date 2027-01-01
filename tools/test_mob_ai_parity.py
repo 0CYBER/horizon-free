@@ -601,6 +601,27 @@ def scenarios():
         add(f'{species}_school', 400, [POOL]
             + [f'mob minecraft:{species} {x} -62 {z} {90 * i} {seed + i} persistent'
                for i, (x, z) in enumerate([(-3.5, -2.5), (-1.5, 2.5), (0.5, -0.5), (2.5, 3.5), (3.5, -3.5)])])
+    # AvoidEntityGoal.canUse takes the candidates in the mob's box inflated by (maxDist, 3, maxDist):
+    # a cod (AbstractFish: maxDist 8) flees a player three blocks above it and ignores one four or
+    # seven blocks above it, all within 8 blocks of it. A spider (Spider: an armadillo, maxDist 6)
+    # on a stone pillar is the same with the armadillo on the ground four blocks away, three and
+    # four blocks below the spider's feet. The four-block scene stops before the spider lands from
+    # the pillar (tick 33): the order of its step and fall sounds on landing is another difference.
+    for height, player_y in [(3, -59), (4, -58), (7, -55)]:
+        add(f'cod_player_above{height}', 60, [POOL, f'player 0.5 {player_y} 0.5',
+                                             'mob minecraft:cod 0.5 -62 0.5 0 181 persistent'])
+    for drop, ticks in [(3, 60), (4, 32)]:
+        add(f'spider_armadillo_below{drop}', ticks, [f'fill 0 -60 0 0 -{61 - drop} 0 minecraft:stone',
+                                                    f'mob minecraft:spider 0.5 {drop - 60} 0.5 0 371 persistent',
+                                                    'mob minecraft:armadillo 4.5 -60 0.5 0 372 persistent noai'])
+    # Two players, and `getNearestEntity` over them: the cod flees the nearest that passes
+    # `TargetingConditions.forCombat()`. A player four blocks above it is no candidate, so the cod flees one
+    # five blocks away at its level, and one 7.5 blocks away from whom it walks (1.6, past seven blocks)
+    # although the player above is within seven. With the second player four blocks above as well, nothing is
+    # fled. The pool reaches x 10 so that the farther player stands in water.
+    for name, x, y in (('beside5', 5.5, -62), ('beside7half', 7.5, -62), ('above4', 5.5, -58)):
+        add(f'cod_players_above4_{name}', 60, ['fill -5 -63 -5 10 -61 5 minecraft:water', 'player 0.5 -58 0.5',
+                                               f'player2 {x} {y} 0.5', 'mob minecraft:cod 0.5 -62 0.5 0 181 persistent'])
     # A jobless villager outside a stone box, its composter inside and the doorway on the far
     # side: the path around needs more than the 256 nodes of the follow range (16 * 16); the
     # villager's setRequiredPathLength(48) raises PathFinder.maxVisitedNodes to 768.
@@ -727,7 +748,7 @@ def write_scenarios(path, chosen):
             f = line.split()
             # `at TICK block ...` changes blocks before that tick; `watch` boxes stay relative.
             head, f = (f[:2], f[2:]) if f[0] == 'at' else ([], f)
-            if f[0] == 'player':
+            if f[0] in ('player', 'player2'):
                 f[1] = repr(float(f[1]) + ox)
                 f[3] = repr(float(f[3]) + oz)
             elif f[0] == 'mob':

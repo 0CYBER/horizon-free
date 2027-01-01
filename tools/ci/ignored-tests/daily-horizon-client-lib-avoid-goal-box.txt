@@ -1,0 +1,5 @@
+# The avoid goal's candidate box: AvoidEntityGoal.canUse's inflate(maxDist, 3.0, maxDist).
+horizon-client-lib mobs::goals::avoid_entity_targeting_tests::a_fish_does_not_flee_a_player_more_than_three_blocks_above_it lib daily resources
+horizon-client-lib mobs::goals::avoid_entity_targeting_tests::a_spider_does_not_flee_an_armadillo_more_than_three_blocks_above_it lib daily resources
+# Two players: the nearest player that is a candidate is fled, and measured for the speed.
+horizon-client-lib mobs::goals::avoid_entity_targeting_tests::a_cod_flees_the_nearest_player_it_may_flee_and_measures_that_one_for_its_speed lib daily resources
