@@ -1,0 +1,2 @@
+# Remote bed use at the real dry-level prediction boundary.
+horizon-client game::remote::bed_swing_tests::remote_bed_use_waits_for_the_server_swing lib daily resources

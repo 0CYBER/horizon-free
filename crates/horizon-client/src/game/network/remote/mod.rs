@@ -2945,6 +2945,8 @@ mod respawn_cooldown_tests;
 mod server_made_state_tests;
 
 #[cfg(test)]
+mod bed_swing_tests;
+#[cfg(test)]
 mod unpredicted_use_tests;
 
 #[cfg(test)]

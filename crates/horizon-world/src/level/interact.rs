@@ -367,6 +367,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     Success
                 }
                 Class::AbstractBed => {
+                    // AbstractBedBlock.useWithoutItem is SUCCESS_SERVER: the
+                    // client consumes the click but must wait for the server's
+                    // swing, including a daytime attempt that cannot sleep.
+                    if self.level.is_client_side() {
+                        return Consume;
+                    }
                     let part = table.text(state, p.part).to_owned();
                     let facing = b.facing(state);
                     let other_dir = if part == "foot" {
