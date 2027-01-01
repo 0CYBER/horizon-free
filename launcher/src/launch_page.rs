@@ -2,6 +2,7 @@
 //! (`horizon_launcher::launch`): a command before it, a wrapper, and environment variables.
 use super::servers_page::Field;
 use super::*;
+use crate::a11y::A11yName;
 use gpui::{
     canvas, relative, Bounds, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point,
@@ -394,6 +395,8 @@ impl Launcher {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.finish_memory(cx)),
             );
+        let track = crate::a11y::slider("launch-memory", track, memory.to_string())
+            .a11y_name(tr("Maximum memory"));
         let result = self.memory_slider.saved.as_ref().map(|s| match s {
             MemorySaved::Ok(mb) => text(theme::CAPTION).text_color(t.muted).child(trf(
                 "Saved: the next Play uses at most {mb} MB.",
@@ -510,6 +513,8 @@ impl Launcher {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.finish_memory(cx)),
             );
+        let track = crate::a11y::slider("instance-memory", track, memory.to_string())
+            .a11y_name(tr("Maximum memory"));
         let unit = ui::text(13., FontWeight::NORMAL, 0.6).child("MB");
         let input = self.field(Field::MemoryLimit, "4096", 96., cx);
         let result = self.memory_slider.saved.as_ref().map(|s| match s {

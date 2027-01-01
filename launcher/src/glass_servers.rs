@@ -4,6 +4,7 @@
 //! friends reach the open one. Below, what the mockup has no room for: the server's Players,
 //! Settings and Backups, then Sculk's banner (sponsor). Dark appearance only.
 use super::*;
+use crate::a11y::A11yName;
 use crate::glass_ui::{self as ui, white, Tone};
 use horizon_theme::glass::{fill, ink, radius};
 
@@ -994,6 +995,16 @@ impl Launcher {
                     .child(ui::icon(icon, 16., white(ink::FULL))),
                 &t,
             );
+            let b = crate::a11y::role(
+                SharedString::from(format!("{key}-{id}")),
+                b,
+                gpui::Role::Button,
+            )
+            .a11y_name(if to < value {
+                tr("Decrease")
+            } else {
+                tr("Increase")
+            });
             if range.contains(&to) && to != value {
                 b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.set_setting(key, to.to_string());

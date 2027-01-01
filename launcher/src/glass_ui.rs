@@ -220,12 +220,7 @@ pub fn disclosure(
         .bg(white(if open { fill::ACTIVE } else { fill::BUTTON }))
         .when(!open, |d| d.child(hover_edge(&key, radius::CONTROL, 0.06)))
         .active(|s| s.bg(white(0.18)));
-    crate::a11y::control(
-        id,
-        keyboard(track_hover(face, key), t),
-        gpui::Role::Button,
-        label,
-    )
+    crate::a11y::disclosure(id, keyboard(track_hover(face, key), t), open).a11y_name(label)
 }
 
 pub fn picker(

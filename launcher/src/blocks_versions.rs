@@ -1,5 +1,6 @@
 //! Quick play, joining a friend, and the blocky look's Versions page.
 use super::*;
+use crate::a11y::A11yName;
 
 /// Installed releases that need their own row once the catalog request settles.
 /// Native and imported builds already have dedicated sections.
@@ -438,6 +439,12 @@ impl Launcher {
                             ),
                         &t,
                     );
+                    let head = crate::a11y::disclosure(
+                        SharedString::from(format!("blocks-minecraft-{minecraft}")),
+                        head,
+                        open,
+                    )
+                    .a11y_name(trf("Minecraft {version}", &[("version", minecraft)]));
                     let banner = (*outdated && open).then(|| {
                         div()
                             .flex()

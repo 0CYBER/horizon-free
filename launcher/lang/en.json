@@ -2298,5 +2298,10 @@
   "Made for Minecraft {game}": "Made for Minecraft {game}",
   "Horizon Launcher is already open.": "Horizon Launcher is already open.",
   "OK": "OK",
-  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open"
+  "Open another window even when the launcher is already open": "Open another window even when the launcher is already open",
+  "Decrease": "Decrease",
+  "Increase": "Increase",
+  "Fewer": "Fewer",
+  "Sort": "Sort",
+  "Language: {language}": "Language: {language}"
 }

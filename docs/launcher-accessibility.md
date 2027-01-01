@@ -53,6 +53,15 @@ other player-facing string.
 - Preset accent colours and instance icon colours and textures are
   `RadioButton`s. The Custom colour picker is a named `Button` whose expanded
   state reflects whether the hue strip is open.
+- Sliders (`Slider` with `aria_value`): the Glass and Blur look sliders and the
+  Java memory sliders.
+- Steppers and their increment buttons: the server settings steppers and the
+  create-server player count.
+- Dropdown and select triggers (`Button` with `aria_expanded`):
+  version, sort, language and world pickers.
+- Disclosure and expand/collapse toggles (`Button` with `aria_expanded`): version
+  groups, the Mods filters, the welcome "what's sent" detail, compiler output and
+  the screenshots "show all".
 - The friend-code and settings-search text fields (`TextInput` with the current
   value).
 - Home's Worlds, Multiplayer, Installed mods and Packs lists, the command
@@ -65,9 +74,10 @@ other player-facing string.
 ## What remains
 
 - Sliders, steppers, dropdown triggers, popovers, context menus and disclosure
-  toggles built by pages still need roles and names. The hue and look strips,
-  the server player and setting steppers, the sort and version pickers, the
-  account and folder menus, and the patch-notes and version expanders are next.
+  toggles built by pages still need roles and names where they are not already
+  covered. The hue and look strips, the server player and setting steppers, the
+  sort and version pickers, the account and folder menus, and the patch-notes and
+  version expanders are next.
 - Larger inline page buttons, links, selection cards and checkboxes built by
   pages still need roles and names. `a11y::role` marks the control, `a11y_name`
   names it.

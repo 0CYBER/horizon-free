@@ -339,6 +339,7 @@ impl Launcher {
                     Kind::Ghost,
                     &t,
                 )
+                .aria_expanded(details)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.mods.error_details = !this.mods.error_details;
                     cx.notify();

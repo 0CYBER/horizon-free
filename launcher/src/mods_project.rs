@@ -11,6 +11,7 @@
 //!   a placeholder stands in until one arrives.
 use super::mods_page::{Checking, Event};
 use super::*;
+use crate::a11y::A11yName;
 use crate::glass_ui::{self as ui, white};
 use gpui::img;
 use horizon_launcher::browser::{
@@ -641,34 +642,36 @@ impl Launcher {
             .find(|(value, _)| *value == current)
             .or(sorts.first())
             .map_or("", |(_, label)| *label);
-        let mut wrap = div().relative().flex_none().child(
-            keyboard(div().id("mods-sort"), &t)
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .h(px(theme::CONTROL_LARGE))
-                .px(px(14.))
-                // The button's bottom lip isn't part of its face: centre the text on the face.
-                .pb(px(theme::LIP))
-                .bg(t.button)
-                .children(blocks::edges(t.button_bevel, t.lip, theme::LIP))
-                .cursor_pointer()
-                .hover(move |s| s.bg(t.raised))
-                .child(
-                    div()
-                        .font_family(theme::PIXEL)
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.ink)
-                        .child(trf("Sort by: {order}", &[("order", tr(name))])),
-                )
-                .child(blocks::icon("chevron-down", 16., t.muted))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.mods.browse.sort_menu = !this.mods.browse.sort_menu;
-                    cx.notify();
-                })),
-        );
+        let sort_trigger = keyboard(div().id("mods-sort"), &t)
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .h(px(theme::CONTROL_LARGE))
+            .px(px(14.))
+            // The button's bottom lip isn't part of its face: centre the text on the face.
+            .pb(px(theme::LIP))
+            .bg(t.button)
+            .children(blocks::edges(t.button_bevel, t.lip, theme::LIP))
+            .cursor_pointer()
+            .hover(move |s| s.bg(t.raised))
+            .child(
+                div()
+                    .font_family(theme::PIXEL)
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.ink)
+                    .child(trf("Sort by: {order}", &[("order", tr(name))])),
+            )
+            .child(blocks::icon("chevron-down", 16., t.muted))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.mods.browse.sort_menu = !this.mods.browse.sort_menu;
+                cx.notify();
+            }));
+        let sort_trigger =
+            crate::a11y::disclosure("mods-sort", sort_trigger, self.mods.browse.sort_menu)
+                .a11y_name(tr("Sort"));
+        let mut wrap = div().relative().flex_none().child(sort_trigger);
         if self.mods.browse.sort_menu {
             let mut menu = div()
                 .id("mods-sort-menu")
@@ -784,6 +787,7 @@ impl Launcher {
                 if shown { Kind::Secondary } else { Kind::Ghost },
                 &t,
             )
+            .aria_expanded(shown)
         };
         toggle.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.mods.browse.show_filters = !this.mods.browse.show_filters;

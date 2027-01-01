@@ -483,38 +483,39 @@ impl Launcher {
             instance.map_or_else(|| tr("No version").to_string(), |i| self.sheet_version(i));
         // As tall as Play: "Version" over the tag, and a chevron.
         let n = t.night;
-        let wrap = div().relative().child(
-            keyboard(div().id("picker"), &t)
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(14.))
-                .h(px(theme::night::PLAY))
-                .pl(px(14.))
-                .pr(px(12.))
-                .rounded(px(theme::night::RADIUS_CONTROL))
-                .bg(plate::alpha(n.card_hi, n.card_hi_alpha))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            shell::text(theme::night::CAPTION, t.muted)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(tr("Version").to_string()),
-                        )
-                        .child(shell::text(theme::night::UI, t.ink).child(label)),
-                )
-                .child(blocks::icon("chevron-down", 20., t.muted))
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                    if !this.closed_by_this_press(event) {
-                        this.picker.open = !this.picker.open;
-                    }
-                    cx.notify();
-                })),
-        );
+        let trigger = keyboard(div().id("picker"), &t)
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .h(px(theme::night::PLAY))
+            .pl(px(14.))
+            .pr(px(12.))
+            .rounded(px(theme::night::RADIUS_CONTROL))
+            .bg(plate::alpha(n.card_hi, n.card_hi_alpha))
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        shell::text(theme::night::CAPTION, t.muted)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(tr("Version").to_string()),
+                    )
+                    .child(shell::text(theme::night::UI, t.ink).child(label)),
+            )
+            .child(blocks::icon("chevron-down", 20., t.muted))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                if !this.closed_by_this_press(event) {
+                    this.picker.open = !this.picker.open;
+                }
+                cx.notify();
+            }));
+        let trigger =
+            crate::a11y::disclosure("picker", trigger, self.picker.open).a11y_name(tr("Version"));
+        let wrap = div().relative().child(trigger);
         wrap.children(self.version_menu(theme::night::PLAY, cx))
     }
 }

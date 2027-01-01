@@ -1,5 +1,6 @@
 //! Settings' accent colour and Home background rows (`horizon_launcher::themes`).
 use super::*;
+use crate::a11y::A11yName;
 use crate::glass_ui as ui;
 use crate::servers_page::Field;
 use crate::theme::Night;
@@ -484,6 +485,12 @@ impl Launcher {
         } else {
             base.cursor_default()
         };
+        let base = crate::a11y::slider(
+            SharedString::from(format!("look-slider-{knob:?}")),
+            base,
+            shown.clone(),
+        )
+        .a11y_name(tr(title));
         let track = base
             .relative()
             .flex()

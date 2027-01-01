@@ -2,6 +2,7 @@
 //! when the release list names them (#23669), and the engine version, each picker
 //! opening as the Versions page's darker fold.
 use super::*;
+use crate::a11y::A11yName;
 use crate::glass_ui::{self as ui, white};
 use glass_instance::{choice_text, list_box, list_choice, section, tick};
 use horizon_launcher::version_groups::{Group, Groups};
@@ -197,7 +198,7 @@ fn fold(
                         ui::text(14., FontWeight::MEDIUM, ink::FULL)
                             .min_w_0()
                             .truncate()
-                            .child(head.label),
+                            .child(head.label.clone()),
                     )
                     .children(head.badge),
             )
@@ -213,6 +214,7 @@ fn fold(
             .on_click(on_click),
         t,
     );
+    let trigger = crate::a11y::disclosure(head.id, trigger, open).a11y_name(head.label.clone());
     div()
         .flex()
         .flex_col()

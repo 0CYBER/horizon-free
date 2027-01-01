@@ -1276,6 +1276,7 @@ impl Launcher {
                             Kind::Ghost,
                             &t,
                         )
+                        .aria_expanded(self.native_log.inline_open)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.native_log_toggle_inline();
                             cx.notify();

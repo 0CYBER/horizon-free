@@ -155,12 +155,14 @@ impl Launcher {
                 true => tr("Show fewer").to_string(),
                 false => trf("Show all {count}", &[("count", &list.len().to_string())]),
             };
-            buttons = buttons.child(tab_action("screenshots-all", label, &t).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.screenshots.all = !this.screenshots.all;
-                    cx.notify();
-                }),
-            ));
+            buttons = buttons.child(
+                tab_action("screenshots-all", label, &t)
+                    .aria_expanded(self.screenshots.all)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.screenshots.all = !this.screenshots.all;
+                        cx.notify();
+                    })),
+            );
         }
         buttons = buttons.child(
             tab_action("screenshots-folder", "Open folder", &t)

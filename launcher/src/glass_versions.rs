@@ -7,6 +7,7 @@
 //! install progress and errors, the confirmation before a removal.
 
 use super::*;
+use crate::a11y::A11yName;
 use crate::glass_home_tabs::PatchNotes;
 use crate::glass_ui::{self as ui, Tone};
 use horizon_theme::glass::{ink, radius};
@@ -576,6 +577,12 @@ impl Launcher {
                             })),
                         &t,
                     );
+                    let toggle = crate::a11y::disclosure(
+                        SharedString::from(format!("minecraft-{minecraft}")),
+                        toggle,
+                        open,
+                    )
+                    .a11y_name(trf("Minecraft {version}", &[("version", minecraft)]));
                     // The head on the panel; opened, the warning banner (for outdated versions)
                     // and every build of this Minecraft version in a darker fold below it.
                     crate::glass::plate(radius::MODAL)
