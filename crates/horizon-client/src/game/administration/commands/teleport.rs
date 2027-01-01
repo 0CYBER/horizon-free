@@ -232,6 +232,22 @@ impl Game<'_> {
                     p.teleported = true;
                     p.teleported_delta = relative;
                 }
+                // `Entity.setOnGround` looks for the supporting block at the new
+                // feet, with the same retain rule as for a mob in `tp_lands`.
+                if let Some(bounds) = self
+                    .player
+                    .as_ref()
+                    .filter(|p| !p.fall_flying)
+                    .map(|p| p.bounds())
+                {
+                    let found = self.supporting_block(v, bounds);
+                    if let Some(p) = self.player.as_mut() {
+                        if found.is_some() || p.ground.on_ground_no_blocks {
+                            p.ground.supporting_block = found;
+                        }
+                        p.ground.on_ground_no_blocks = found.is_none();
+                    }
+                }
                 self.previous_position = v;
                 if let Some([yaw, pitch]) = rotation {
                     if yaw.is_finite() {

@@ -87,13 +87,14 @@ impl Game<'_> {
             (
                 [p.position.x, p.position.y, p.position.z],
                 p.ground.on_ground,
+                p.ground.supporting_block,
                 p.health.health(),
             )
         });
-        if let Some((at, on_ground, health)) = player {
+        if let Some((at, on_ground, support, health)) = player {
             if on_ground && !self.spectator() && !self.current_staff_vanished() {
                 let crouch = self.keys.held(Action::Sneak);
-                self.step_on_redstone_ore(at, crouch, true);
+                self.step_on_redstone_ore(at, support, crouch, true);
             }
             self.sculk.last_health = Some(health);
         }
@@ -104,12 +105,13 @@ impl Game<'_> {
         self.sculk.trackers_primed = false;
         let ticking = self.entity_ticking_area();
         for i in 0..self.mobs.len() {
-            let (id, at, on_ground, alive, carefully) = {
+            let (id, at, on_ground, support, alive, carefully) = {
                 let m = &self.mobs[i];
                 (
                     m.id,
                     [m.position.x, m.position.y, m.position.z],
                     m.on_ground,
+                    m.supporting,
                     m.alive(),
                     m.stepping_carefully(),
                 )
@@ -119,7 +121,8 @@ impl Game<'_> {
                 && (ticking(at[0].floor() as i32, at[2].floor() as i32)
                     || self.creatures.ticked.contains(&id))
             {
-                self.step_on_redstone_ore(at, carefully, false);
+                let support = support.map(|[x, y, z]| BlockPos::new(x, y, z));
+                self.step_on_redstone_ore(at, support, carefully, false);
             }
         }
         self.item_redstone_steps();
@@ -530,14 +533,15 @@ impl Game<'_> {
             (
                 [p.position.x, p.position.y, p.position.z],
                 p.ground.on_ground,
+                p.ground.supporting_block,
                 p.health.health(),
                 p.flying,
             )
         });
-        if let Some((at, on_ground, health, flying)) = player {
+        if let Some((at, on_ground, support, health, flying)) = player {
             let crouch = self.keys.held(Action::Sneak);
             if on_ground && !self.spectator() && !self.current_staff_vanished() {
-                self.step_on_redstone_ore(at, crouch, true);
+                self.step_on_redstone_ore(at, support, crouch, true);
             }
             self.mount_events(Who::Player, self.riding, true);
             let in_water = self.in_water_at(at);
@@ -613,19 +617,21 @@ impl Game<'_> {
         }
     }
 
-    /// `RedStoneOreBlock.stepOn`: standing on the ore lights it, unless the
-    /// entity is stepping carefully (`attack_block` only lights an unlit ore).
-    fn step_on_redstone_ore(&mut self, at: [f64; 3], carefully: bool, burst: bool) {
+    /// `RedStoneOreBlock.stepOn` at `getOnPosLegacy`: standing on the ore, or
+    /// on its edge, lights it, unless the entity is stepping carefully
+    /// (`attack_block` only lights an unlit ore).
+    fn step_on_redstone_ore(
+        &mut self,
+        at: [f64; 3],
+        support: Option<BlockPos>,
+        carefully: bool,
+        burst: bool,
+    ) {
         if carefully {
             return;
         }
-        // getOnPosLegacy: 0.2 below the feet.
-        let pos = [
-            at[0].floor() as i32,
-            (at[1] - 0.2).floor() as i32,
-            at[2].floor() as i32,
-        ];
-        self.redstone_ore_at(pos, burst);
+        let on = self.legacy_on_pos(Vec3::new(at[0], at[1], at[2]), support);
+        self.redstone_ore_at([on.x, on.y, on.z], burst);
     }
     fn redstone_ore_at(&mut self, pos: [i32; 3], burst: bool) {
         self.sculk_prepare();
@@ -730,6 +736,7 @@ impl Game<'_> {
                 m.extra.mount,
                 m.age,
                 m.species() == Species::Bat && horizon_client::mobs::bat::resting(m),
+                m.supporting,
             )
         }));
         let mut slots = self
@@ -775,6 +782,7 @@ impl Game<'_> {
             mut vehicle,
             age,
             resting,
+            mut support,
         ) in &snapshot
         {
             // A mob a hook moved after the snapshot ticks from where it is
@@ -785,6 +793,7 @@ impl Game<'_> {
             {
                 at = [m.position.x, m.position.y, m.position.z];
                 (on_ground, in_water) = (m.on_ground, m.fluids.in_water);
+                support = m.supporting;
                 vehicle = m.extra.mount;
                 damaged = m.combat.damage_count();
             }
@@ -795,7 +804,8 @@ impl Game<'_> {
                     && self
                         .mob_slot(id)
                         .is_some_and(|i| self.mobs[i].stepping_carefully());
-                self.step_on_redstone_ore(at, carefully, false);
+                let support = support.map(|[x, y, z]| BlockPos::new(x, y, z));
+                self.step_on_redstone_ore(at, support, carefully, false);
             }
             // A mob first seen already riding raised its event when it spawned.
             let seen = self.sculk.steps.contains_key(&Who::Mob(id));

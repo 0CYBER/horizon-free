@@ -182,6 +182,7 @@ pub(super) struct SculkState {
         Option<u32>,
         u32,
         bool,
+        Option<[i32; 3]>,
     )>,
     mob_slots_scratch: Option<MobSlots>,
     alive_scratch: FxHashSet<u32>,

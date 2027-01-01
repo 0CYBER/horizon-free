@@ -909,6 +909,56 @@ fn idle_sculk_tick_still_lights_redstone_ore_under_a_mob() {
     });
 }
 
+/// `Entity.getOnPosLegacy`: the player and a mob on the edge of an ore light
+/// it although their middle is over the next block, with or without a sculk
+/// listener near, and leave an ore dark that only their middle is over.
+#[test]
+#[ignore = "daily"]
+fn redstone_ore_lights_by_the_supporting_block() {
+    with_game(|game| {
+        step_on_world(game);
+        let registry = &game.pack.assets.registry;
+        let ore = registry.default_state("minecraft:redstone_ore").unwrap();
+        let sensor = registry.default_state("minecraft:sculk_sensor").unwrap();
+        let pig_kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        // (the middle of the feet, the block that holds them up, the ore, lit)
+        let cases = [
+            (Vec3::new(2.2, 65.0, 2.5), [1, 64, 2], [1, 64, 2], true),
+            (Vec3::new(2.2, 65.0, 2.5), [1, 64, 2], [2, 64, 2], false),
+        ];
+        for listener in [false, true] {
+            if listener {
+                game.world.set(12, 64, 12, sensor).unwrap();
+                game.sculk_sync_index();
+            }
+            for (at, support, [x, y, z], lit) in cases {
+                for by_player in [false, true] {
+                    game.world.set(x, y, z, ore).unwrap();
+                    game.mobs.clear();
+                    let player = game.player.as_mut().unwrap();
+                    player.ground.on_ground = by_player;
+                    if by_player {
+                        player.position = at;
+                        player.ground.supporting_block =
+                            Some(BlockPos::new(support[0], support[1], support[2]));
+                    } else {
+                        let mut pig = Mob::new(1, pig_kind.clone(), at, 0.0);
+                        pig.on_ground = true;
+                        pig.supporting = Some(support);
+                        game.mobs.push(pig);
+                    }
+                    game.tick_sculk_entities();
+                    assert_eq!(
+                        game.state_property(game.world.block(x, y, z), "lit") == Some("true"),
+                        lit,
+                        "ore at {x}, by the player {by_player}, listener {listener}"
+                    );
+                }
+            }
+        }
+    });
+}
+
 /// `Cat.isSteppingCarefully`: while it crouches a cat neither lights the
 /// redstone ore under it, with or without a sculk listener near, nor is
 /// its step heard.

@@ -1,0 +1,2 @@
+# A player or mob on the edge of redstone ore boots Game with prepared resources.
+horizon-client game::sculk::tests::redstone_ore_lights_by_the_supporting_block lib daily resources
