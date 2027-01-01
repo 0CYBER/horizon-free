@@ -170,3 +170,55 @@ fn a_stand_in_a_cobweb_is_stuck() {
         a.position.y
     );
 }
+
+/// `RedStoneOreBlock.stepOn` runs in the stand's own tick, at rest too: a stand whose tick a mod
+/// cancels lights nothing.
+#[test]
+#[ignore = "daily"]
+fn a_stand_lights_redstone_ore_only_in_a_tick_that_runs() {
+    use mod_api::{EntityTickListenedEvent, EntityTickPreEvent, Flow, Hooks, ModEntry, ServerHost};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct Cancel(Arc<AtomicBool>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Cancel {
+        fn entity_tick_listened(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut EntityTickListenedEvent,
+        ) {
+            event.listened = true;
+        }
+        fn entity_tick_pre(&self, _: &mut dyn ServerHost, _: &mut EntityTickPreEvent<'_>) -> Flow {
+            if self.0.load(Ordering::Relaxed) {
+                Flow::Cancel
+            } else {
+                Flow::Continue
+            }
+        }
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let hook = Box::new(Cancel(cancel.clone()));
+    let mods: mod_api::Mods = vec![ModEntry::new("cancel", hook)].into();
+    mod_platform::testing::with_mods(mods, || {
+        let mut resources = None;
+        let mut game = stand_game(&mut resources, "setblock 4 189 4 redstone_ore", 190.0);
+        game.options.dedicated = Some(Vec::new());
+        for _ in 0..5 {
+            game.tick_armor_stands().unwrap();
+        }
+        assert!(game.armor_stands[0].on_ground);
+        for canceled in [false, true] {
+            assert!(game.run_command("setblock 4 189 4 redstone_ore[lit=false]"));
+            cancel.store(canceled, Ordering::Relaxed);
+            game.tick_armor_stands().unwrap();
+            game.tick_sculk_entities();
+            let lit = game.run_command("execute if block 4 189 4 redstone_ore[lit=true]");
+            assert_eq!(lit, !canceled, "canceled {canceled}");
+        }
+    });
+}

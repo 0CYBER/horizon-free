@@ -1,0 +1,2 @@
+# An armor stand lighting redstone ore boots Game with prepared resources.
+horizon-client game::armor_stands::stand_stuck_tests::a_stand_lights_redstone_ore_only_in_a_tick_that_runs lib daily resources

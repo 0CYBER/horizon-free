@@ -438,8 +438,10 @@ impl Game<'_> {
                     a.speed_instance = true;
                 }
             }
-            let a = &self.armor_stands[i];
-            let (id, at) = (a.id, a.position);
+            let at = self.armor_stands[i].position;
+            if self.stand_steps_on_ore(i).is_none() {
+                return Ok(());
+            }
             self.entity_section_step(id, [at.x, at.y, at.z], [at.x, at.y, at.z]);
             self.native_tick_post_one(round, id, "minecraft:armor_stand");
             // The Post hook had `&mut self` and may have added or moved an
@@ -559,6 +561,9 @@ impl Game<'_> {
             self.bubble_column_particles(pos);
         }
         let in_water = in_water || entered;
+        let Some(i) = self.stand_steps_on_ore(i) else {
+            return Ok(());
+        };
         // Entity.applyEffectsFromBlocks (26.4): the blocks the stand is inside
         // run first -- a honey slide, cobweb or powder snow each forget the
         // fall so far -- and only then does updateFallDistanceAndCheckFallDamage
@@ -680,6 +685,22 @@ impl Game<'_> {
             }
         }
         Ok(())
+    }
+    /// The step of `Entity.applyEffectsFromBlocks` on redstone ore for stand `i`. Returns where the
+    /// stand is listed afterwards: a mod's hook on the ore's change may have removed it.
+    fn stand_steps_on_ore(&mut self, i: usize) -> Option<usize> {
+        use crate::game::entity::Entity;
+        let a = &self.armor_stands[i];
+        // `Entity.isAffectedByBlocks`: a stand without physics steps on nothing.
+        if !a.on_ground || Entity::no_physics(a, a.no_physics) {
+            return Some(i);
+        }
+        let (id, position, support) = (a.id, a.position, a.support.supporting_block);
+        self.body_steps_on_ore(position, support);
+        if self.armor_stands.get(i).is_some_and(|a| a.id == id) {
+            return Some(i);
+        }
+        self.armor_stands.iter().position(|a| a.id == id)
     }
     /// A lid's `Entity.move` for armor stand `i`, one with physics (vanilla's
     /// `!noPhysics`: not a marker, not `NoGravity`), from the game's one lid

@@ -716,6 +716,10 @@ impl Game<'_> {
         let moved = movement.length_squared();
         let recorded =
             !gate.skipped() && (moved > 1.0e-7 || wanted.length_squared() - moved < 1.0e-7);
+        // applyEffectsFromBlocks steps on the block below before the blocks of the move.
+        if on_ground {
+            self.body_steps_on_ore(f.position, f.support.supporting_block);
+        }
         let world = &self.world;
         let facts = self.res.facts();
         let (registry, collision) = (&self.pack.assets.registry, self.collision);

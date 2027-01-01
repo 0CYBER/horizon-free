@@ -803,6 +803,18 @@ impl Game<'_> {
         if !ticking(p.x.floor() as i32, p.z.floor() as i32) || round.canceled(id) {
             return;
         }
+        // The step comes first: the lava below can break the boat.
+        let (on_ground, support) = {
+            let b = &self.boats[i];
+            (b.on_ground, b.support.supporting_block)
+        };
+        if on_ground {
+            self.body_steps_on_ore(p, support);
+        }
+        // A mod's hook on the ore's change may have removed the boat.
+        let Some(i) = self.boats.iter().position(|b| b.id == id) else {
+            return;
+        };
         if Some(id) != self.riding && self.boat_lava_tick(i) {
             return;
         }

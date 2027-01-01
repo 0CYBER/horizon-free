@@ -229,7 +229,7 @@ impl Game<'_> {
             entities,
         )?;
         let (id, snow) = (t.id, (t.previous, t.position, t.bounds(), t.velocity));
-        let support = t.support.supporting_block;
+        let (join, on_ground, support) = (t.join, t.on_ground, t.support.supporting_block);
         // Entity.applyEffectsFromBlocks: TNT is fire immune, so it is never
         // `isOnFire` and its fire ticks are set to `-getFireImmuneTicks()`, 0.
         if let Some(horizon_core::nbt::Tag::Compound(raw)) = self.persist.raw.get_mut(&id)
@@ -237,6 +237,13 @@ impl Game<'_> {
         {
             *fire = horizon_core::nbt::Tag::Short(0);
         }
+        if on_ground {
+            self.body_steps_on_ore(snow.1, support);
+        }
+        // A mod's hook on the ore's change may have set the TNT off.
+        let Some(i) = self.tnts.locate_hinted(join, i) else {
+            return Ok(());
+        };
         // Entity.checkFallDamage: fallOn and HIT_GROUND after a fall, during the move.
         if let Some(fall) = landed {
             self.flush_ordered_item_removals();

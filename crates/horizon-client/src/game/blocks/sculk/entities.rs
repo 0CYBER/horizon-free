@@ -452,6 +452,14 @@ impl Game<'_> {
             }
         }
     }
+    /// `RedStoneOreBlock.stepOn` in the tick of a grounded body at `position`.
+    pub(in crate::game) fn body_steps_on_ore(&mut self, position: Vec3, support: Option<BlockPos>) {
+        if self.remote.is_some() || self.options.execution_role.is_client() {
+            return;
+        }
+        let on = self.legacy_on_pos(position, support);
+        self.redstone_ore_at([on.x, on.y, on.z], false);
+    }
 
     /// `Entity.checkFallDamage` emits HIT_GROUND after the block's fallOn.
     pub(in crate::game) fn post_landing_event(
@@ -627,7 +635,10 @@ impl Game<'_> {
             if burst {
                 self.redstone_ore_particles(pos);
             }
-            let _ = self.attack_block(pos);
+            // A lit ore is stepped on every tick and stays as it is.
+            if self.state_property(state, "lit") != Some("true") {
+                let _ = self.attack_block(pos);
+            }
         }
     }
 

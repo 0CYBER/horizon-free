@@ -611,7 +611,12 @@ impl Game<'_> {
         match gp::tick_fishing_extracted(self, hook) {
             Some(hook) => {
                 let to = hook.position;
+                let lands = hook.on_ground && hook.applies_block_effects();
+                let bounds = hook.bounds();
                 self.hook.put_back(hook);
+                if lands {
+                    self.body_steps_on_ore(to, self.supporting_block(to, bounds));
+                }
                 self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
             }
             None => self.hook.retire_extracted(id, join),

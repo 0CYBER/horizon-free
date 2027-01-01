@@ -87,6 +87,9 @@ impl Game<'_> {
         in_lava: bool,
     ) {
         let original = horizon_client::entities::move_applies(wanted, moved).then_some(wanted);
+        if r.on_ground {
+            self.body_steps_on_ore(r.position, r.support.supporting_block);
+        }
         let (world, facts) = (&self.world, self.res.facts());
         let (registry, collision) = (&self.pack.assets.registry, self.collision);
         let mut tops = Vec::new();
