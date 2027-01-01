@@ -1,11 +1,18 @@
 use super::*;
 use crate::game::item_abilities::ability;
 use crate::game::remote_vehicles::{EntityPick, PickKind};
-use horizon_client::mobs::leash::{BoatClick, BoatLeashHolder, ClickAnswer, Holder, LeashItem};
+use horizon_client::mobs::leash::{
+    BoatClick, BoatLeashHolder, ClickAnswer, Holder, LeashClick, LeashItem,
+};
 
 impl Game<'_> {
-    /// What this client's copy of the boat at `i` answers a click with `hand`'s item.
-    pub(super) fn remote_boat_answer(&self, i: usize, hand: Hand, sneaking: bool) -> ClickAnswer {
+    /// A click with `hand`'s item on this client's copy of `clicked`, whose own lead is `leash`.
+    pub(in crate::game) fn remote_leash_click(
+        &self,
+        clicked: Holder,
+        leash: Option<Holder>,
+        hand: Hand,
+    ) -> LeashClick {
         let stack = match hand {
             Hand::Main => self.stack_in(self.selected),
             Hand::Off => self.offhand.as_ref(),
@@ -15,23 +22,32 @@ impl Game<'_> {
             Some(s) if self.stack_shears(s, ability::SHEARS_HARVEST) => LeashItem::Shears,
             _ => LeashItem::Other,
         };
-        let b = &self.boats[i];
         let is_player = |id: u32| {
             self.remote
                 .as_ref()
                 .is_some_and(|r| r.level_players.contains_key(&(id as i32)))
         };
-        let on_boat = Some(Holder::Boat(b.id));
-        BoatClick {
-            chest: b.chest,
+        LeashClick {
             item,
-            holder: b.leash.map(|holder| match holder {
+            holder: leash.map(|holder| match holder {
                 Holder::Player => BoatLeashHolder::Clicker,
                 Holder::Mob(id) if is_player(id) => BoatLeashHolder::OtherPlayer,
                 _ => BoatLeashHolder::NotPlayer,
             }),
-            holds_leads: self.mobs.iter().any(|m| m.extra.leash == on_boat)
-                || self.boats.iter().any(|b| b.leash == on_boat),
+            holds_leads: self.mobs.iter().any(|m| m.extra.leash == Some(clicked))
+                || self.boats.iter().any(|b| b.leash == Some(clicked)),
+        }
+    }
+
+    /// What this client's copy of the boat at `i` answers a click with `hand`'s item.
+    pub(super) fn remote_boat_answer(&self, i: usize, hand: Hand, sneaking: bool) -> ClickAnswer {
+        let b = &self.boats[i];
+        let leash = self.remote_leash_click(Holder::Boat(b.id), b.leash, hand);
+        BoatClick {
+            chest: b.chest,
+            item: leash.item,
+            holder: leash.holder,
+            holds_leads: leash.holds_leads,
             sneaking,
             out_of_control: b.out_of_control >= 60.0,
             has_room: self.boat_has_room(i),

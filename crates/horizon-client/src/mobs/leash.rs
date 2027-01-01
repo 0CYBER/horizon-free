@@ -718,13 +718,37 @@ pub enum LeashItem {
     Shears,
     Other,
 }
-/// Who holds a clicked boat's lead, from the clicking player's side.
+/// Who holds a clicked boat's or mob's lead, from the clicking player's side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BoatLeashHolder {
     Clicker,
     OtherPlayer,
     /// A mob, a boat or a fence knot.
     NotPlayer,
+}
+/// The leads at a clicked boat or mob, as the client knows them.
+#[derive(Clone, Copy, Debug)]
+pub struct LeashClick {
+    pub item: LeashItem,
+    pub holder: Option<BoatLeashHolder>,
+    /// Whether a lead of another mob or boat hangs on the clicked one.
+    pub holds_leads: bool,
+}
+impl LeashClick {
+    /// `Entity.interact` on a client: shears cut the leads, the holder unties the entity, and a
+    /// lead ties one that no player holds.
+    pub fn client_answer(self) -> ClickAnswer {
+        if self.item == LeashItem::Shears && (self.holder.is_some() || self.holds_leads)
+            || self.holder == Some(BoatLeashHolder::Clicker)
+        {
+            ClickAnswer::Success
+        } else if self.item == LeashItem::Lead && self.holder != Some(BoatLeashHolder::OtherPlayer)
+        {
+            ClickAnswer::Consume
+        } else {
+            ClickAnswer::Pass
+        }
+    }
 }
 /// A right click on a boat or raft, as its client knows it.
 #[derive(Clone, Copy, Debug)]
@@ -741,18 +765,17 @@ pub struct BoatClick {
 }
 impl BoatClick {
     /// `AbstractBoat.interact` and `AbstractChestBoat.interact` on a client. `Entity.interact`
-    /// comes first: shears cut the leads, the holder unties the boat, and a lead ties one that no
-    /// player holds. Then a boat is boarded, room or not (only the server's `startRiding` asks),
+    /// comes first. Then a boat is boarded, room or not (only the server's `startRiding` asks),
     /// and a chest boat also opens when sneaked at or full.
     pub fn client_answer(self) -> ClickAnswer {
-        let leashed = self.holder.is_some();
-        if self.item == LeashItem::Shears && (leashed || self.holds_leads)
-            || self.holder == Some(BoatLeashHolder::Clicker)
-        {
-            return ClickAnswer::Success;
+        let leash = LeashClick {
+            item: self.item,
+            holder: self.holder,
+            holds_leads: self.holds_leads,
         }
-        if self.item == LeashItem::Lead && self.holder != Some(BoatLeashHolder::OtherPlayer) {
-            return ClickAnswer::Consume;
+        .client_answer();
+        if leash != ClickAnswer::Pass {
+            return leash;
         }
         let boards = !self.sneaking && !self.out_of_control;
         if boards || self.chest && (self.sneaking || !self.has_room) {

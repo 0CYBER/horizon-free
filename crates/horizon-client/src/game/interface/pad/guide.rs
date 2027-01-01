@@ -12,7 +12,7 @@ use horizon_client::{
     hud_kit::hint::{self, HintRow, Look, Side},
     hud_kit::plate::Plate,
     items::ItemStack,
-    mobs::{Species, equine, llama},
+    mobs::{Species, equine, leash::ClickAnswer, llama},
 };
 use serde_json::{Value, json};
 
@@ -567,6 +567,10 @@ impl Game<'_> {
             !self.with_hand(*hand, |g| g.held_on_cooldown()) && self.remote_mob_would_take(i, *hand)
         })?;
         let m = self.mobs.get(i)?;
+        // The click unties the mob or cuts a lead, and goes no further.
+        if self.remote_mob_leash_answer(m, hand) == ClickAnswer::Success {
+            return Some(Verb::Use);
+        }
         let stack = match hand {
             Hand::Main => self.stack_in(self.selected),
             Hand::Off => self.offhand.as_ref(),
@@ -801,6 +805,34 @@ mod target_tests {
                         "boat={boat} cooling={cooling} both_hands={both_hands}"
                     );
                 }
+            }
+        });
+    }
+
+    /// A click on a mob that the player leads unties it, so it isn't fed or ridden.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mob_led_by_the_player_prompts_no_feeding_or_riding() {
+        with_client_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            game.yaw = 0.0;
+            game.pitch = 40.0;
+            for (kind, item) in [("cow", "wheat"), ("horse", "stick")] {
+                let kind = format!("minecraft:{kind}");
+                let kind = game.res.mob_types().get(&kind).unwrap().clone();
+                let mut mob = Mob::new(42, kind, Vec3::new(0.5, 64.0, 2.0), 0.0);
+                mob.extra.leash = Some(horizon_client::mobs::leash::Holder::Player);
+                game.mobs.clear();
+                game.mobs.push(mob);
+                game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+                game.forced_hit = None;
+                game.crosshair.invalidate_block();
+                game.inventory[game.selected] =
+                    Some(ItemStack::new(&format!("minecraft:{item}"), 1));
+                let Target::Entity { takes, .. } = game.pad_guide_target(false).0 else {
+                    panic!("no entity");
+                };
+                assert!(matches!(takes, Some(Verb::Use)), "{item}");
             }
         });
     }

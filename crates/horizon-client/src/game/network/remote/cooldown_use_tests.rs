@@ -270,6 +270,92 @@ fn a_lead_on_a_boat_sneaked_at_gives_the_off_hand_no_turn() {
     });
 }
 
+/// `Entity.interact` on a client's mob: the player holding a cow's lead unties it with any item in
+/// the hand, and that item is not used. Shears that cut a lead and a lead that ties end the click too.
+#[test]
+#[ignore = "daily"]
+fn untying_a_mob_does_not_use_the_held_item() {
+    use horizon_client::mobs::leash::Holder;
+    let (main, item, off) = (
+        ("Interact", 0, Some(42)),
+        ("UseItem", 0, None),
+        ("Interact", 1, Some(42)),
+    );
+    let knot = Some(Holder::Knot([3, 64, 3]));
+    with_client_game(|game| {
+        let (mut reader, _server) = scene(game);
+        game.pitch = 40.0;
+        let players = &mut game.remote.as_mut().unwrap().level_players;
+        players.insert(77, 77);
+        // (held item, the lead's holder, the clicks sent, the hand swings)
+        for (held, leash, expected, swings) in [
+            ("water_bucket", Some(Holder::Player), vec![main], true),
+            ("ender_pearl", Some(Holder::Player), vec![main], true),
+            ("wheat", Some(Holder::Player), vec![main], true),
+            ("lead", Some(Holder::Player), vec![main], true),
+            ("shears", knot, vec![main], true),
+            ("lead", None, vec![main], false),
+            ("lead", knot, vec![main], false),
+            ("lead", Some(Holder::Mob(77)), vec![main, item, off], false),
+            ("stick", knot, vec![main, item, off], false),
+        ] {
+            let mut cow = cow(game, 42, Vec3::new(0.5, 64.0, 2.0));
+            cow.extra.leash = leash;
+            game.mobs.clear();
+            game.mobs.push(cow);
+            game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+            game.forced_hit = None;
+            game.crosshair.invalidate_block();
+            game.inventory[game.selected] = Some(ItemStack::new(&format!("minecraft:{held}"), 1));
+            game.offhand = None;
+            let asked = game.swings_asked;
+            game.remote_use(mod_api::InteractionAttempt::Press);
+            let case = format!("{held} leash={leash:?}");
+            assert_eq!(clicks(&sent(&mut reader)), expected, "{case}");
+            assert_eq!(game.swings_asked - asked, u32::from(swings), "{case}");
+        }
+        // Shears also cut the lead of another mob that hangs on the clicked one.
+        let mut other = cow(game, 44, Vec3::new(4.5, 64.0, 5.0));
+        other.extra.leash = Some(Holder::Mob(42));
+        game.mobs[0].extra.leash = None;
+        game.mobs.push(other);
+        game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+        game.forced_hit = None;
+        game.crosshair.invalidate_block();
+        game.inventory[game.selected] = Some(ItemStack::new("minecraft:shears", 1));
+        game.remote_use(mod_api::InteractionAttempt::Press);
+        assert_eq!(clicks(&sent(&mut reader)), [main]);
+    });
+}
+
+/// The player holding a foal's lead unties it with wheat in the hand: the foal is not fed, so the
+/// client draws no growth particle.
+#[test]
+#[ignore = "daily"]
+fn untying_a_foal_with_wheat_draws_no_growth_particle() {
+    use horizon_client::mobs::leash::Holder;
+    with_client_game(|game| {
+        let (_reader, _server) = scene(game);
+        game.pitch = 40.0;
+        let kind = game.res.mob_types().get("minecraft:horse").unwrap().clone();
+        for (leash, drawn) in [(None, 1), (Some(Holder::Player), 0)] {
+            let mut foal = Mob::new(42, kind.clone(), Vec3::new(0.5, 64.0, 2.0), 0.0);
+            foal.extra.age = -24_000;
+            foal.extra.leash = leash;
+            game.mobs.clear();
+            game.mobs.push(foal);
+            game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+            game.forced_hit = None;
+            game.crosshair.invalidate_block();
+            game.inventory[game.selected] = Some(ItemStack::new("minecraft:wheat", 1));
+            game.particles.requested = Some(Vec::new());
+            game.remote_use(mod_api::InteractionAttempt::Press);
+            let particles = game.particles.requested.take().unwrap();
+            assert_eq!(particles.len(), drawn, "leash={leash:?}");
+        }
+    });
+}
+
 /// `Leashable.getLeashHolder` looks a delayed holder up again: a cow's lead that the server linked
 /// before this client had the boat hangs on the boat, and shears on the boat cut it.
 #[test]

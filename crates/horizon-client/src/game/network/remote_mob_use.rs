@@ -8,7 +8,9 @@ use horizon_client::actions::Action;
 use horizon_client::{
     first_person::Hand,
     mobs::{
-        Mob, Species, armadillo, equine, llama, nautilus, panda,
+        Mob, Species, armadillo, equine,
+        leash::{ClickAnswer, Holder},
+        llama, nautilus, panda,
         sheep_dye::{self, Answer},
         villager,
     },
@@ -37,15 +39,18 @@ impl Game<'_> {
         };
         let item = stack.map_or("", |s| &*s.item);
         let baby = m.is_baby();
-        // Mob.checkAndHandleImportantInteractions: a lead, a named name tag,
-        // any spawn egg (a client level answers SUCCESS_SERVER before
+        // Mob.checkAndHandleImportantInteractions: a named name tag, any spawn
+        // egg (a client level answers SUCCESS_SERVER before
         // `spawnOffspringFromSpawnEgg` reads the egg's type on the server).
-        if item == "minecraft:lead"
-            || item == "minecraft:name_tag" && stack.is_some_and(|s| s.custom_name().is_some())
+        if item == "minecraft:name_tag" && stack.is_some_and(|s| s.custom_name().is_some())
             || stack.is_some_and(|s| {
                 horizon_client::block_entity_item::is_spawn_egg(s, world_items!(self).get(&s.item))
             })
         {
+            return true;
+        }
+        // Entity.interact, before mobInteract.
+        if self.remote_mob_leash_answer(m, hand) != ClickAnswer::Pass {
             return true;
         }
         // Armadillo.mobInteract: a rolled-up armadillo fails before
@@ -245,6 +250,11 @@ impl Game<'_> {
             _ => false,
         }
     }
+    /// `Entity.interact`'s part of the answer, for `m`'s own lead and the leads that hang on it.
+    pub(in crate::game) fn remote_mob_leash_answer(&self, m: &Mob, hand: Hand) -> ClickAnswer {
+        self.remote_leash_click(Holder::Mob(m.id), m.extra.leash, hand)
+            .client_answer()
+    }
     /// [`nautilus::is_food`] with the loaded taming items.
     fn nautilus_food(&self, m: &Mob, item: &str) -> bool {
         let taming: Vec<String> = self
@@ -300,10 +310,13 @@ impl Game<'_> {
         if m.species() == Species::WanderingTrader && item == "minecraft:name_tag" {
             return stack.is_some_and(|s| s.custom_name().is_some());
         }
+        match self.remote_mob_leash_answer(m, hand) {
+            ClickAnswer::Success => return true,
+            ClickAnswer::Consume => return false,
+            ClickAnswer::Pass => {}
+        }
         if nautilus::is_nautilus(m.species()) && self.nautilus_food(m, item) {
-            // Entity.interact: the lead's holder unties it (SUCCESS) before mobInteract.
-            return m.extra.leash == Some(horizon_client::mobs::leash::Holder::Player)
-                || nautilus::food_swings(m, self.remote_shift_down());
+            return nautilus::food_swings(m, self.remote_shift_down());
         }
         let dist_sq = self
             .player
@@ -334,7 +347,7 @@ impl Game<'_> {
             Hand::Off => self.offhand.as_ref(),
         };
         let item = stack.map_or("", |s| &*s.item);
-        if !ages_on_food(m, item) {
+        if !ages_on_food(m, item) || self.remote_mob_leash_answer(m, hand) != ClickAnswer::Pass {
             return;
         }
         let id = m.id;
@@ -481,9 +494,8 @@ fn mob_swings(m: &Mob, item: &str, dist_sq: f64, sheep_consumes: bool) -> bool {
         Species::Panda if panda::is_on_back(m) => return true,
         Species::Panda if food => return false,
         // WanderingTrader.mobInteract: trading answers SUCCESS_SERVER, and so
-        // does a spawn egg (Mob.checkAndHandleImportantInteractions). A lead is
-        // CONSUME on the client (Entity.interact: a trader can't be leashed), so
-        // nothing swings; a named name tag is decided by the caller.
+        // does a spawn egg (Mob.checkAndHandleImportantInteractions). Leads and a
+        // named name tag are decided by the caller.
         Species::WanderingTrader if item != "minecraft:name_tag" => return false,
         // Cat.mobInteract: food tames an untamed cat, and heals a hurt
         // tame one: SUCCESS before Animal.mobInteract is reached.

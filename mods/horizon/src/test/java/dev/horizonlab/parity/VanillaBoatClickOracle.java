@@ -8,6 +8,7 @@ import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.world.*;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.animal.nautilus.Nautilus;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.boat.*;
@@ -17,7 +18,7 @@ import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** A client's `AbstractBoat.interact` and `AbstractChestBoat.interact`; who holds the lead, what hangs on the boat and its room are fixture boundaries. */
+/** A client's `AbstractBoat.interact`, `AbstractChestBoat.interact` and, for a cow, `Mob.interact`; who holds the lead, what hangs on the entity and a boat's room are fixture boundaries. */
 public final class VanillaBoatClickOracle {
     static World world;
     static boolean sneaking, room, others;
@@ -39,6 +40,17 @@ public final class VanillaBoatClickOracle {
         @Override public Level level() { return world; }
         @Override public ItemStack getItemInHand(InteractionHand hand) { return held; }
         @Override public boolean isSecondaryUseActive() { return sneaking; }
+    }
+    static class Led extends Cow {
+        Led() { super(null, null); }
+        @Override public Level level() { return world; }
+        @Override public Vec3 position() { return Vec3.ZERO; }
+        @Override public boolean isAlive() { return true; }
+        @Override public int getAge() { return 0; }
+        @Override public Entity getLeashHolder() { return holder; }
+        @Override public boolean isLeashed() { return holder != null; }
+        @Override public void dropLeash() {}
+        @Override protected boolean canShearEquipment(Player player) { return false; }
     }
     /** Another boat, on a lead that the clicked one holds. */
     static class Tied extends Boat {
@@ -95,6 +107,15 @@ public final class VanillaBoatClickOracle {
                 var result = boat.interact(actor, InteractionHand.MAIN_HAND, Vec3.ZERO);
                 out.println((chest ? "chest_boat" : "boat")+" "+item+" holder="+held.getKey()+" holds="+holds+" sneaking="+shift
                     +" spinning="+spinning+" room="+space+" => "+answer(result));
+            }
+            for (var item : items) for (var held : holders.entrySet()) for (boolean holds : flags) for (boolean shift : flags) {
+                var cow = (Led) allocate.invoke(unsafe, Led.class);
+                holder = held.getValue(); others = holds; sneaking = shift;
+                tied.to = cow;
+                cow.setBoundingBox(new AABB(0, 0, 0, 1, 1, 1));
+                actor.held = new ItemStack(item, 2);
+                var result = cow.interact(actor, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                out.println("cow "+item+" holder="+held.getKey()+" holds="+holds+" sneaking="+shift+" => "+answer(result));
             }
         }
         System.exit(0);
