@@ -651,6 +651,11 @@ static EMERGENCY_SAVE: Mutex<Option<EmergencyHook>> = Mutex::new(None);
 const SAVE_NOT_STARTED: u8 = 0;
 const SAVE_RUNNING: u8 = 1;
 const SAVE_FINISHED: u8 = 2;
+/// Set once a worker thread has panicked: the job it ran will never answer.
+static WORKER_CRASHED: AtomicBool = AtomicBool::new(false);
+pub(crate) fn worker_crashed() -> bool {
+    WORKER_CRASHED.load(Ordering::Acquire)
+}
 // Taking the hook must not let a second crashing worker exit before the save finishes.
 static EMERGENCY_SAVE_STATE: AtomicU8 = AtomicU8::new(SAVE_NOT_STARTED);
 
@@ -989,6 +994,7 @@ pub fn install(home: PathBuf, side: &'static str) {
             deliver(&home, panic_report(info, side));
         } else if is_worker_thread(std::thread::current().name()) {
             deliver(&home, worker_panic_report(info, side));
+            WORKER_CRASHED.store(true, Ordering::Release);
             emergency_save();
             // The crash ends the game, as the relayed report does on vanilla's main thread.
             std::process::exit(101);

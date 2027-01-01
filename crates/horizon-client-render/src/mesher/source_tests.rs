@@ -143,9 +143,12 @@ fn make_tables(info: Vec<Info>, with_ao_table: bool) -> MeshTables {
 }
 
 pub(crate) fn fixture() -> (Scratch, Assets, RenderAssets, MeshTables, Biomes) {
+    // Two tests can read the same time: the count keeps their folders apart.
+    static FIXTURES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let path = std::env::temp_dir().join(format!(
-        "terrain-source-{}-{}",
+        "terrain-source-{}-{}-{}",
         std::process::id(),
+        FIXTURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

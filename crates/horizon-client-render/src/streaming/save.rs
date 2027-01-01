@@ -15,39 +15,86 @@ impl Streaming {
         let _ = self.shared.emergency.set(stop);
     }
     /// Abort unvisited background chunk generation, decoration, and meshing on world exit.
+    /// The proto chunks of a queued decoration, finishing or light view come back as they are.
+    /// `decorating`, `finishing` and `viewing` keep what a worker has started, and the jobs that
+    /// still run (`Job::runs_after_abort`): a save takes their results (`save_waits`).
     pub fn abort_generation(&mut self) {
-        self.shared
-            .aborted
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        if let Ok(mut queue) = self.shared.queue.lock() {
-            let saves: Vec<_> = std::mem::take(&mut queue.pending)
-                .into_vec()
-                .into_iter()
-                .filter(|item| matches!(item.job, Job::Save(..)))
-                .collect();
+        let mut dropped = Vec::new();
+        {
+            let mut queue = (self.shared.queue.lock()).unwrap_or_else(|e| e.into_inner());
+            // Under the lock: a job a worker took before this is run (`Jobs::run`).
+            self.shared
+                .aborted
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            let mut saves = Vec::new();
+            for item in std::mem::take(&mut queue.pending) {
+                if item.job.runs_after_abort() {
+                    saves.push(item);
+                } else {
+                    dropped.push(item.job);
+                }
+            }
             queue.pending = BinaryHeap::from(saves);
             queue.cancelled_meshes.clear();
+        }
+        for job in dropped {
+            self.take_back(job);
         }
         self.generating.clear();
         self.failed.clear();
         self.generation_scan.invalidate();
-        self.decorating = 0;
         self.decorating_finals.clear();
-        self.finishing.clear();
         self.decorated_scan.dirty = true;
         self.ready.reset();
-        self.viewing.clear();
         self.waiting.clear();
         self.edge_since = None;
         self.meshing.clear();
         // `lighting` stays: a save must know whose light is out of date (`owed_light`).
         self.jobs.notify_all();
     }
+    /// Undoes the checkout of a job no worker will run. One whose column was adopted since
+    /// (`adopt_columns`) has nothing to come back to.
+    fn take_back(&mut self, job: Job) {
+        match job {
+            Job::Decorate(x, z, region, finals) => {
+                self.decorating -= 1;
+                for (i, proto) in (*region).into_iter().enumerate() {
+                    // A final chunk's slot holds no proto chunk.
+                    if finals.iter().all(|(f, _)| *f != i) {
+                        let key = self.stored(x + (i % 3) as i32 - 1, z + (i / 3) as i32 - 1);
+                        self.return_proto(key, proto);
+                    }
+                }
+            }
+            // Only one no other streamer can have saved since: a shared one still runs.
+            Job::Finish(proto, key, ..) => {
+                if self.finishing.remove(&key) {
+                    self.protos.insert(key, Some(proto));
+                    // `update` took the mark, and nothing else would save it.
+                    self.written.insert(key);
+                }
+            }
+            Job::LightView(x, z, proto) => {
+                self.viewing.remove(&(x, z));
+                self.return_proto((x, z), proto);
+            }
+            _ => {}
+        }
+    }
+    /// Puts a proto chunk back where its checkout left room for it.
+    fn return_proto(&mut self, key: (i32, i32), proto: Proto) {
+        if let Some(slot @ None) = self.protos.get_mut(&key) {
+            *slot = Some(proto);
+        }
+    }
     /// `abort_generation` for a process that ends before its world opened: a
     /// generation job that is running may never return, so dropping this does
     /// not wait for one either. Saves in flight are still waited for.
     pub fn abandon_generation(&mut self) {
         self.abort_generation();
+        self.decorating = 0;
+        self.finishing.clear();
+        self.viewing.clear();
         self.jobs.leave_running();
     }
     /// `abort_generation` for a crash stop: a worker that panicked cannot
@@ -118,9 +165,6 @@ impl Streaming {
         }
     }
 
-    /// Whether a save has to wait for more: the jobs out, unless a crash stop
-    /// gave up on them, and the decoration, finishing and light-view work in
-    /// flight, unless generation was aborted at all.
     /// Whether a crash stop (a dead worker, or the panic hook's emergency
     /// signal) gave up on the work still out.
     pub(super) fn crash_stopping(&self) -> bool {
@@ -133,9 +177,11 @@ impl Streaming {
                 .is_some_and(|e| e.load(Ordering::Relaxed))
     }
 
+    /// Whether a save has to wait for more: the jobs out, and the decoration, finishing and
+    /// light-view work in flight, unless a crash stop gave up on them. After an abort only
+    /// started jobs are counted there, and those that still run.
     pub(super) fn save_waits(&self) -> bool {
         use std::sync::atomic::Ordering;
-        let aborted = self.shared.aborted.load(Ordering::Relaxed);
         let crashed = self.shared.crashed.load(Ordering::Acquire);
         let emergency = self
             .shared
@@ -143,9 +189,10 @@ impl Streaming {
             .get()
             .is_some_and(|e| e.load(Ordering::Relaxed));
         (!crashed && !emergency && self.saving > 0)
-            || (!aborted
-                && !emergency
-                && (self.decorating > 0 || !self.finishing.is_empty() || !self.viewing.is_empty()))
+            // A worker that panicked never sends its result, and the process waits for this save.
+            || ((self.decorating > 0 || !self.finishing.is_empty() || !self.viewing.is_empty())
+                && !self.crash_stopping()
+                && !crate::crash::worker_crashed())
     }
 
     /// The lit columns whose light is behind their blocks: a relight of theirs is queued or

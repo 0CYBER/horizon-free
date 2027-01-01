@@ -515,8 +515,13 @@ impl Streaming {
             self.finds_every_finishable(world),
             "a chunk that can be finished was not looked at"
         );
-        // Finalize chunks whose neighbourhood is decorated.
-        if !self.protos.is_empty() {
+        // Finalize chunks whose neighbourhood is decorated. Not after `abort_generation`, nor
+        // decorate below: no worker would run the job, and its proto chunks would miss the save.
+        let aborted = self
+            .shared
+            .aborted
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if !aborted && !self.protos.is_empty() {
             let mut finalize = std::mem::take(&mut self.finalize_scratch);
             finalize.clear();
             {
@@ -595,6 +600,7 @@ impl Streaming {
                 .collect()
         });
         if self.decorates
+            && !aborted
             && self.decorating < workers * 2 * scale
             && !self.protos.is_empty()
             && (needed.is_some() || self.decoration_order.settled(&self.alias))

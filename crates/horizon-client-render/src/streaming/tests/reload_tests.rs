@@ -579,6 +579,16 @@ fn block_column_job(entered: &(Mutex<bool>, Condvar), release: &(Mutex<bool>, Co
     }
 }
 
+/// Marks generation aborted without draining the queue, so that what is queued next is still
+/// there for `abort_generation`. A worker that chose this streamer for a job another one took may
+/// yet take one more, and drops it: each gets an empty job, which goes first.
+fn hold_queued_jobs(streaming: &mut Streaming) {
+    streaming.shared.aborted.store(true, Ordering::SeqCst);
+    for _ in 0..horizon_threads::jobs::pool().threads() {
+        streaming.submit(None, 0, Job::Free(Vec::new()));
+    }
+}
+
 fn isolate_column_job(
     streaming: &mut Streaming,
     world: &mut World,
@@ -963,4 +973,357 @@ fn decorated_mark_of_a_column_that_left_the_world_is_dropped_on_the_next_update(
     world.chunks.remove(&(40, 40));
     let _ = streaming.update(&mut world);
     assert!(!streaming.decorated.contains(&(40, 40)));
+}
+
+/// A world can close with one decoration's result not taken yet, another running and a third
+/// queued, and what earlier ones wrote sits in the proto chunks those hold. The save takes the
+/// results of the two that started, and the third's proto chunks as they are. A crash stop and an
+/// abandoned load wait for nothing.
+#[test]
+fn a_save_after_abort_has_the_proto_chunks_decorations_held() {
+    type Writes = ((i32, i32), Vec<(i32, i32)>);
+    struct Decorating {
+        entered: Arc<(Mutex<bool>, Condvar)>,
+        release: Arc<(Mutex<bool>, Condvar)>,
+    }
+    impl ChunkGenerator for Decorating {
+        type Worker = ();
+        fn worker(&self) {}
+        fn proto(&self, _: &mut (), x: i32, z: i32) -> Proto {
+            Box::new(((x, z), Vec::<(i32, i32)>::new()))
+        }
+        fn decorate(&self, _: &mut (), region: &mut [Proto; 9]) {
+            let at = region[4].downcast_ref::<Writes>().unwrap().0;
+            if at == (2, 0) {
+                block_column_job(&self.entered, &self.release);
+            }
+            for proto in region {
+                proto.downcast_mut::<Writes>().unwrap().1.push(at);
+            }
+        }
+        fn finish(&self, _: Proto) -> Chunk {
+            unreachable!()
+        }
+    }
+    /// A decoration of `centre` on its way, as `update` sends one out. `earlier` wrote into its
+    /// western column.
+    fn send_out(streaming: &mut Streaming, centre: (i32, i32), earlier: (i32, i32)) {
+        let region: [Proto; 9] = std::array::from_fn(|i| {
+            let key = (centre.0 + i as i32 % 3 - 1, i as i32 / 3 - 1);
+            let mut writes = Vec::new();
+            if i % 3 == 0 {
+                writes.push(earlier);
+                streaming.written.insert(key);
+            }
+            streaming.protos.insert(key, None);
+            Box::new((key, writes)) as Proto
+        });
+        streaming.decorating += 1;
+        let job = Job::Decorate(centre.0, centre.1, Box::new(region), Vec::new());
+        streaming.submit(Some(centre), 1, job);
+    }
+    horizon_threads::jobs::configure(3);
+    let (_scratch, context) = worker_fixture();
+    for stop in ["close", "crash", "abandon"] {
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let generator = Arc::new(Decorating {
+            entered: entered.clone(),
+            release: release.clone(),
+        });
+        let mut streaming = Streaming::new(generator, context.clone(), 2);
+        let release_guard = ReleaseGuard {
+            release: release.clone(),
+        };
+        let mut world = World::new(BlockStateId(0), 0);
+
+        // One whose result waits to be taken, then one that a worker is still running.
+        send_out(&mut streaming, (8, 0), (6, 0));
+        let started = std::time::Instant::now();
+        while !streaming.shared.done.has_pending() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            std::thread::yield_now();
+        }
+        send_out(&mut streaming, (2, 0), (0, 0));
+        let (lock, cvar) = &*entered;
+        let (running, _) = cvar
+            .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(10), |on| !*on)
+            .unwrap();
+        assert!(*running);
+        drop(running);
+        // No worker takes a decoration from now on: the third stays queued.
+        hold_queued_jobs(&mut streaming);
+        send_out(&mut streaming, (5, 0), (3, 0));
+
+        match stop {
+            "close" => streaming.abort_generation(),
+            "crash" => streaming.abort_generation_for_a_crash(),
+            _ => streaming.abandon_generation(),
+        }
+        // Dropping and closing both abort: a second time must change nothing.
+        streaming.abort_generation();
+        // After a crash or an abandoned load nothing releases the running one.
+        let releasing = (stop == "close").then(|| {
+            let release = release.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                ReleaseGuard { release }.release();
+            })
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let SaveStep::Protos(saved) = streaming.prepare_save(&mut world, true, deadline) else {
+            panic!("no proto chunks to save")
+        };
+        assert!(std::time::Instant::now() < deadline, "{stop}");
+        assert!(!streaming.decorated.contains(&(5, 0)));
+        let Some(releasing) = releasing else {
+            release_guard.release();
+            continue;
+        };
+        releasing.join().unwrap();
+
+        let saved: std::collections::BTreeMap<_, _> = saved
+            .into_iter()
+            .map(|save| (save.pos, save.proto.downcast::<Writes>().unwrap().1))
+            .collect();
+        let mut expected = std::collections::BTreeMap::new();
+        for z in -1..=1 {
+            // The running one and the finished one.
+            expected.insert((1, z), vec![(0, 0), (2, 0)]);
+            expected.extend([((2, z), vec![(2, 0)]), ((3, z), vec![(2, 0)])]);
+            expected.insert((7, z), vec![(6, 0), (8, 0)]);
+            expected.extend([((8, z), vec![(8, 0)]), ((9, z), vec![(8, 0)])]);
+            // The queued one never ran: what was written before it comes back as it was.
+            expected.insert((4, z), vec![(3, 0)]);
+        }
+        assert_eq!(saved, expected);
+        assert!(streaming.decorated.contains(&(2, 0)));
+        assert!(streaming.decorated.contains(&(8, 0)));
+        assert_eq!(streaming.decorating, 0);
+    }
+}
+
+/// Columns being finished, checked and read for light as a world closes, whether their job is
+/// queued, running or its result not taken yet: the save ends up holding every one. A crash stop
+/// and an abandoned load wait for none.
+#[test]
+fn a_save_after_abort_has_the_columns_other_jobs_held() {
+    type Marked = ((i32, i32), u32);
+    struct Holding {
+        entered: Arc<(Mutex<bool>, Condvar)>,
+        release: Arc<(Mutex<bool>, Condvar)>,
+    }
+    impl ChunkGenerator for Holding {
+        type Worker = ();
+        fn worker(&self) {}
+        fn proto(&self, _: &mut (), x: i32, z: i32) -> Proto {
+            Box::new(((x, z), 0_u32))
+        }
+        fn finish(&self, proto: Proto) -> Chunk {
+            let (at, mark) = *proto.downcast::<Marked>().unwrap();
+            if at == (0, 0) {
+                block_column_job(&self.entered, &self.release);
+            }
+            marked(at, mark)
+        }
+        fn light_view(&self, proto: &Proto) -> Option<Chunk> {
+            if proto.downcast_ref::<Marked>().unwrap().0 == (0, 0) {
+                block_column_job(&self.entered, &self.release);
+            }
+            None
+        }
+    }
+    fn marked((x, z): (i32, i32), mark: u32) -> Chunk {
+        let mut chunk = Chunk::empty(x, z);
+        chunk.set(0, 64, 0, mark);
+        chunk.generated = true;
+        chunk.fresh = true;
+        chunk
+    }
+    fn finish(streaming: &mut Streaming, at: (i32, i32), mark: u32, shared: bool) {
+        streaming.finishing.insert(at);
+        let read = streaming.read_under(at.0, at.1);
+        let job = Job::Finish(Box::new((at, mark)), at, read, shared);
+        streaming.submit(Some(at), 0, job);
+    }
+    fn view(streaming: &mut Streaming, at: (i32, i32), mark: u32) {
+        streaming.protos.insert(at, None);
+        streaming.written.insert(at);
+        streaming.viewing.insert(at);
+        let job = Job::LightView(at.0, at.1, Box::new((at, mark)));
+        streaming.submit(Some(at), 0, job);
+    }
+    horizon_threads::jobs::configure(3);
+    let (_scratch, context) = worker_fixture();
+    for running in ["finish", "view"] {
+        for stop in ["close", "crash", "abandon"] {
+            let entered = Arc::new((Mutex::new(false), Condvar::new()));
+            let release = Arc::new((Mutex::new(false), Condvar::new()));
+            let generator = Arc::new(Holding {
+                entered: entered.clone(),
+                release: release.clone(),
+            });
+            let mut streaming = Streaming::new(generator, context.clone(), 2);
+            streaming.mesh = false;
+            streaming.radius = -1;
+            streaming.center = (1000, 1000);
+            let release_guard = ReleaseGuard {
+                release: release.clone(),
+            };
+            let mut world = World::new(BlockStateId(0), 0);
+
+            // Results waiting to be taken, then a job a worker is still running.
+            finish(&mut streaming, (4, 0), 4, false);
+            view(&mut streaming, (6, 0), 6);
+            let started = std::time::Instant::now();
+            while streaming.shared.done.done.lock().unwrap().len() < 2 {
+                assert!(started.elapsed() < Duration::from_secs(10));
+                std::thread::yield_now();
+            }
+            if running == "finish" {
+                finish(&mut streaming, (0, 0), 1, false);
+            } else {
+                view(&mut streaming, (0, 0), 1);
+            }
+            let (lock, cvar) = &*entered;
+            let (on, _) = cvar
+                .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(10), |on| !*on)
+                .unwrap();
+            assert!(*on);
+            drop(on);
+            // A result whose column changed hands: the save that takes it asks for a check.
+            streaming.finishing.insert((20, 0));
+            let late = Done::Generated(marked((20, 0), 20), Some(0));
+            streaming.shared.done.send(late);
+            // No worker takes these before the abort, which drains them. Nothing that still runs
+            // after one is queued with them, or the worker it wakes could drop them instead.
+            hold_queued_jobs(&mut streaming);
+            finish(&mut streaming, (8, 0), 8, false);
+            view(&mut streaming, (10, 0), 10);
+            streaming.abort_generation();
+            // These run whether a worker takes them before or after the next abort.
+            finish(&mut streaming, (12, 0), 12, true);
+            streaming.finishing.insert((16, 0));
+            let read = streaming.read_under(16, 0);
+            streaming.submit(Some((16, 0)), 0, Job::Recheck(marked((16, 0), 16), read));
+
+            match stop {
+                "close" => streaming.abort_generation(),
+                "crash" => streaming.abort_generation_for_a_crash(),
+                _ => streaming.abandon_generation(),
+            }
+            streaming.abort_generation();
+            let releasing = (stop == "close").then(|| {
+                let release = release.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    ReleaseGuard { release }.release();
+                })
+            });
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let mut full = std::collections::BTreeMap::new();
+            let protos = loop {
+                match streaming.prepare_save(&mut world, true, deadline) {
+                    SaveStep::Full(chunk) => {
+                        full.insert(chunk.x, chunk.get(0, 64, 0));
+                    }
+                    SaveStep::Protos(protos) => break protos,
+                    SaveStep::Pending => unreachable!(),
+                }
+            };
+            assert!(std::time::Instant::now() < deadline, "{running} {stop}");
+            let Some(releasing) = releasing else {
+                release_guard.release();
+                continue;
+            };
+            releasing.join().unwrap();
+
+            let protos: std::collections::BTreeMap<_, _> = protos
+                .into_iter()
+                .map(|save| (save.pos.0, save.proto.downcast::<Marked>().unwrap().1))
+                .collect();
+            let mut expected_full = std::collections::BTreeMap::from([
+                // Not taken yet, shared, queued to be checked, checked during the save.
+                (4, 4),
+                (12, 12),
+                (16, 16),
+                (20, 20),
+            ]);
+            // The queued column to finish and the ones read for light stay proto chunks.
+            let mut expected_protos = std::collections::BTreeMap::from([(6, 6), (8, 8), (10, 10)]);
+            if running == "finish" {
+                expected_full.insert(0, 1);
+            } else {
+                expected_protos.insert(0, 1);
+            }
+            assert_eq!(
+                (full, protos),
+                (expected_full, expected_protos),
+                "{running}"
+            );
+            assert!(streaming.finishing.is_empty() && streaming.viewing.is_empty());
+        }
+    }
+}
+
+/// After an abort no worker runs a new decoration, finishing or light view, so nothing hands one
+/// a proto chunk: the save still holds them all.
+#[test]
+fn nothing_takes_a_proto_chunk_after_an_abort() {
+    struct Plain;
+    impl ChunkGenerator for Plain {
+        type Worker = ();
+        fn worker(&self) {}
+        fn decorates(&self) -> bool {
+            true
+        }
+        fn proto(&self, _: &mut (), x: i32, z: i32) -> Proto {
+            Box::new((x, z))
+        }
+        fn finish(&self, _: Proto) -> Chunk {
+            unreachable!()
+        }
+    }
+    horizon_threads::jobs::configure(3);
+    let (_scratch, context) = worker_fixture();
+    for stage in ["decorate", "finish", "light"] {
+        let mut streaming = Streaming::new(Arc::new(Plain), context.clone(), 2);
+        streaming.mesh = false;
+        streaming.radius = 1;
+        let mut world = World::new(BlockStateId(0), 0);
+        for z in -3..=3 {
+            for x in -3..=3 {
+                streaming.protos.insert((x, z), Some(Box::new((x, z))));
+                streaming.written.insert((x, z));
+                if stage != "decorate" {
+                    streaming.decorated.insert((x, z));
+                }
+            }
+        }
+        streaming.abort_generation();
+        if stage == "light" {
+            streaming.radius = -1;
+            streaming.center = (1000, 1000);
+            for (x, z) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0)] {
+                streaming.protos.remove(&(x, z));
+                world.chunks.insert((x, z), Arc::new(Chunk::empty(x, z)));
+            }
+            assert!(streaming.light_region::<3>(&world, 0, 0).is_none());
+        } else {
+            for _ in 0..4 {
+                let _ = streaming.update(&mut world);
+            }
+        }
+        assert_eq!(streaming.decorating, 0, "{stage}");
+        assert!(streaming.finishing.is_empty() && streaming.viewing.is_empty());
+        let held = streaming.protos.len();
+        let started = std::time::Instant::now();
+        let deadline = started + Duration::from_secs(5);
+        let SaveStep::Protos(saved) = streaming.prepare_save(&mut world, true, deadline) else {
+            panic!("no proto chunks to save")
+        };
+        assert!(std::time::Instant::now() < deadline, "{stage}");
+        assert_eq!(saved.len(), held, "{stage}");
+        assert!(held >= 44, "{stage}");
+    }
 }
