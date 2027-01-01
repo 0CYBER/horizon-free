@@ -2398,6 +2398,14 @@ fn install_planned<G>(
             }
         }
     }
+    // Turned on or not: a switched-off native file replaced by another kind ends its build too.
+    let native = |entry: &installed::Entry| {
+        Path::new(&entry.file).starts_with(crate::native_mods::INSTALLED)
+    };
+    let was_native: Vec<String> = (planner.steps.iter())
+        .map(|step| step.project.id.clone())
+        .filter(|id| installed.find(SourceId::Horizon, id).is_some_and(native))
+        .collect();
     let steps: Vec<StagedStep<'_>> = planner
         .steps
         .into_iter()
@@ -2414,7 +2422,8 @@ fn install_planned<G>(
                 .map(PathBuf::as_path),
         })
         .collect();
-    install_staged(
+    let had_native = !crate::native_status::enabled_now(home).is_empty();
+    let done = install_staged(
         index,
         files,
         &steps,
@@ -2422,7 +2431,20 @@ fn install_planned<G>(
         |_, _| Ok(Some(true)),
         before_publish,
         progress,
-    )
+    )?;
+    // The last native mod can have become WebAssembly or content. The files are in place
+    // either way, and until the pin goes the build is left unused at launch.
+    let left_native = !was_native.is_empty()
+        && installed::Installed::load(home).is_ok_and(|now| {
+            (was_native.iter())
+                .any(|id| (now.find(SourceId::Horizon, id)).is_some_and(|e| !native(e)))
+        });
+    if had_native || left_native {
+        if let Err(e) = crate::instances::release_native_pins(home) {
+            eprintln!("{}: {e}", home.display());
+        }
+    }
+    Ok(done)
 }
 
 /// Downloads the newest version of the registry's data pack `project` into `folder`, checked
@@ -2957,6 +2979,9 @@ fn install_staged_with_jars<G>(
         let stale = old
             .as_ref()
             .and_then(|old| stale_entry(home, old, native, &relative));
+        // A native mod whose project is WebAssembly or content now: it loses access, so the
+        // update replaces it. The other way adds native code and stays refused.
+        let mut leaves_native = false;
         if let Some(old) = &old {
             let mut different = old.kind != project.kind;
             let path = home.join(&old.file);
@@ -2969,7 +2994,10 @@ fn install_staged_with_jars<G>(
                 };
                 index::inspect(&kind, &path)
                     .map_err(|e| format!("Cannot inspect installed {}: {e}", p.name))?;
-                different = installed_native != native;
+                leaves_native = installed_native
+                    && !native
+                    && Path::new(&old.file).starts_with(crate::native_mods::INSTALLED);
+                different = installed_native != native && !leaves_native;
             }
             if different {
                 return Err(format!(
@@ -3005,7 +3033,10 @@ fn install_staged_with_jars<G>(
             done.push(old);
             continue;
         }
-        if let Some(old) = old.as_ref().filter(|_| native && stale.is_none()) {
+        if let Some(old) = old
+            .as_ref()
+            .filter(|_| (native || leaves_native) && stale.is_none())
+        {
             if changed_by_hand(home, old) {
                 return Err(trf(
                     "{mod}'s file was changed by hand, so it is kept. Remove the mod first to install another version.",
@@ -3094,7 +3125,7 @@ fn install_staged_with_jars<G>(
         {
             old_jars.extend(crate::jars::listed_in_package(&home.join(&old_entry.file)));
         }
-        if let (Some(Stale::Retired), Some(old_entry)) = (stale, &old) {
+        if let (true, Some(old_entry)) = (leaves_native || stale == Some(Stale::Retired), &old) {
             check_retired(home, old_entry, list.entries.iter().filter(|e| !ours(e)))?;
         }
         let entry = installed::Entry {

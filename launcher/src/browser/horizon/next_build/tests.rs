@@ -594,6 +594,40 @@ fn a_native_build_gets_the_new_versions_before_the_game_folder_does() {
     });
 }
 
+#[test]
+fn a_native_mod_that_became_wasm_is_left_out_of_the_native_build() {
+    use super::super::fit::tests::{native, on_build};
+    let dir = tempfile::tempdir().unwrap();
+    let older = native(dir.path(), "1.0.0", "old");
+    // The registry now lists only the WebAssembly release; the native ones are archived.
+    let index = registry_of(dir.path(), false, [("2.0.0", NEW)]);
+    let home = dir.path().join("profile");
+    fs::create_dir_all(&home).unwrap();
+    on_build(dir.path(), "old", || {
+        let p = &older.projects[0];
+        install_version(&older, &Files::LOCAL, p, &p.versions[0], &home, &|_, _| {}).unwrap();
+    });
+    let load = || {
+        Ok(Loaded {
+            index: std::sync::Arc::new(index.clone()),
+            files: Files::LOCAL,
+            at: std::time::Instant::now(),
+        })
+    };
+    on_build(dir.path(), "new", || {
+        let mods = check_from(&home, true, false, load).unwrap();
+        assert_eq!(mods.fitting[0].to, "2.0.0");
+        let out = tempfile::tempdir().unwrap();
+        native_after_from(&home, true, &mods, &load, out.path(), &|| Ok(())).unwrap();
+        let native = out.path().join(crate::native_mods::INSTALLED);
+        assert!(!native.join("coords_hud.hmod").exists());
+        let wasm = out
+            .path()
+            .join(horizon_platform::mod_package::mod_list::DIR);
+        assert!(wasm.join("coords_hud.hmod").is_file());
+    });
+}
+
 /// A library a new version needs can be installed already and only be turned off: the build takes
 /// that file, turned on.
 #[test]

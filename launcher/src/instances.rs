@@ -198,6 +198,10 @@ pub struct Held {
     /// This instance's native build and the preceding update to rebuild on if startup fails.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_native: Option<(String, String)>,
+    /// The native build pinned for an instance that followed its channel. Only such a pin ends
+    /// with the instance following again: any other can be the player's choice of version.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_follows: Option<String>,
     /// The build it plays meanwhile, even if it needs to be downloaded again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on: Option<String>,
@@ -218,6 +222,7 @@ fn saved_held<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Held,
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(Held {
         previous_native: serde_json::from_value(value["previous_native"].clone()).ok(),
+        native_follows: value["native_follows"].as_str().map(str::to_owned),
         on: value["on"].as_str().map(str::to_owned),
         stayed: value["stayed"].as_str().map(str::to_owned),
         without: serde_json::from_value(value["without"].clone()).unwrap_or_default(),
@@ -1599,6 +1604,38 @@ pub fn use_version_for(id: &str, tag: &str) -> Result<(), String> {
     }
 }
 
+/// Ends the native build pin of every instance of game folder `home`, which has no native mod
+/// turned on any more. Each keeps playing the build its native one was made from, so no world is
+/// opened by another: one that followed its channel follows it again, held there until the mods
+/// are checked against a newer build, and any other stays pinned to it.
+pub fn release_native_pins(home: &Path) -> Result<(), String> {
+    if !crate::native_status::enabled_now(home).is_empty() {
+        return Ok(());
+    }
+    let installed = backend::installed_checked()?;
+    for instance in list().into_iter().filter(|i| i.home == home) {
+        let Some(pin) = instance.version else {
+            continue;
+        };
+        let Some(base) = crate::native_mods::checked_about(&pin)?.map(|about| about.base) else {
+            continue;
+        };
+        if !installed.contains(&base) {
+            continue;
+        }
+        edit_id(&instance.id, |meta| {
+            if meta.version.as_ref() == Some(&pin) {
+                let follows = meta.held.native_follows.take() == meta.version;
+                meta.held.previous_native = None;
+                meta.held.stayed = None;
+                meta.held.on = follows.then(|| base.clone());
+                meta.version = (!follows).then(|| base.clone());
+            }
+        })?;
+    }
+    Ok(())
+}
+
 /// The instance that started a manual download. Recreated folders have their own identity.
 pub struct ManualInstallTarget {
     id: String,
@@ -1706,11 +1743,13 @@ fn use_version_in(
     }
     let pin = version_pin(tag, &installed, settings.selected.as_deref());
     // A finished download leaves the question of the mods open; picking the build answers it.
-    let picked = target.is_none() && instance.held.on.is_some();
+    let picked =
+        target.is_none() && (instance.held.on.is_some() || instance.held.native_follows.is_some());
     if instance.version != pin || picked {
         let meta = store.instances.entry(instance.id.clone()).or_default();
         meta.version = pin;
         meta.held.on = None;
+        meta.held.native_follows = None;
         store.save(&data)?;
     }
     Ok(true)
@@ -1973,6 +2012,7 @@ pub fn create_with_installation(
         |meta| {
             validate_new_pin(pin.as_deref(), downloading)?;
             meta.version = pin;
+            meta.held.native_follows = None;
             Ok(())
         },
     )
@@ -2255,6 +2295,7 @@ pub fn pin_installed_version(query: &str, pin: Option<&str>) -> Result<Instance,
                     backend::resolve_version(Some(tag))
                 })
                 .transpose()?;
+            meta.held.native_follows = None;
             Ok(())
         },
     )

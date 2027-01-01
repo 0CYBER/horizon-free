@@ -482,6 +482,7 @@ impl Pin<'_> {
                 existed,
                 std::mem::replace(&mut meta.version, version),
                 meta.held.on.take(),
+                meta.held.native_follows.take(),
             );
             step("picker pin")?;
             self.store.persist(&data)?;
@@ -492,11 +493,12 @@ impl Pin<'_> {
         if let Err(error) = result {
             // Undo writes in reverse order. A failure restoring the protected
             // store leaves the build in place: the pin may still be visible.
-            if let Some((existed, version, held)) = replaced {
+            if let Some((existed, version, held, follows)) = replaced {
                 if existed {
                     let meta = self.store.instances.get_mut(self.id).unwrap();
                     meta.version = version;
                     meta.held.on = held;
+                    meta.held.native_follows = follows;
                 } else {
                     self.store.instances.remove(self.id);
                 }
