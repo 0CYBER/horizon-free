@@ -2,7 +2,7 @@
 //! state, priorities and joint, with the Generate button and its levels.
 use super::{
     Game,
-    block_editor::{Editor, Item, Outcome, Pos, cycle, footer_action, on_off},
+    block_editor::{Cycling, Editor, Item, Narration, Outcome, Pos, cycle, footer_action, on_off},
 };
 use horizon_client::{
     containers::BlockEntity,
@@ -111,6 +111,39 @@ impl JigsawEditor {
 impl Editor for JigsawEditor {
     fn edits(&mut self) -> &mut [EditBox] {
         &mut self.edits
+    }
+
+    fn narration(&self) -> Narration {
+        Narration {
+            title: "",
+            edits: &[
+                "jigsaw_block.pool",
+                "jigsaw_block.name",
+                "jigsaw_block.target",
+                "jigsaw_block.final_state",
+                "jigsaw_block.selection_priority",
+                "jigsaw_block.placement_priority",
+            ],
+            edits_first: true,
+            buttons: &[JOINT, LEVELS, KEEP_JIGSAWS, GENERATE, DONE, CANCEL],
+        }
+    }
+
+    fn cycling(&self, _entity: &BlockEntity, id: u8, _alt: bool) -> Option<Cycling> {
+        let tr = |key: &str| Text::translate(key, &[]);
+        match id {
+            JOINT => {
+                let next = cycle(&JointType::ALL, self.joint, 1);
+                let values = [self.joint, next].map(|joint| tr(&joint.label_key()));
+                let [value, next] = values;
+                Some([tr("jigsaw_block.joint_label"), value, next])
+            }
+            KEEP_JIGSAWS => {
+                let on = self.keep_jigsaws;
+                Some([tr("jigsaw_block.keep_jigsaws"), on_off(on), on_off(!on)])
+            }
+            _ => None,
+        }
     }
 
     /// `JigsawBlockEditScreen` gives its two priority boxes their explanation;

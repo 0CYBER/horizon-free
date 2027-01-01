@@ -2,7 +2,7 @@
 //! rotation and entity handling, and the reset, save and run actions.
 use super::{
     Game,
-    block_editor::{Editor, Item, Outcome, Pos, cycle, footer_action, on_off},
+    block_editor::{Cycling, Editor, Item, Narration, Outcome, Pos, cycle, footer_action, on_off},
 };
 use horizon_client::{
     containers::BlockEntity,
@@ -142,6 +142,36 @@ impl TestInstanceEditor {
 impl Editor for TestInstanceEditor {
     fn edits(&mut self) -> &mut [EditBox] {
         &mut self.edits
+    }
+
+    fn narration(&self) -> Narration {
+        Narration {
+            title: "block.minecraft.test_instance_block",
+            edits: &[
+                "test_instance_block.test_id",
+                "structure_block.size.x",
+                "structure_block.size.y",
+                "structure_block.size.z",
+            ],
+            edits_first: true,
+            buttons: &[],
+        }
+    }
+
+    fn cycling(&self, _entity: &BlockEntity, id: u8, _alt: bool) -> Option<Cycling> {
+        let tr = |key: &str| Text::translate(key, &[]);
+        match id {
+            ROTATION => {
+                let next = cycle(&Rotation::ALL, self.rotation, 1);
+                let [value, next] = [self.rotation, next].map(rotation_display);
+                Some([tr("test_instance_block.rotation"), value, next])
+            }
+            ENTITIES => {
+                let on = self.include_entities;
+                Some([tr("test_instance_block.entities"), on_off(on), on_off(!on)])
+            }
+            _ => None,
+        }
     }
 
     fn items(&self, _entity: &BlockEntity, w: f32, _h: f32) -> Vec<Item> {

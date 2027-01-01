@@ -3,7 +3,8 @@
 use super::{
     Game,
     block_editor::{
-        Editor, Item, Outcome, Pos, cycle, footer_action, on_off, valid_character_for_name,
+        Cycling, Editor, Item, Narration, Outcome, Pos, cycle, footer_action, on_off,
+        valid_character_for_name,
     },
 };
 use horizon_client::{
@@ -130,6 +131,8 @@ impl StructureEditor {
     }
 }
 
+const MIRRORS: [Mirror; 3] = [Mirror::None, Mirror::LeftRight, Mirror::FrontBack];
+
 fn mirror_key(mirror: Mirror) -> &'static str {
     match mirror {
         Mirror::None => "mirror.none",
@@ -141,6 +144,71 @@ fn mirror_key(mirror: Mirror) -> &'static str {
 impl Editor for StructureEditor {
     fn edits(&mut self) -> &mut [EditBox] {
         &mut self.edits
+    }
+
+    fn narration(&self) -> Narration {
+        Narration {
+            title: "block.minecraft.structure_block",
+            edits: &[
+                "structure_block.structure_name",
+                "structure_block.position.x",
+                "structure_block.position.y",
+                "structure_block.position.z",
+                "structure_block.size.x",
+                "structure_block.size.y",
+                "structure_block.size.z",
+                "structure_block.integrity.integrity",
+                "structure_block.integrity.seed",
+                "structure_block.custom_data",
+            ],
+            edits_first: false,
+            buttons: &[
+                DONE,
+                CANCEL,
+                SAVE,
+                LOAD,
+                MODE,
+                DETECT,
+                ENTITIES,
+                STRICT,
+                MIRROR,
+                SHOW_AIR,
+                SHOW_BOX,
+                ROTATION,
+                ROTATION + 1,
+                ROTATION + 2,
+                ROTATION + 3,
+            ],
+        }
+    }
+
+    fn cycling(&self, entity: &BlockEntity, id: u8, alt: bool) -> Option<Cycling> {
+        let BlockEntity::StructureBlock(b) = entity else {
+            return None;
+        };
+        let tr = |key: &str| Text::translate(key, &[]);
+        let toggle = |key: &str, on: bool| Some([tr(key), on_off(on), on_off(!on)]);
+        match id {
+            MODE => {
+                let next = if alt {
+                    cycle(&StructureMode::ALL, b.mode, 1)
+                } else {
+                    cycle(&DEFAULT_MODES, b.mode, 1)
+                };
+                let name = Text::literal("MODE");
+                Some([name, tr(&b.mode.label_key()), tr(&next.label_key())])
+            }
+            MIRROR => {
+                let next = cycle(&MIRRORS, b.mirror, 1);
+                let name = Text::literal("MIRROR");
+                Some([name, tr(mirror_key(b.mirror)), tr(mirror_key(next))])
+            }
+            ENTITIES => toggle("structure_block.include_entities", !b.ignore_entities),
+            STRICT => toggle("structure_block.strict", b.strict),
+            SHOW_AIR => toggle("structure_block.show_air", b.show_air),
+            SHOW_BOX => toggle("structure_block.show_boundingbox", b.show_bounding_box),
+            _ => None,
+        }
     }
 
     fn items(&self, entity: &BlockEntity, w: f32, _h: f32) -> Vec<Item> {
@@ -373,8 +441,7 @@ impl Editor for StructureEditor {
             ENTITIES => b.ignore_entities = !b.ignore_entities,
             STRICT => b.strict = !b.strict,
             MIRROR => {
-                let all = [Mirror::None, Mirror::LeftRight, Mirror::FrontBack];
-                b.mirror = cycle(&all, b.mirror, delta);
+                b.mirror = cycle(&MIRRORS, b.mirror, delta);
             }
             SHOW_AIR => b.show_air = !b.show_air,
             SHOW_BOX => b.show_bounding_box = !b.show_bounding_box,
@@ -437,6 +504,41 @@ mod tests {
         assert_eq!(format_integrity(0.5), "0.5");
         assert_eq!(format_integrity(0.1), "0.1");
         assert_eq!(format_integrity(0.123_456), "0.1235");
+    }
+
+    /// `CycleButton.updateWidgetNarration`: the option, its value and the next
+    /// one; Alt adds Data to the modes. A plain button has none.
+    #[test]
+    fn cycle_buttons_give_the_narrator_their_option_and_next_value() {
+        let mut block = StructureBlock::new(StructureMode::Corner);
+        block.mirror = Mirror::FrontBack;
+        block.ignore_entities = true;
+        let editor = StructureEditor::new(&block);
+        let entity = BlockEntity::StructureBlock(Box::new(block));
+        let said = |id, alt| editor.cycling(&entity, id, alt);
+        let key = |key: &str| Text::translate(key, &[]);
+        assert_eq!(
+            said(MODE, false),
+            Some([
+                Text::literal("MODE"),
+                key("structure_block.mode.corner"),
+                key("structure_block.mode.save"),
+            ])
+        );
+        assert_eq!(
+            said(MODE, true).unwrap()[2],
+            key("structure_block.mode.data")
+        );
+        assert_eq!(said(MIRROR, false).unwrap()[2], key("mirror.none"));
+        assert_eq!(
+            said(ENTITIES, false),
+            Some([
+                key("structure_block.include_entities"),
+                key("options.off"),
+                key("options.on"),
+            ])
+        );
+        assert_eq!(said(SAVE, false), None);
     }
 
     #[test]

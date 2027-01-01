@@ -1,7 +1,7 @@
 //! `TestBlockEditScreen`: the test block's mode and message.
 use super::{
     Game,
-    block_editor::{Editor, Item, Outcome, Pos, cycle, footer_action},
+    block_editor::{Cycling, Editor, Item, Narration, Outcome, Pos, cycle, footer_action},
 };
 use horizon_client::{
     containers::BlockEntity,
@@ -36,6 +36,24 @@ impl TestBlockEditor {
 impl Editor for TestBlockEditor {
     fn edits(&mut self) -> &mut [EditBox] {
         &mut self.edits
+    }
+
+    fn narration(&self) -> Narration {
+        Narration {
+            title: "block.minecraft.test_block",
+            edits: &["test_block.message"],
+            edits_first: true,
+            buttons: &[],
+        }
+    }
+
+    fn cycling(&self, _entity: &BlockEntity, id: u8, _alt: bool) -> Option<Cycling> {
+        let tr = |key: &str| Text::translate(key, &[]);
+        let next = cycle(&TestBlockMode::ALL, self.mode, 1);
+        (id == MODE).then(|| {
+            let name = tr("block.minecraft.test_block");
+            [name, tr(&self.mode.label_key()), tr(&next.label_key())]
+        })
     }
 
     fn items(&self, _entity: &BlockEntity, w: f32, _h: f32) -> Vec<Item> {

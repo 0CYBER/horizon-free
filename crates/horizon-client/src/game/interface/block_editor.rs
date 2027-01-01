@@ -4,12 +4,13 @@
 //! lays out its widgets, takes their presses and builds the packet for the
 //! server. The screens change the client's copy of the block entity as they
 //! are used, as vanilla's do, so the box preview follows them.
-use super::{Game, Screen};
+use super::{Game, Screen, screen_info::tr};
 use horizon_client::{
     containers::BlockEntity,
     hud::{HudBatch, rgba},
     text::Text,
     ui::{self, EditBox},
+    widgets,
 };
 use horizon_protocol::packets::play::Serverbound as S;
 use winit::{
@@ -96,12 +97,38 @@ pub(super) enum Outcome {
     Cancel,
 }
 
+/// What the narrator reads of a screen that its widgets don't draw.
+#[derive(Default)]
+pub(super) struct Narration {
+    /// The screen's title, a translation key; empty for `GameNarrator.NO_TITLE`.
+    pub(super) title: &'static str,
+    /// The text boxes' names (`EditBox`'s message), translation keys.
+    pub(super) edits: &'static [&'static str],
+    /// The screen adds its boxes before its buttons.
+    pub(super) edits_first: bool,
+    /// The buttons' ids in the order the screen adds them, where that isn't
+    /// the order they are drawn in.
+    pub(super) buttons: &'static [u8],
+}
+
+/// A `CycleButton`'s option name, its value and the one a press moves to.
+pub(super) type Cycling = [Text; 3];
+
 /// One edit screen's widgets and rules.
 pub(super) trait Editor: Send {
     /// The text boxes, in tab order.
     fn edits(&mut self) -> &mut [EditBox];
     /// The widgets for the block entity as it is now, in a `w`×`h` screen.
     fn items(&self, entity: &BlockEntity, w: f32, h: f32) -> Vec<Item>;
+    /// What the narrator reads beyond the widgets.
+    fn narration(&self) -> Narration {
+        Narration::default()
+    }
+    /// Button `id`'s option, when it is a `CycleButton` (`alt` held, which
+    /// gives the structure block's mode one more value).
+    fn cycling(&self, _entity: &BlockEntity, _id: u8, _alt: bool) -> Option<Cycling> {
+        None
+    }
     /// A button pressed (`shift` held), possibly changing the entity.
     fn press(
         &mut self,
@@ -210,6 +237,25 @@ fn edit_tooltip(
     hovered
 }
 
+/// The narrator's cycle buttons among `items`: each one's id, its name and value
+/// (`CycleButton.createFullName`) and its next value.
+fn cycle_buttons(
+    editor: &dyn Editor,
+    entity: &BlockEntity,
+    items: &[Item],
+    alt: bool,
+) -> Vec<(u8, String, String)> {
+    let cycling = |item: &Item| {
+        let Item::Button { id, .. } = item else {
+            return None;
+        };
+        let [name, value, next] = editor.cycling(entity, *id, alt)?;
+        let full = Text::translate("options.generic_value", &[name, value]);
+        Some((*id, full.plain(), next.plain()))
+    };
+    items.iter().filter_map(cycling).collect()
+}
+
 impl Game<'_> {
     /// `LocalPlayer.open*Block`: the edit screen for the block entity at
     /// `pos`.
@@ -310,12 +356,18 @@ impl Game<'_> {
 
     pub(super) fn draw_block_editor(&mut self, batch: &mut HudBatch) {
         let cursor = self.cursor.pixel();
-        let Some(items) = self.with_block_editor(|s, e| {
+        let alt = self.keys.raw(&KeyCode::AltLeft);
+        let Some((items, cycling)) = self.with_block_editor(|s, e| {
             let items = s.editor.items(e, batch.width, batch.height);
+            let cycling = if widgets::narrating() {
+                cycle_buttons(s.editor.as_ref(), e, &items, alt)
+            } else {
+                Vec::new()
+            };
             for (i, edit) in s.editor.edits().iter_mut().enumerate() {
                 edit.focused = s.focus == Some(i);
             }
-            items
+            (items, cycling)
         }) else {
             self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
             self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
@@ -334,17 +386,30 @@ impl Game<'_> {
             self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Foreground);
             return;
         };
+        let narration = screen.editor.narration();
+        widgets::begin_screen(|| {
+            let title = match narration.title {
+                "" => String::new(),
+                key => tr(key, &[]),
+            };
+            widgets::ScreenInfo::new(format!("block_editor/{}", narration.title), title)
+        });
+        let order = |id: u8| {
+            let at = narration.buttons.iter().position(|b| *b == id);
+            at.map_or(0, |i| i as i32)
+        };
+        let edit_order = if narration.edits_first { -100 } else { 100 };
         // Buttons first, then the labels and boxes, as `Screen` renders its
         // widgets before the screen draws its own.
         for item in &items {
             if let Item::Button {
+                id,
                 x,
                 y,
                 w: bw,
                 label,
                 active,
                 action,
-                ..
             } = item
             {
                 let hover = ui::hovered(cursor, *x, *y, *bw, 20.0);
@@ -352,6 +417,16 @@ impl Game<'_> {
                     horizon_client::widgets::declare_action(action, [*x, *y, *bw, 20.0], *active);
                 }
                 ui::button(batch, atlas, *x, *y, *bw, 20.0, label, *active, hover);
+                widgets::last_narratable(|n| {
+                    n.order = order(*id);
+                    if let Some((_, message, next)) = cycling.iter().find(|c| c.0 == *id) {
+                        n.what = widgets::What::Cycle {
+                            message: message.clone(),
+                            next: next.clone(),
+                            active: *active,
+                        };
+                    }
+                });
             }
         }
         for item in &items {
@@ -380,6 +455,15 @@ impl Game<'_> {
                         (edit.x, edit.y, edit.width, edit.height) = (*x, *y, *ew, 20.0);
                         let hovered = edit.hovered_at(cursor);
                         edit.draw_hovered(batch, atlas, None, hovered);
+                        widgets::name_last_edit_box(|| {
+                            let key = narration.edits.get(*index);
+                            key.map_or_else(String::new, |key| tr(key, &[]))
+                        });
+                        widgets::last_narratable(|n| {
+                            n.order = edit_order + *index as i32;
+                            let tip = screen.editor.edit_tooltip(*index);
+                            n.hint = Some(tip.map_or_else(String::new, |tip| tip.plain()));
+                        });
                     }
                 }
                 Item::Button { .. } => {}
@@ -390,6 +474,11 @@ impl Game<'_> {
                     w: iw,
                     h: ih,
                 } => {
+                    widgets::narratable(|| {
+                        widgets::Narratable::text(text.plain(), [*x, *y, *iw, *ih])
+                            .without_tooltip()
+                            .order(edit_order)
+                    });
                     let lines = atlas.font.wrap_components(text, *iw as i32);
                     for (i, line) in lines.iter().take((*ih / 9.0) as usize).enumerate() {
                         batch.text_styled(atlas, line, *x, *y + i as f32 * 9.0, u32::MAX, true);
@@ -408,6 +497,7 @@ impl Game<'_> {
                     ui::slider(
                         batch, atlas, *x, *y, *sw, label, *value, hover, true, dragging,
                     );
+                    widgets::last_narratable(|n| n.order = order(*id));
                 }
             }
         }
