@@ -766,7 +766,7 @@ impl Game<'_> {
         self.spectated_camera_snapshot().is_none()
     }
     /// The mob the view follows, while the level still holds it.
-    pub(super) fn camera_mob(&self) -> Option<&Mob> {
+    pub(in crate::game) fn camera_mob(&self) -> Option<&Mob> {
         let id = self.remote_camera_id()?;
         self.mobs.iter().find(|m| m.id == id)
     }

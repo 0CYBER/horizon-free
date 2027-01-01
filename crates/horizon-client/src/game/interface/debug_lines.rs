@@ -158,12 +158,12 @@ impl Game<'_> {
                     Fact::default().value(self.particles.len()),
                 ),
                 "player_position" => {
-                    if let Some(p) = self.player.as_ref() {
+                    if let Some((position, yaw, pitch)) = self.debug_camera_entity() {
                         overlay::position(
                             d,
-                            [p.position.x, p.position.y, p.position.z],
-                            self.yaw,
-                            self.pitch,
+                            position,
+                            yaw,
+                            pitch,
                             self.dim.id(),
                             self.streaming.forced.len(),
                         );
@@ -176,7 +176,13 @@ impl Game<'_> {
                 }
                 "player_speed" => {
                     if self.player.is_some() {
-                        let speed = self.known_player_movement().length();
+                        let speed = match self.spectated_camera_snapshot() {
+                            Some(e) => {
+                                let moved = |i: usize| (e.position[i] - e.previous[i]).powi(2);
+                                (moved(0) + moved(1) + moved(2)).sqrt()
+                            }
+                            None => self.known_player_movement().length(),
+                        };
                         let fact = Fact::default()
                             .value(java_number::format_fixed(speed, 3))
                             .text(" blocks/tick");
@@ -243,7 +249,7 @@ impl Game<'_> {
                 // DebugEntryChunkGeneration, where the world is generated
                 // here: the window's server thread publishes its generators.
                 "chunk_generation_stats" => {
-                    if let Some(p) = self.player.as_ref() {
+                    if let Some(feet) = self.debug_feet() {
                         let old_noise = server.as_ref().is_some_and(|s| s.old_noise);
                         let terrain = self
                             .integrated
@@ -252,11 +258,6 @@ impl Game<'_> {
                         // `DebugEntryChunkGeneration.display`: the feet block
                         // decides whether the line is sampled again; otherwise
                         // the last result is drawn.
-                        let feet = [
-                            p.position.x.floor() as i32,
-                            p.position.y.floor() as i32,
-                            p.position.z.floor() as i32,
-                        ];
                         let dim = self.dim.id();
                         let mut cache = self.debug_density.borrow_mut();
                         // `update`: the generator's debug functions, then the
@@ -307,10 +308,27 @@ impl Game<'_> {
         }
     }
 
+    /// `Minecraft.getCameraEntity`: where the spectated entity, or else the player, stands and
+    /// looks (`getYRot`, `getXRot`).
+    fn debug_camera_entity(&self) -> Option<([f64; 3], f32, f32)> {
+        let p = self.player.as_ref()?;
+        Some(match self.spectated_camera_snapshot() {
+            // A mob's view turns with its head; `getYRot` is the way it faces.
+            Some(e) => (
+                e.position,
+                self.camera_mob().map_or(e.y_rot, |m| m.yaw),
+                e.x_rot,
+            ),
+            None => {
+                let at = [p.position.x, p.position.y, p.position.z];
+                (at, self.yaw, self.pitch)
+            }
+        })
+    }
+
     /// The camera's feet (`Entity.blockPosition`).
     fn debug_feet(&self) -> Option<[i32; 3]> {
-        let p = self.player.as_ref()?;
-        Some([p.position.x, p.position.y, p.position.z].map(|v| v.floor() as i32))
+        Some(self.debug_camera_entity()?.0.map(|v| v.floor() as i32))
     }
 
     /// The integrated server's lines when an entry wants them; the request
