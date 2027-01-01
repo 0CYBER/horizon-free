@@ -871,3 +871,98 @@ fn provenance_unknown_block_entity_keeps_stack_ids_only_in_a_ledger_on_load() {
         assert_eq!(items[0].get(STACK_ID_NBT_KEY).is_some(), active);
     }
 }
+
+#[test]
+fn sparse_revised_snapshots_match_full_map_and_reopen_from_disk() {
+    use horizon_core::chunk_alias::{LevelAlias, RepeatX};
+
+    let registry: &'static BlockRegistry = Box::leak(Box::new(test_registry(&NAMES, false)));
+    let biomes = test_biomes(&["plains"]);
+    for local in 0..=2 {
+        let mut store = BlockEntities::default();
+        store.set_alias(LevelAlias::new(Some(Arc::new(RepeatX(4)))));
+        let mut names = HashMap::new();
+        let mut chunk = Chunk::empty(0, -1);
+        chunk.lit = true;
+        for i in 0..local {
+            let pos = (3 + i, 64, -1);
+            chunk.set(pos.0, pos.1, 15, 2);
+            store.insert(
+                (pos.0 + 64, pos.1, pos.2),
+                BlockEntity::Chest(vec![Some(stack(i as usize)); 27]),
+            );
+            names.insert(pos, Tag::String(format!("Chest {i}").as_str().into()));
+        }
+        store.insert((20, 64, -1), BlockEntity::Chest(vec![None; 27]));
+        names.insert((20, 64, -1), string("other column"));
+        names.insert((7, 64, -1), string("orphan name"));
+        let chunk = Arc::new(chunk);
+        let compare = |source: &Arc<Chunk>, store: &BlockEntities| {
+            let expected =
+                super::block_entities::snapshot([source], store, &names, |p| store.revision(p))
+                    .pop()
+                    .unwrap();
+            let actual = chunks_with_revised_block_entities([source], store, &names)
+                .pop()
+                .unwrap();
+            assert_eq!(actual.block_entities.len(), expected.block_entities.len());
+            assert_eq!(actual.block_names, expected.block_names);
+            for (i, ((pos, _), (want, _))) in actual
+                .block_entities
+                .iter()
+                .zip(&expected.block_entities)
+                .enumerate()
+            {
+                assert_eq!(pos, want);
+                assert_eq!(actual.block_entity_revision(i), store.revision(pos));
+                assert_eq!(
+                    actual.block_entity_revision(i),
+                    expected.block_entity_revision(i)
+                );
+            }
+            let encode = |c: &Chunk| encode_with(c, registry, &biomes, None, LevelShape::OVERWORLD);
+            let expected_root = encode(&expected);
+            assert_eq!(
+                nbt::write_named(&encode(&actual), Limits::saved()).unwrap(),
+                nbt::write_named(&expected_root, Limits::saved()).unwrap()
+            );
+            (actual, expected_root)
+        };
+        let (actual, expected_root) = compare(&chunk, &store);
+        assert_eq!(actual.block_entities.len(), local as usize);
+        // A physical column must not acquire the entities of its alias.
+        let (alias, _) = compare(&Arc::new(Chunk::empty(4, -1)), &store);
+        assert!(alias.block_entities.is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let save = SaveDir::new(dir.path().to_owned(), LevelShape::OVERWORLD);
+            save.save_later(&[Arc::new(actual)], registry, &biomes)
+                .unwrap();
+            save.flush().unwrap();
+        }
+        let reopened = SaveDir::new(dir.path().to_owned(), LevelShape::OVERWORLD);
+        let raw = reopened.try_read_record("region", 0, -1).unwrap().unwrap();
+        assert_eq!(
+            raw.tag.get("block_entities"),
+            expected_root.tag.get("block_entities")
+        );
+        let loaded = reopened.load(0, -1, registry, &biomes).unwrap();
+        assert_eq!(loaded.block_entities.len(), local as usize);
+        for (pos, e) in &loaded.block_entities {
+            assert_eq!(
+                e.slots()[0].as_ref().unwrap().item,
+                stack((pos.0 - 3) as usize).item
+            );
+        }
+
+        if local > 0 {
+            let (lease, e) = store.take(&(3, 64, -1)).unwrap();
+            let (taken, _) = compare(&chunk, &store);
+            assert_eq!(taken.block_entities.len(), local as usize - 1);
+            assert!(store.put(lease, e));
+            let (returned, _) = compare(&chunk, &store);
+            assert_eq!(returned.block_entities.len(), local as usize);
+        }
+    }
+}

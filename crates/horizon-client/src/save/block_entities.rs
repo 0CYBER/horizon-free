@@ -19,7 +19,49 @@ pub fn chunks_with_revised_block_entities<'a, N: std::hash::BuildHasher>(
     entities: &crate::block_entities::BlockEntities,
     names: &HashMap<(i32, i32, i32), Tag, N>,
 ) -> Vec<Chunk> {
-    snapshot(chunks, entities, names, |p| entities.revision(p))
+    let mut chunks = chunks.into_iter().peekable();
+    let Some(chunk) = chunks.next() else {
+        return Vec::new();
+    };
+    let revision = |p: &(i32, i32, i32)| entities.revision(p);
+    if chunks.peek().is_none() {
+        let mut positions = entities.in_chunk((chunk.x, chunk.z));
+        // With at most one resident entry, the physical-column index can
+        // preserve the global map's NBT list order without scanning it.
+        // Taken entities are absent from both the index and the map.
+        match (positions.next(), positions.next()) {
+            (None, None) => return vec![snapshot_one(chunk, None, names, revision)],
+            (Some(pos), None) => {
+                if let Some(entry) = entities.get_key_value(pos) {
+                    return vec![snapshot_one(chunk, Some(entry), names, revision)];
+                }
+            }
+            _ => {}
+        }
+    }
+    snapshot(
+        std::iter::once(chunk).chain(chunks),
+        entities,
+        names,
+        revision,
+    )
+}
+fn snapshot_one<'a, N: std::hash::BuildHasher>(
+    chunk: &Chunk,
+    entries: impl IntoIterator<Item = (&'a (i32, i32, i32), &'a crate::containers::BlockEntity)>,
+    names: &HashMap<(i32, i32, i32), Tag, N>,
+    revision: impl Fn(&(i32, i32, i32)) -> Option<u64>,
+) -> Chunk {
+    let mut c = chunk.clone();
+    let copies: Vec<_> = entries.into_iter().map(|(p, e)| (*p, e.clone())).collect();
+    let revisions: Vec<_> = copies.iter().map(|(p, _)| revision(p)).collect();
+    c.set_revised_block_entities(copies, revisions);
+    c.block_names = names
+        .iter()
+        .filter(|(p, _)| p.0 >> 4 == c.x && p.2 >> 4 == c.z)
+        .map(|(p, n)| (*p, n.clone()))
+        .collect();
+    c
 }
 pub(super) fn snapshot<'a, N: std::hash::BuildHasher, E: std::hash::BuildHasher>(
     chunks: impl IntoIterator<Item = &'a Arc<Chunk>>,
@@ -31,21 +73,11 @@ pub(super) fn snapshot<'a, N: std::hash::BuildHasher, E: std::hash::BuildHasher>
     if chunks.is_empty() {
         return Vec::new();
     }
-    if chunks.len() == 1 {
-        let mut c = (**chunks[0]).clone();
-        let copies: Vec<_> = entities
+    if let [chunk] = chunks.as_slice() {
+        let entries = entities
             .iter()
-            .filter(|(p, _)| p.0 >> 4 == c.x && p.2 >> 4 == c.z)
-            .map(|(p, e)| (*p, e.clone()))
-            .collect();
-        let revisions: Vec<_> = copies.iter().map(|(p, _)| revision(p)).collect();
-        c.set_revised_block_entities(copies, revisions);
-        c.block_names = names
-            .iter()
-            .filter(|(p, _)| p.0 >> 4 == c.x && p.2 >> 4 == c.z)
-            .map(|(p, n)| (*p, n.clone()))
-            .collect();
-        return vec![c];
+            .filter(|(p, _)| p.0 >> 4 == chunk.x && p.2 >> 4 == chunk.z);
+        return vec![snapshot_one(chunk, entries, names, revision)];
     }
     // Index only requested chunks, borrowing their entries so unsaved entities
     // are never cloned. Clone one chunk at a time for inventory cache locality.
