@@ -489,6 +489,14 @@ impl Game<'_> {
         }
     }
 
+    /// `Screen.getTooltipFromItem`, for the narrator: the lines' text.
+    pub(in crate::game) fn tooltip_from_item(&self, stack: &ItemStack) -> Vec<String> {
+        self.stack_tooltip_lines(stack, false, false)
+            .iter()
+            .map(|(line, _)| line.plain())
+            .collect()
+    }
+
     /// Whether a mod reshapes tooltip text, so the creative search must
     /// index the normal tooltip above rather than the exported lines.
     pub(in crate::game) fn tooltip_text_hooks_listened(&self) -> bool {

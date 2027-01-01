@@ -16,7 +16,7 @@ use horizon_client::{
     merchant::{self, MerchantOffer, TradeContext},
     random_sequences::RandomSequences,
     text::Text,
-    widgets::{Cursor, request_cursor},
+    widgets::{Cursor, Narratable, request_cursor},
 };
 
 /// The merchant screen is 100 px wider than the 176-px menus it shares an origin with.
@@ -1013,12 +1013,46 @@ impl Game<'_> {
         }
         // Offer buttons.
         let mut tooltip: Option<ItemStack> = None;
+        // `createScrollableLayout`'s `GroupNarration.list`, tab group 3: the offer
+        // under the mouse and its place among them all.
+        let list = horizon_client::widgets::key_of(&"trade offers");
+        horizon_client::widgets::narratable(|| {
+            let (x, y) = (ox + SHIFT + 5.0, oy + 18.0);
+            let hovered = (0..7)
+                .find(|&row| {
+                    horizon_client::ui::hovered(cursor, x, y + 20.0 * row as f32, 88.0, 20.0)
+                })
+                .map(|row| scroll + row)
+                .filter(|&index| index < offers.len());
+            Narratable::container_list(offers.len(), hovered, [x, y, 88.0, 140.0])
+                .key(list)
+                .order(3)
+        });
         for (row, (index, offer)) in offers.iter().enumerate().skip(scroll).take(7).enumerate() {
             let (bx, by) = (ox + SHIFT + 5.0, oy + 18.0 + 20.0 * row as f32);
             let hover = local.0 >= 5.0 + SHIFT
                 && local.0 < 93.0 + SHIFT
                 && local.1 >= 18.0 + 20.0 * row as f32
                 && local.1 < 38.0 + 20.0 * row as f32;
+            horizon_client::widgets::narratable(|| {
+                let rect = [bx, by, 88.0, 20.0];
+                // The tooltips, and the mods' part in them, are for the offer it can speak of.
+                let title = if hover || horizon_client::widgets::narration_focused(rect) {
+                    let lines = |stack: &ItemStack| self.tooltip_from_item(stack);
+                    trade_offer_narration(
+                        (costs[index].count, lines(&costs[index])),
+                        offer.cost_b().map(|b| (b.count, lines(&b))),
+                        (offer.result.count, lines(&offer.result)),
+                        offer.out_of_stock(),
+                        &super::screen_info::tr,
+                    )
+                } else {
+                    String::new()
+                };
+                Narratable::named(title, rect, true)
+                    .without_tooltip()
+                    .child_of(list, index)
+            });
             let sprite = if hover || focused == Some(row) {
                 "gui/sprites/widget/button_highlighted"
             } else {
@@ -1156,6 +1190,36 @@ impl Game<'_> {
     }
 }
 
+/// `TradeOfferButton.createNarrationMessage`: the count and tooltip lines of
+/// each cost and of the result.
+fn trade_offer_narration(
+    cost_a: (u32, Vec<String>),
+    cost_b: Option<(u32, Vec<String>)>,
+    result: (u32, Vec<String>),
+    out_of_stock: bool,
+    tr: super::screen_info::Tr<'_>,
+) -> String {
+    let count_and_item = |(count, lines): (u32, Vec<String>)| {
+        tr(
+            "narration.count_and_item",
+            &[&count.to_string(), &lines.join(" ")],
+        )
+    };
+    let (cost_a, result) = (count_and_item(cost_a), count_and_item(result));
+    let offer = match cost_b.map(count_and_item) {
+        None => tr("narration.trade_offer.one_cost", &[&cost_a, &result]),
+        Some(cost_b) => tr(
+            "narration.trade_offer.two_costs",
+            &[&cost_a, &cost_b, &result],
+        ),
+    };
+    if out_of_stock {
+        tr("narration.trade_offer.out_of_stock", &[&offer])
+    } else {
+        offer
+    }
+}
+
 /// Whether a press at `local` (GUI origin relative) lands on the offer list's
 /// scroller, which only takes it when there are more than 7 offers.
 fn on_scroller(local: (f32, f32), offers: usize) -> bool {
@@ -1212,6 +1276,35 @@ mod random_sequences_save_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trade_offer_says_its_costs_result_and_stock() {
+        let tr = |key: &str, args: &[&str]| format!("{key}({})", args.join(", "));
+        let item = |count, lines: &[&str]| (count, lines.iter().map(|l| (*l).into()).collect());
+        assert_eq!(
+            trade_offer_narration(
+                item(20, &["Wheat"]),
+                None,
+                item(1, &["Emerald"]),
+                false,
+                &tr
+            ),
+            "narration.trade_offer.one_cost(narration.count_and_item(20, Wheat), \
+             narration.count_and_item(1, Emerald))"
+        );
+        assert_eq!(
+            trade_offer_narration(
+                item(5, &["Emerald"]),
+                Some(item(1, &["Book"])),
+                item(1, &["Enchanted Book", "Mending"]),
+                true,
+                &tr
+            ),
+            "narration.trade_offer.out_of_stock(narration.trade_offer.two_costs(\
+             narration.count_and_item(5, Emerald), narration.count_and_item(1, Book), \
+             narration.count_and_item(1, Enchanted Book Mending)))"
+        );
+    }
 
     /// `MerchantScreen.mouseScrolled`: the offset is `(int)(scrollOff - scrollY)`
     /// clamped, so the list moves by as many rows as the event's delta and a
