@@ -303,7 +303,8 @@ impl LoopContext {
 
 /// Capture regular UTF-8 files only, never following symlinks (even within the root).
 /// Refused keys are absent. Limits are measured before whitespace trimming.
-pub const MAX_SETTING_BYTES: usize = 64 * 1024;
+/// A modpack may ship whole data tables as one setting; `MAX_SNAPSHOT_BYTES` bounds them in all.
+pub const MAX_SETTING_BYTES: usize = 1024 * 1024;
 const MAX_VISITED_NAMES: usize = 4096;
 pub const MAX_SETTING_KEYS: usize = 1024;
 pub const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
@@ -433,10 +434,12 @@ fn capture_settings_with_report<'a>(
                 continue;
             }
             use std::io::Read;
+            // Read no further than the snapshot can still hold.
+            let remaining = MAX_SNAPSHOT_BYTES - total;
             let mut bytes = Vec::new();
             if let Err(error) = file
                 .by_ref()
-                .take((MAX_SETTING_BYTES + 1) as u64)
+                .take((MAX_SETTING_BYTES.min(remaining) + 1) as u64)
                 .read_to_end(&mut bytes)
             {
                 report(
@@ -454,7 +457,7 @@ fn capture_settings_with_report<'a>(
                 );
                 continue;
             }
-            if bytes.len() > MAX_SNAPSHOT_BYTES - total {
+            if bytes.len() > remaining {
                 report(
                     mod_id,
                     Some(key.as_ref()),

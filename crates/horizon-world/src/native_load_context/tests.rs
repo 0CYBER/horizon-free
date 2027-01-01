@@ -329,9 +329,11 @@ fn validates_open_handle_after_entry_replacement() {
 #[test]
 fn byte_limits_and_invalid_utf8() {
     let root = root("bytes");
-    fs::write(root.join("reader/exact"), vec![b'a'; 65536]).unwrap();
-    fs::write(root.join("reader/large"), vec![b'b'; 65537]).unwrap();
+    fs::write(root.join("reader/exact"), vec![b'a'; 1 << 20]).unwrap();
+    fs::write(root.join("reader/large"), vec![b'b'; (1 << 20) + 1]).unwrap();
     fs::write(root.join("reader/invalid"), [0xff]).unwrap();
+    // A modpack's quest book (#32845).
+    fs::write(root.join("reader/quests.toml"), vec![b'q'; 108_569]).unwrap();
     let mut refused = Vec::new();
     let captured = capture_settings_with_report(&root, ["reader"], |mod_id, key, reason| {
         refused.push((
@@ -340,7 +342,8 @@ fn byte_limits_and_invalid_utf8() {
             reason.to_string(),
         ));
     });
-    assert_eq!(captured["reader"]["exact"].len(), 65536);
+    assert_eq!(captured["reader"]["exact"].len(), 1 << 20);
+    assert_eq!(captured["reader"]["quests.toml"].len(), 108_569);
     assert_eq!(captured["reader"].get("large"), None);
     assert_eq!(captured["reader"].get("invalid"), None);
     assert_eq!(refused.len(), 2);

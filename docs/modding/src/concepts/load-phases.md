@@ -144,7 +144,7 @@ are absent from the snapshot rather than reported as read errors.
 
 | Limit | Behaviour |
 | --- | --- |
-| 64 KiB per file, before trimming | Oversized values are omitted. |
+| 1 MiB per file, before trimming | Oversized values are omitted. |
 | 1,024 captured keys per mod | Additional keys are omitted. |
 | 16 MiB for the snapshot, before trimming | Values exceeding the remaining budget are omitted. |
 | 4,096 enumerated names per package | A package exceeding the budget is omitted entirely. |
