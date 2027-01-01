@@ -461,19 +461,14 @@ impl Game<'_> {
             });
             return;
         }
-        let Some(host) = self.lan.as_ref() else {
-            return;
-        };
-        if let Some(packet) = gp::explosion_packet(
-            &host.hub,
+        self.send_explosion(
             center,
             radius,
             block_count,
             effects.emitter(small),
             &effects.block_particles,
-        ) {
-            self.send_explosion(packet, &pushed);
-        }
+            &pushed,
+        );
     }
 
     /// The explosions guests' turns put off.
@@ -498,24 +493,30 @@ impl Game<'_> {
         block_count: usize,
         pushed: &[(u32, [f64; 3])],
     ) {
-        let emitter = ParticleOptions::simple(if radius < 2.0 {
-            ParticleType::GustEmitterSmall
-        } else {
-            ParticleType::GustEmitterLarge
-        });
-        let packet = self.lan.as_ref().and_then(|host| {
-            gp::explosion_packet(&host.hub, center, radius, block_count, &emitter, &[])
-        });
-        if let Some(packet) = packet {
-            self.send_explosion(packet, pushed);
-        }
+        let emitter = gp::wind_burst_emitter(radius);
+        self.send_explosion(center, radius, block_count, &emitter, &[], pushed);
     }
 
-    /// `packet` to each player within 64 blocks of its centre, with the push
-    /// `pushed` holds for them sent ahead of it.
-    fn send_explosion(&self, packet: play::Explode, pushed: &[(u32, [f64; 3])]) {
+    /// Pass the blast's effects to the host before converting them to wire particles.
+    fn send_explosion(
+        &self,
+        center: [f64; 3],
+        radius: f32,
+        block_count: usize,
+        emitter: &ParticleOptions,
+        block_particles: &[ExplosionParticle],
+        pushed: &[(u32, [f64; 3])],
+    ) {
         if let Some(host) = self.lan.as_ref() {
-            gp::send_hub_explosion(&host.hub, packet, pushed);
+            gp::send_hub_explosion(
+                &host.hub,
+                center,
+                radius,
+                block_count,
+                emitter,
+                block_particles,
+                pushed,
+            );
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Particles a server sends its players and its clients decode:
 //! `ClientboundLevelParticlesPacket` (`ServerLevel.sendParticles`) and
 //! `ClientboundExplodePacket` (`ServerLevel.explode`).
+use horizon_client::lan::Body;
 use horizon_client::lan::containers::within_range;
 use horizon_client::lan::guest::Guest;
 use horizon_client::lan::hub::Hub;
@@ -489,24 +490,38 @@ pub fn send_hub_sound(hub: &Hub, sound: HubSoundBroadcast<'_>) {
     );
 }
 
-/// `packet` to each player within 64 blocks of its centre, with the push
-/// `pushed` holds for them sent ahead of it as an `ClientboundAddEntityMotionPacket`.
-pub fn send_hub_explosion(hub: &Hub, packet: play::Explode, pushed: &[(u32, [f64; 3])]) {
-    let center = packet.center;
-    let plain = C::Explode(packet.clone()).encode();
-    for g in explosion_audience(hub, center)
-        .into_iter()
-        .map(|i| &hub.guests[i])
-    {
-        match pushed.iter().find(|(conn, _)| *conn == g.conn) {
-            Some((_, push)) => {
-                g.send(&C::AddEntityMotion(play::AddEntityMotion {
-                    id: g.entity_id,
-                    impulse: *push,
-                }));
-                g.send(&C::Explode(packet.clone()));
-            }
-            None => g.sender.send(plain.clone()),
+/// Notify players within 64 blocks, sending each player's push before the blast.
+pub fn send_hub_explosion(
+    hub: &Hub,
+    center: [f64; 3],
+    radius: f32,
+    block_count: usize,
+    emitter: &ParticleOptions,
+    block_particles: &[ExplosionParticle],
+    pushed: &[(u32, [f64; 3])],
+) {
+    // The blast already ran. Only convert its debris if a guest will see it.
+    let audience = explosion_audience(hub, center);
+    if audience.is_empty() {
+        return;
+    }
+    let Some(packet) = explosion_packet(hub, center, radius, block_count, emitter, block_particles)
+    else {
+        return;
+    };
+    let packet = C::Explode(packet);
+    let shared = (audience.len() > 1).then(|| Body::shared(packet.encode()));
+    for i in audience {
+        let g = &hub.guests[i];
+        if let Some((_, push)) = pushed.iter().find(|(conn, _)| *conn == g.conn) {
+            g.send(&C::AddEntityMotion(play::AddEntityMotion {
+                id: g.entity_id,
+                impulse: *push,
+            }));
+        }
+        match &shared {
+            Some(body) => g.send_shared(&packet, body),
+            None => g.send(&packet),
         }
     }
 }
@@ -519,14 +534,17 @@ pub fn send_hub_wind_burst(
     block_count: usize,
     pushed: &[(u32, [f64; 3])],
 ) {
-    let emitter = ParticleOptions::simple(if radius < 2.0 {
+    let emitter = wind_burst_emitter(radius);
+    send_hub_explosion(hub, center, radius, block_count, &emitter, &[], pushed);
+}
+
+/// `AbstractWindCharge.explode` uses the small gust for a radius below two.
+pub fn wind_burst_emitter(radius: f32) -> ParticleOptions {
+    ParticleOptions::simple(if radius < 2.0 {
         ParticleType::GustEmitterSmall
     } else {
         ParticleType::GustEmitterLarge
-    });
-    if let Some(packet) = explosion_packet(hub, center, radius, block_count, &emitter, &[]) {
-        send_hub_explosion(hub, packet, pushed);
-    }
+    })
 }
 
 /// The rows of the guests in the level within 64 blocks of `center` (their feet's squared distance not 4096 or more,

@@ -266,18 +266,52 @@ fn an_explosion_packet_carries_the_blasts_particles() {
     assert_eq!(packet.sound, None);
 }
 
-/// The one `ClientboundLevelParticlesPacket` a guest receives.
-fn level_particles(rx: &std::sync::mpsc::Receiver<Out>) -> play::LevelParticles {
-    let out = rx
-        .try_recv()
-        .expect("guest should receive a LevelParticles packet");
-    let body = match out {
+fn next_packet(rx: &std::sync::mpsc::Receiver<Out>) -> C {
+    let body = match rx.try_recv().expect("guest should receive a packet") {
         Out::Packet(body) => body,
         _ => panic!("expected Out::Packet"),
     };
     let mut r = horizon_protocol::buf::Reader::new(&body);
     let id = r.varint().unwrap();
-    match play::Clientbound::decode(id, r.rest()).unwrap() {
+    C::decode(id, r.rest()).unwrap()
+}
+
+#[test]
+fn a_blast_reaches_only_nearby_guests_after_their_individual_pushes() {
+    let names = vec!["minecraft:gust_emitter_small".into()];
+    let (mut hub, near, far) = test_hub("BlastAudienceTest", names, None);
+    let center = [5.0, 64.0, 5.0];
+    let pushed = [(1, [0.5, 0.0, 0.0])];
+    send_hub_wind_burst(&hub, [-59.0, 64.0, 5.0], 1.0, 7, &pushed);
+    assert!(near.try_recv().is_err() && far.try_recv().is_err());
+
+    hub.guests.update(1, |g| g.position = [69.0, 64.0, 5.0]);
+    send_hub_wind_burst(&hub, center, 1.0, 7, &[]);
+    assert!(matches!(next_packet(&near), C::Explode(_)));
+    assert!(far.try_recv().is_err(), "exactly 64 blocks is out of range");
+
+    hub.guests.update(1, |g| g.position = [68.5, 64.0, 5.0]);
+    send_hub_wind_burst(&hub, center, 1.0, 7, &pushed);
+    let C::AddEntityMotion(motion) = next_packet(&near) else {
+        panic!("the pushed guest must receive motion first");
+    };
+    assert_eq!(motion.id, hub.guests[0].entity_id);
+    assert!((motion.impulse[0] - 0.5).abs() < 0.001);
+    for rx in [&near, &far] {
+        let C::Explode(blast) = next_packet(rx) else {
+            panic!("both guests should now receive the blast");
+        };
+        assert_eq!(
+            (blast.center, blast.radius, blast.block_count),
+            (center, 1.0, 7)
+        );
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+/// The one `ClientboundLevelParticlesPacket` a guest receives.
+fn level_particles(rx: &std::sync::mpsc::Receiver<Out>) -> play::LevelParticles {
+    match next_packet(rx) {
         play::Clientbound::LevelParticles(p) => p,
         other => panic!("expected LevelParticles packet, got {other:?}"),
     }
