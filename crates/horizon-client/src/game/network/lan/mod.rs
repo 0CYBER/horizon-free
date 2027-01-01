@@ -604,6 +604,7 @@ impl Game<'_> {
             let _ = host.hub.update_guest(conn, |g| {
                 let mut progress = horizon_client::advancements::Progress::from_json(&json);
                 // PlayerAdvancements.applyFrom: advancements this server lacks are dropped.
+                progress.warn_unknown(&tree, &path);
                 progress
                     .criteria
                     .retain(|id, _| tree.by_id.contains_key(id));

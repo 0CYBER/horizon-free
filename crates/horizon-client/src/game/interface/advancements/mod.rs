@@ -382,15 +382,19 @@ impl Game<'_> {
         self.adv.loaded = true;
         self.adv.saved = Default::default();
         self.advancement_tree();
-        let saved = self
-            .adv_path()
-            .map_or(Ok(None), |p| super::stats::load_advancements_json(&p));
+        let path = self.adv_path();
+        let saved = path
+            .as_deref()
+            .map_or(Ok(None), super::stats::load_advancements_json);
         self.adv.read_failed = saved.is_err();
         let progress = saved
             .ok()
             .flatten()
             .map(|v| Progress::from_json(&v))
             .unwrap_or_default();
+        if let Some(path) = path {
+            progress.warn_unknown(&self.adv.tree, &path);
+        }
         // The known recipes are the player's own (`recipeBook`), not the
         // rewards of done advancements: /recipe take sticks.
         self.adv.progress = progress;
