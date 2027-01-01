@@ -5,11 +5,14 @@ the proposal, head and original reviewer comments again, including all pages.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import re
 import sys
+import tomllib
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +33,15 @@ LINK = re.compile(r"^Design:[ \t]*#([1-9][0-9]{0,8})[ \t]*$", re.I | re.M)
 COMMAND = re.compile(r"/design (hold|mod|approve [a-f0-9]{16})")
 API_SIGNALS = {"mod API declaration", "capability or wire contract", "engine extension point"}
 TEST_FILE = re.compile(r"/(?:tests?|fixtures)(?:[/.]|_|$)|_tests\.rs$")
+BUNDLED_MANIFEST = re.compile(r"extras/mods/[^/]+/horizon-mod\.toml")
+REGISTER_CALL = r"\b(?:register_builtin(?:_mod)?|hooks::register|pack_browser::register)\s*\("
+REGISTRATION = re.compile(
+    REGISTER_CALL
+    + r"|(?:^|\[)\s*(?:\w+::)*BuiltinMod\s*\{"
+    r"|^(?:built|manifest_toml|entry)\s*:\s*(?:\w+::)+(?:BUILT|MANIFEST_TOML|entry)\b"
+    r"|(?:^|\[)\s*&(?:\w+::)+(?:HOOKS|PROVIDER)\b"
+)
+INLINE_TESTS = re.compile(r"^([ \t]*)#\[cfg\(test\)\]\s*mod\s+\w+\s*\{[ \t]*\n.*?^\1\}[ \t]*$", re.M | re.S)
 MARK = "<!-- horizon-design -->"
 ACTIONS_ID = 41898282
 GUIDE = "docs/design/mod-first.md"
@@ -78,11 +90,105 @@ def moved(f):
             and old.split("/src/")[0] == path.split("/src/")[0])
 
 
-def reasons(pr, files, growth=False):
+def manifest_identity(lines, side):
+    for line in lines:
+        if not line.startswith(side) or "=" not in line:
+            continue
+        # TOML allows quoted keys, escaped strings and trailing comments.
+        try:
+            fields = tomllib.loads(line[1:])
+        except tomllib.TOMLDecodeError:
+            # A diff can show only part of a multiline value.
+            if line[1:].partition("=")[0].strip().strip("'\"") in ("id", "builtin"):
+                yield line[1:].strip()
+            continue
+        if "id" in fields:
+            yield ("id", str(fields["id"]))
+        if fields.get("builtin") is True:
+            yield "builtin"
+
+
+def registration_context(lines, blob):
+    """Fill gaps between hunks with unchanged lines from the exact head blob."""
+    head = blob.splitlines()
+    full, pos = [], 0
+    for line in lines:
+        if match := re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line):
+            start = int(match[1]) - (0 if match[2] == "0" else 1)
+            if not pos <= start <= len(head):
+                return lines
+            full.extend(" " + s for s in head[pos:start])
+            pos = start
+            continue
+        if line.startswith((" ", "+")):
+            if pos >= len(head) or line[1:] != head[pos]:
+                return lines
+            pos += 1
+        full.append(line)
+    full.extend(" " + s for s in head[pos:])
+    return full
+
+
+def registrations(lines, side):
+    # Keep unchanged context on both sides, including the call above an edited argument.
+    # Only skip complete rustfmt-style test modules in the available context.
+    source = "\n".join(line[1:].partition("//")[0] if line.startswith((" ", side)) else "@@"
+                       for line in lines if line.startswith((" ", side, "@@")))
+    for hunk in re.split(r"^@@$", source, flags=re.M):
+        code = INLINE_TESTS.sub("", hunk)
+        code = re.sub(f"({REGISTER_CALL})\\s+", r"\1", code)
+        for line in code.splitlines():
+            if REGISTRATION.search(line.strip()):
+                yield "".join(line.split()).replace("horizon_game::BuiltinMod", "BuiltinMod")
+
+
+def new_bundled_provider(files, read_blob=None):
+    """A package can be added and wired into the executable in separate PRs."""
+    added, removed = Counter(), Counter()
+    remaining = 4  # Bound extra GitHub reads per decision. Otherwise use the conservative diff.
+    for f in files:
+        path, status = f["filename"], f["status"]
+        if BUNDLED_MANIFEST.fullmatch(path):
+            if status == "removed":
+                continue
+            if status == "renamed" and BUNDLED_MANIFEST.fullmatch(f.get("previous_filename") or ""):
+                if f.get("changes") == 0:
+                    continue
+            elif status != "modified":
+                return True
+            owner, entries = path, manifest_identity
+        elif (path.startswith(("crates/horizon-official/src/", "crates/horizon-mod-host/src/"))
+              and path.endswith(".rs") and not TEST_FILE.search(path) and not moved(f)):
+            # Only cancel moves within the same crate. Removing an example or a server
+            # registration must not mask a new registration in the official client.
+            owner, entries = path.split("/src/")[0], registrations
+        else:
+            continue
+        lines = (f.get("patch") or "").splitlines()
+        # A large diff can be missing or incomplete. A rename from outside the
+        # registration crate can bring in code even with zero line edits.
+        if not lines and status != "removed" and (status != "modified" or f.get("additions") != 0):
+            return True
+        if sum(line.startswith("+") for line in lines) < (f.get("additions") or 0):
+            return True
+        if (entries is registrations and status == "modified" and read_blob and remaining
+                and re.fullmatch("[0-9a-f]{40}", f.get("sha") or "")
+                and any(REGISTRATION.search(line[1:].strip()) or "cfg(test)" in line for line in lines)):
+            remaining -= 1
+            if blob := read_blob(f["sha"]):
+                lines = registration_context(lines, blob)
+        added.update((owner, entry) for entry in entries(lines, "+"))
+        removed.update((owner, entry) for entry in entries(lines, "-"))
+    return bool(added - removed)
+
+
+def reasons(pr, files, growth=False, read_blob=None):
     """Early signals for the issue/PR bot and queue. verify also has the actual SDK comparison."""
     found = set()
     if growth:
         found.add("new public SDK items or wire calls")
+    if new_bundled_provider(files, read_blob):
+        found.add("new bundled provider")
     kinds = set(pr_labels.kind_of(pr.get("body"), pr.get("title"))) | labels(pr)
     # File splits often move whole modules under modding/. Ignore declarations moved verbatim.
     removed = {line[1:].strip() for f in files if f["filename"].endswith(".rs")
@@ -216,6 +322,14 @@ class Github:
     def comments(self, number):
         return self.pages(f"issues/{number}/comments")
 
+    def read_blob(self, sha):
+        try:
+            blob = self.get(f"git/blobs/{sha}")
+            if blob.get("encoding") == "base64" and len(blob["content"]) <= 1_000_000:
+                return base64.b64decode(blob["content"]).decode()
+        except (RuntimeError, ValueError, KeyError):
+            pass  # The file diff still counts any registration with uncertain scope.
+
     def issue(self, number):
         return self.get(f"issues/{number}"), self.comments(number)
 
@@ -230,7 +344,7 @@ class Github:
             signals = []
             decision = Decision("needs-design", "GitHub returned an incomplete file list. Split the PR before design review.")
         else:
-            signals = reasons(pr, files, growth)
+            signals = reasons(pr, files, growth, self.read_blob)
             decision = pull_decision(pr, signals, comments, self.reviewers, self.issue)
         fresh = self.get(f"pulls/{n}")
         if (fresh["head"]["sha"] != head or fresh["title"] != pr["title"]

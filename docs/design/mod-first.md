@@ -22,7 +22,9 @@ mod can ship with the game. Existing published contracts keep their [SDK guarant
 
 Use the [design form](https://github.com/horizon-rust/horizon/issues/new?template=design.yml) for new public mod
 API, hooks, host or wire contracts, platform crates, non-vanilla gameplay systems and built-in features that
-could be mods. This applies at any size, even if the addition fixes a port. Ordinary fixes, vanilla parity,
+could be mods. Bundling a mod with Horizon also needs review, even when it uses only the existing SDK.
+Explain why it should ship with the game, who enables it and what happens to existing settings and saves
+if it is disabled. This applies at any size, even if the addition fixes a port. Ordinary fixes, vanilla parity,
 internal optimizations, code moves, tests and docs that introduce none of these follow the normal process.
 
 For an existing issue, use the same seven `###` headings. A short answer to each is enough.
@@ -89,6 +91,13 @@ new declarations, wire handlers, platform entries in the layer map, built-in mod
 against live decisions again, including ordinary team merges. If an SDK addition surfaces only in CI, add
 the design link to get the review note. A reviewer still needs to read the diff for gameplay policy hidden
 inside an existing function.
+
+A **new bundled provider** triggers review regardless of the PR title, kind or labels. The gate checks
+for a new `extras/mods/<name>/horizon-mod.toml`, a new mod ID or enabling `builtin` in an existing
+manifest. It also checks for new built-in registrations in `horizon-official` and `horizon-mod-host`,
+so wiring up a previously added package gets its own scope check. A version bump, a fix inside an
+existing mod or moving an unchanged registration within its crate does not trigger this rule.
+If GitHub omits a patch needed to check a manifest or registration, the gate requests review.
 
 ### Optional second opinion
 

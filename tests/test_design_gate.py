@@ -1,4 +1,5 @@
 """Design decisions from GitHub event data. No live GitHub or reviewer calls."""
+import base64
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -59,6 +60,101 @@ class DetectionTests(unittest.TestCase):
     def test_custom_key_without_a_wire_change_gets_the_narrow_review(self):
         new = file("crates/horizon-mod-vocab/src/kinetic.rs", "+pub const KINETIC: CapabilityKey<dyn Motor> =")
         self.assertIn("capability or wire contract", gate.reasons({"title": "fix: power"}, [new]))
+
+    def test_bundled_mod_needs_design_even_without_a_feature_label_or_sdk_growth(self):
+        manifest = "extras/mods/map/horizon-mod.toml"
+        official = "crates/horizon-official/src/lib.rs"
+        host = "crates/horizon-mod-host/src/loading.rs"
+        pr = dict(PR, title="refactor: move the provider", body="## Kind\n- [x] bug", labels=[{"name": "bug"}])
+        for change in [
+            file(manifest, None, "added"),
+            dict(file(manifest, None, "renamed"), previous_filename="docs/examples/map/horizon-mod.toml", changes=0),
+            file(manifest, '-id = "old"\n+id = "new"'),
+            file(manifest, "+builtin = true"),
+            file(manifest, '-id = "old"\n+"id" = "new"'),
+            file(manifest, "-builtin = false\n+'builtin' = true"),
+            file(official, "+    horizon_game::register_builtin_mod(map::BUILTIN);"),
+            file(official, "     horizon_game::register_builtin_mod(\n-    old::BUILTIN,\n+    map::BUILTIN,\n     );"),
+            file(official, "+    horizon_game::BuiltinMod {"),
+            file(official, "+        manifest_toml: horizon_map::MANIFEST_TOML,"),
+            file(official, "+    &horizon_map::game::HOOKS,"),
+            file(official, "+    hooks::register(&map::HOOKS)?;"),
+            file(official, "+    horizon_mod_host::register_builtin(map::BUILTIN);"),
+            dict(file(official, "+    // more providers"), additions=5),
+            dict(file(official, None, "renamed"), previous_filename="tests/map.rs", changes=0, additions=0),
+            file(host, "+const RULES: &[BuiltinMod] = &[BuiltinMod {"),
+            file(host, "+    manifest_toml: horizon_farms::MANIFEST_TOML,"),
+            file(host, None),
+        ]:
+            with self.subTest(change=change):
+                signals = gate.reasons(pr, [change])
+                self.assertIn("new bundled provider", signals)
+                self.assertEqual(gate.pull_decision(pr, signals, [], REVIEWERS, None).label, "needs-design")
+
+    def test_only_moves_within_the_same_host_cancel_a_registration(self):
+        registration = "    manifest_toml: horizon_map::MANIFEST_TOML,"
+        added = file("crates/horizon-official/src/client.rs", "+" + registration, "added")
+        for old, needs_design in [
+            ("crates/horizon-official/src/lib.rs", False),
+            ("crates/horizon-official/src/tests.rs", True),
+            ("crates/horizon-mod-host/src/loading.rs", True),
+        ]:
+            removed = file(old, "-" + registration, "removed")
+            self.assertEqual(bool(gate.reasons({}, [added, removed])), needs_design, old)
+
+    def test_bundled_mod_maintenance_and_examples_do_not_require_a_new_design(self):
+        manifest = "extras/mods/inventory/horizon-mod.toml"
+        official = "crates/horizon-official/src/lib.rs"
+        for change in [
+            file(manifest, '-version = "1"\n+version = "2"'),
+            file(manifest, '-id = "inventory"\n+id="inventory" # unchanged'),
+            file(manifest, "-id = 'inventory'\n+\"id\" = \"inventory\""),
+            file(manifest, None, "removed"),
+            dict(file(manifest, None, "renamed"), previous_filename="extras/mods/old/horizon-mod.toml", changes=0),
+            file("extras/mods/inventory/src/lib.rs", "+fn fix_sorting() {}"),
+            file("extras/mods/inventory/tests/data/horizon-mod.toml", "+builtin = true", "added"),
+            file("docs/examples/map/horizon-mod.toml", "+builtin = true", "added"),
+            file("crates/horizon-official/src/tests.rs", "+    register_builtin_mod(sample);", "added"),
+            file(official, "+    // Called after register_builtin_mod(builtin)."),
+            file(official, "+#[cfg(test)]\n+mod tests {\n+    fn check() {\n"
+                           "+        horizon_game::register_builtin_mod(map::BUILTIN);\n+    }\n+}"),
+            file(official, "+use horizon_game::BuiltinMod;\n"
+                           "-    horizon_game::register_builtin_mod(horizon_game::BuiltinMod {\n"
+                           "+    horizon_game::register_builtin_mod(BuiltinMod {\n"
+                           "         built: horizon_inventory::BUILT,"),
+            file(official, "-    &horizon_inventory::HOOKS,\n+        &horizon_inventory::HOOKS, // before HUD"),
+            file(official, "-    horizon_game::register_builtin_mod(map::BUILTIN);"),
+            dict(file(official, None), additions=0, deletions=7000),
+        ]:
+            self.assertFalse(gate.reasons({"title": "fix: maintain inventory"}, [change]), change)
+
+    def test_inline_tests_do_not_hide_a_new_production_registration(self):
+        test = "+#[cfg(test)]\n+mod tests {\n+    fn runs() {}\n+}\n"
+        registration = "+    horizon_game::register_builtin_mod(map::BUILTIN);"
+        for separator in ["", "@@ -52,2 +56,3 @@ fn register() {\n"]:
+            change = file("crates/horizon-official/src/lib.rs", test + separator + registration)
+            self.assertIn("new bundled provider", gate.reasons({}, [change]))
+        change = file("crates/horizon-official/src/lib.rs", "-#[cfg(test)]\n mod sample {\n"
+                      "     fn init() { register_builtin_mod(map::BUILTIN); }\n }")
+        self.assertIn("new bundled provider", gate.reasons({}, [change]))
+
+    def test_partial_hunk_in_test_module_uses_the_matching_blob(self):
+        registration = "        register_builtin_mod(map::BUILTIN);"
+        head = ["#[cfg(test)]", "mod tests {", "    fn check() {", registration, "    }", "}", ""]
+        change = dict(file("crates/horizon-official/src/lib.rs", "@@ -3,2 +3,3 @@\n     fn check() {\n+"
+                           + registration + "\n     }"), sha="1" * 40, additions=1)
+        api = gate.Github("example/repo")
+        pr = dict(PR, title="bug: change a test", body="")
+        api.comments = lambda n: []
+        api.pages = lambda path: [change]
+        api.get = lambda path: pr if path == "pulls/18" else {
+            "encoding": "base64", "content": base64.b64encode("\n".join(head).encode()).decode()}
+        self.assertFalse(api.evaluate(18)[0].blocked)
+        head[0] = "// Production"
+        self.assertTrue(api.evaluate(18)[0].blocked)
+        head[0] = "#[cfg(test)]"
+        head[3] = "        unrelated();"
+        self.assertTrue(api.evaluate(18)[0].blocked)
 
     def test_ordinary_fixes_parity_tests_docs_and_moves_pass(self):
         for files in [
