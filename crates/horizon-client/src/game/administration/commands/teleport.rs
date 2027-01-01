@@ -384,6 +384,7 @@ impl Game<'_> {
             }
             Target::Other(id) => {
                 if let Some(i) = self.others.iter().position(|e| e.id == id) {
+                    let from = self.others[i].position;
                     self.others.update(i, |o| {
                         o.position = v;
                         if let Some([yaw, pitch]) = rotation {
@@ -395,6 +396,7 @@ impl Game<'_> {
                             }
                         }
                     });
+                    self.summoned_knot_moved(id, from.components().map(|v| v.floor() as i32));
                 }
             }
             Target::Crystal(id) => {

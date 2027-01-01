@@ -601,6 +601,7 @@ impl Game<'_> {
             for id in &tree {
                 game.note_leave(*id, mod_api::LeaveReason::ChangedDimension, None);
             }
+            let knots = game.lead_fences_of(&tree);
             game.mobs.retain(|m| !tree.contains(&m.id));
             game.persist.off_level.retain(|id, _| !tree.contains(id));
             game.boats.retain(|b| !tree.contains(&b.id));
@@ -609,6 +610,9 @@ impl Game<'_> {
             // container, lead and identity here.
             game.take_passenger_entities(&tree, true);
             game.left_entities.extend(left);
+            for knot in knots {
+                game.notify_knot_leashee_removed(Some(knot), 0);
+            }
             game.native_leaves_flush();
             game.enter_level(destination)?;
             // restoreFrom reloads saved state into fresh entities, rather than

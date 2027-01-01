@@ -174,6 +174,7 @@ impl Game<'_> {
             }
             Target::Other(id) => {
                 self.others.retain(|o| o.id != id);
+                self.summoned_knot_removed(id);
                 self.forget_destroyed_entity(id);
             }
             Target::Fangs(id) => self.fangs.list.retain(|f| f.id != id),

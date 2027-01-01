@@ -49,7 +49,7 @@ fn attachment_off_walk_membership_matches_old_walk() {
         );
         let id = game.ominous_spawners[0].id;
         assert_membership(game, id);
-        let fence = [0, 70, 0];
+        let fence = [0, 70, 3];
         game.tie_knot(fence);
         let mob = game.mobs[0].id;
         assert!(game.set_leash(

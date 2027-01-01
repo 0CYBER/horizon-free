@@ -89,10 +89,14 @@ impl Game<'_> {
             .retain(|c| !intersects(standing(at(c.position), 2.0, 2.0), bounds));
         // Entities Horizon does not simulate have no box of their own: the
         // position decides.
-        self.others.retain(|o| {
-            let p = at(o.position);
-            !(0..3).all(|i| p[i] >= bounds.0[i] && p[i] < bounds.1[i])
-        });
+        let inside = |p: [f64; 3]| (0..3).all(|i| p[i] >= bounds.0[i] && p[i] < bounds.1[i]);
+        let knots = self.summoned_knots().map(|(id, _)| id).collect::<Vec<_>>();
+        self.others.retain(|o| !inside(at(o.position)));
+        for id in knots {
+            if !self.others.iter().any(|o| o.id == id) {
+                self.summoned_knot_removed(id);
+            }
+        }
     }
 
     /// `ServerLevel.setChunkForced(x, z, true)` for the chunks of `area`

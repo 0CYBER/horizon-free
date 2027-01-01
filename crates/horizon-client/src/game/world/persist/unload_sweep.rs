@@ -198,6 +198,7 @@ impl Game<'_> {
             }
             keep
         });
+        self.replace_unloaded_knots(&removed);
         self.persist.off_level.retain(|id, object| {
             let keep = object.as_mob().is_none_or(|m| !leaves(*id, m.position));
             if !keep {

@@ -139,7 +139,7 @@ fn leash_interaction_keeps_the_stored_boat_writable() {
         game.boats.push(boat);
         let handle = game.entity(106).unwrap();
         state.lock().unwrap().handles.push(handle);
-        game.drop_boat_leashes(&[0]);
+        game.drop_boat_leashes(&[0], true);
         assert_eq!(state.lock().unwrap().results.as_slice(), &[vec![true]]);
         assert_eq!(handle.velocity(game), Some([2.0, 0.0, 0.0]));
     });
@@ -172,5 +172,37 @@ fn nested_held_out_entities_both_refuse() {
         for handle in handles {
             assert!(handle.set_velocity(game, [2.0, 0.0, 0.0]));
         }
+    });
+}
+
+/// Sends the boat to the Nether as soon as a lead's item joins the level.
+struct Sender(EntityRef);
+#[mod_api::__subscriptions]
+impl Hooks for Sender {
+    fn item_spawn(&self, host: &mut dyn ServerHost, _: &mut ItemSpawnEvent<'_>) {
+        self.0
+            .teleport_to_level(host, "minecraft:the_nether", [0.5, 70.0, 0.5], None);
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_boat_sent_away_by_a_drop_hook_leaves_no_other_lead_on_the_knot() {
+    with_game(|game| {
+        game.native_lifecycle.world_open_ready().unwrap();
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        for (id, x) in [(107, 0.5), (108, 3.5), (109, 6.5)] {
+            let mut boat = Boat::new(id, "oak".into(), Vec3::new(x, 64.0, 0.5), 0.0);
+            boat.leash = Some(Holder::Knot([3, 64, 3]));
+            game.boats.push(boat);
+        }
+        game.knot_ids.insert([3, 64, 3], 110);
+        let first = game.entity(107).unwrap();
+        let mods = vec![mod_api::ModEntry::new("sender", Box::new(Sender(first)))];
+        mod_platform::testing::with_mods(mods.into(), || game.summoned_knot_removed(110));
+        let left: Vec<_> = game.boats.iter().map(|b| (b.id, b.leash)).collect();
+        assert_eq!(left, [(108, None), (109, None)]);
     });
 }

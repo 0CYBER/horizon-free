@@ -765,11 +765,16 @@ impl Game<'_> {
         for id in &tree {
             self.note_leave(*id, mod_api::LeaveReason::ChangedDimension, None);
         }
+        let knots = self.lead_fences_of(&tree);
         self.mobs.retain(|m| !tree.contains(&m.id));
         self.persist.off_level.retain(|id, _| !tree.contains(id));
         self.boats.retain(|b| !tree.contains(&b.id));
         self.carts.retain(|c| !tree.contains(&c.id));
         self.take_passenger_entities(&tree, true);
+        // `Entity.removeAfterChangingDimensions` takes their leads off.
+        for knot in knots {
+            self.notify_knot_leashee_removed(Some(knot), 0);
+        }
     }
     /// Where an entity that changes level alone stands, and the width and
     /// height of its box: an item, a primed TNT, a trident, a firework, an

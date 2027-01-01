@@ -264,6 +264,12 @@ impl Game<'_> {
         ) {
             return false;
         }
+        // A summoned knot with leads on it moves with what is tied to it, as a lead's own does.
+        if let Target::Other(id) = t
+            && self.knot_ids.values().any(|&knot| knot == id)
+        {
+            return false;
+        }
         if matches!(t, Target::Mob(_) | Target::General(_)) && self.native_vehicle_id(t).is_some() {
             return false;
         }
@@ -539,7 +545,7 @@ impl Game<'_> {
     /// Moves each leash knot on the fences in `fences` `offset` blocks, with every leash tied
     /// to it. One pass over the original coordinates, so a knot landing where another fence
     /// stood is not moved twice, and the fence-to-id map is rekeyed to the new blocks.
-    fn move_knots(&mut self, fences: Vec<[i32; 3]>, offset: [i32; 3]) {
+    pub(super) fn move_knots(&mut self, fences: Vec<[i32; 3]>, offset: [i32; 3]) {
         let mut originals: Vec<[i32; 3]> = Vec::new();
         for fence in fences {
             if !originals.contains(&fence) {
@@ -575,9 +581,26 @@ impl Game<'_> {
                 rekeyed.push((fence, id));
             }
         }
+        let mut steps = Vec::new();
         for (fence, id) in rekeyed {
             let to = [0, 1, 2].map(|i| fence[i] + offset[i]);
             self.knot_ids.insert(to, id);
+            // A summoned knot is an entity with a position of its own.
+            if let Some(i) = self
+                .others
+                .iter()
+                .position(|o| o.id == id && o.knot_check.is_some())
+            {
+                let from = self.others[i].position;
+                let to = horizon_client::mobs::leash::knot_state(to).position;
+                self.others.update(i, |o| o.position = to);
+                if from != to {
+                    steps.push((id, from, to));
+                }
+            }
+        }
+        for (id, from, to) in steps {
+            self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
         }
     }
     /// Sends the entity to `pos` in the level `dimension` (`Entity.teleport`
@@ -1557,6 +1580,65 @@ mod tests {
             assert_eq!(mem.meeting_point.value(), Some([19, 64, 3]));
             assert_eq!(mem.potential_job_site.value(), Some([20, 64, 4]));
             assert_eq!(mem.potential_job_site.ttl(), 9);
+        });
+    }
+
+    type Crossings = std::sync::Arc<std::sync::Mutex<Vec<(u32, [i32; 3], [i32; 3])>>>;
+    struct SectionListener(Crossings);
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for SectionListener {
+        fn entity_entering_section(
+            &self,
+            _: mod_api::HostSide<'_>,
+            event: &mut mod_api::EntityEnteringSectionEvent,
+        ) {
+            let crossing = (event.entity.id(), event.old_section, event.new_section);
+            self.0.lock().unwrap().push(crossing);
+        }
+    }
+
+    /// Moving a mob and then its summoned knot by the same offset moves the lead once.
+    #[test]
+    #[ignore = "daily"]
+    fn a_summoned_knot_moves_once_with_its_mob() {
+        use horizon_client::mobs::leash::{Holder, knot_state};
+
+        with_game(|game| {
+            let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let mut pig = Mob::new(20, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+            pig.extra.leash = Some(Holder::Knot([3, 64, 3]));
+            game.mobs.push(pig);
+            game.others.push(super::super::commands::OtherEntity {
+                attachment_lifetime: Default::default(),
+                knot_check: Some(0),
+                eye: None,
+                join: Default::default(),
+                item_transformation: None,
+                interaction: None,
+                id: 21,
+                kind: "minecraft:leash_knot".into(),
+                position: knot_state([3, 64, 3]).position,
+                yaw: 0.0,
+                pitch: 0.0,
+            });
+            game.tie_knot([3, 64, 3]);
+            let crossings = Crossings::default();
+            let listener = SectionListener(crossings.clone());
+            let mods = vec![mod_api::ModEntry::new("sections", Box::new(listener))];
+            mod_platform::testing::with_mods(mods.into(), || {
+                assert!(game.entity_move_by(game.entity(20).unwrap(), [16, 0, 0]));
+                assert!(!game.entity_move_by(game.entity(21).unwrap(), [16, 0, 0]));
+            });
+            let mut crossings = crossings.lock().unwrap().clone();
+            crossings.sort_unstable();
+            assert_eq!(
+                crossings,
+                [(20, [0, 4, 0], [1, 4, 0]), (21, [0, 4, 0], [1, 4, 0])]
+            );
+            let pig = game.mobs.iter().find(|m| m.id == 20).unwrap();
+            assert_eq!(pig.extra.leash, Some(Holder::Knot([19, 64, 3])));
+            let knot = game.others.iter().find(|o| o.id == 21).unwrap();
+            assert_eq!([knot.position.x, knot.position.z], [19.5, 3.5]);
         });
     }
 

@@ -223,3 +223,59 @@ fn explicit_knot_removal_preserves_a_real_lead_created_knot() {
         assert!(!game.others.iter().any(|o| o.id == ids[1]));
     });
 }
+
+fn leash(game: &Game<'_>) -> Option<horizon_client::mobs::leash::Holder> {
+    let pig = game
+        .mobs
+        .iter()
+        .find(|m| game.persist.uuid_of(m.id) == Some([129, 0, 0, 99]));
+    pig.unwrap().extra.leash
+}
+/// A summoned knot on the fence at `fence`, and the pig two blocks west of it tied to that fence.
+fn tie_pig(game: &mut Game<'_>, fence: [i32; 3]) -> u32 {
+    let [x, y, z] = fence;
+    for command in [
+        format!("setblock {x} {y} {z} oak_fence strict"),
+        format!("summon leash_knot {x} {y} {z} {{UUID:[I;129,0,0,1]}}"),
+        format!("tp @e[type=pig] {} {y} {z}.5", x - 2),
+        format!("data merge entity @e[type=pig,limit=1] {{leash:[I;{x},{y},{z}]}}"),
+    ] {
+        assert!(game.run_command(&command), "{command}");
+    }
+    game.tick_leads();
+    knot_id(game, 1)
+}
+#[test]
+#[ignore = "daily"]
+fn a_click_on_a_summoned_knot_takes_its_mob_and_discards_the_knot() {
+    use horizon_client::mobs::leash::Holder;
+    with_game(|game| {
+        let fence = [6, 200, 6];
+        let knot = tie_pig(game, fence);
+        assert_eq!(leash(game), Some(Holder::Knot(fence)));
+        assert!(game.natural_knot_ids().is_empty());
+        assert!(game.run_command("tp @s 6.5 200 8.5"));
+        assert!(game.use_knot_entity(fence, Some(knot)));
+        assert_eq!(leash(game), Some(Holder::Player));
+        assert!(!game.others.iter().any(|o| o.id == knot));
+        // The fence has no knot left, so the next tie makes one.
+        assert!(game.use_knot(fence, false));
+        assert_eq!(game.natural_knot_ids().len(), 1);
+    });
+}
+/// A summoned knot is not saved with its chunk. A lead on it stays tied, as one on a lead's own
+/// knot does, and must not hang on the id of a knot that is gone.
+#[test]
+#[ignore = "daily"]
+fn a_lead_outlives_the_summoned_knot_that_unloads_before_its_mob() {
+    use horizon_client::mobs::leash::Holder;
+    with_game(|game| {
+        let fence = [16, 200, 6];
+        let knot = tie_pig(game, fence);
+        let chunk = game.world.chunks.remove(&(1, 0)).unwrap();
+        game.unload_entities(&[chunk]);
+        assert!(!game.others.iter().any(|o| o.id == knot));
+        assert_eq!(leash(game), Some(Holder::Knot(fence)));
+        assert_eq!(game.natural_knot(game.knot_ids[&fence]), Some(fence));
+    });
+}

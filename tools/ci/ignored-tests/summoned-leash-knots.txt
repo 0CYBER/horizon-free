@@ -1,0 +1,5 @@
+horizon-client game::persist::summoned_knot_tests::a_click_on_a_summoned_knot_takes_its_mob_and_discards_the_knot lib daily resources
+horizon-client game::persist::summoned_knot_tests::a_lead_outlives_the_summoned_knot_that_unloads_before_its_mob lib daily resources
+horizon-client game::native_entity_moves::tests::a_summoned_knot_moves_once_with_its_mob lib daily resources
+horizon-client game::native_hooks::entity_interact_specific::tests::a_claimed_click_leaves_a_summoned_knot_alone lib daily resources
+horizon-client game::native_held_out_tests::a_boat_sent_away_by_a_drop_hook_leaves_no_other_lead_on_the_knot lib daily resources
