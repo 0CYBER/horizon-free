@@ -4,7 +4,12 @@
 //! the entity itself changes only that one.
 use super::{Dim, Game, Target, display_names::falling_block_name};
 use horizon_client::{
-    advancements::EntityView, entities::ArmorStand, entity_nbt, mobs::Mob, save, scoreboard,
+    advancements::EntityView,
+    entities::ArmorStand,
+    entity_nbt,
+    join_seq::{JoinSeq, Joined as _},
+    mobs::Mob,
+    save, scoreboard,
     text::Text,
 };
 use horizon_core::{
@@ -345,13 +350,16 @@ impl Game<'_> {
     /// Puts `body` among the entities of the level in place, with what it wore. Returns what it
     /// wears now, for [`Self::take_body`].
     fn lend_body(&mut self, body: Body) -> Equipment {
+        // `JoinList::push` gives it a new join number, so the list stays sorted.
         match body {
             Body::Mob(mut mob, worn) => {
+                mob.set_join_seq(JoinSeq::UNJOINED);
                 let bare = std::mem::replace(&mut mob.extra.equipment, worn);
                 self.mobs.push(mob);
                 bare
             }
-            Body::Stand(stand) => {
+            Body::Stand(mut stand) => {
+                stand.set_join_seq(JoinSeq::UNJOINED);
                 self.armor_stands.push(stand);
                 Equipment::default()
             }

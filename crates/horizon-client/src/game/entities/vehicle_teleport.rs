@@ -613,8 +613,8 @@ impl Game<'_> {
             }
             game.prepare_vehicle_transition(root);
             game.keep_clicked_mob(root);
-            let tree = game.passenger_tree(root);
-            let left = game.leaving_entities(&tree);
+            let before = game.passenger_tree(root);
+            let mut left = game.leaving_entities(&before);
             let kept = match motion {
                 TeleportMotion::Keep => game.transition_motion(target),
                 TeleportMotion::KeepAxes(relative) => game
@@ -634,6 +634,15 @@ impl Game<'_> {
                 None => game.teleport_stops(target),
             }
             let tree = game.passenger_tree(root);
+            // A mod's hook can take a rider off, who then stays.
+            let stays = |id: u32| !tree.contains(&id) && game.level_entity(id as i32).is_some();
+            left.retain(|(t, _)| !super::native_entities::target_id(*t).is_some_and(stays));
+            if let Some((id, _)) = game.clicked_mob
+                && before.contains(&id)
+                && stays(id)
+            {
+                game.clicked_mob = Some((id, None));
+            }
             // NBT and runtime ownership come from the same ordered object walk,
             // including off-level mobs and riders of every other live kind.
             let (tag, state) = game

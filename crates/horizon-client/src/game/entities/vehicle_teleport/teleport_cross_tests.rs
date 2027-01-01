@@ -1,6 +1,6 @@
 //! `/tp` of hanging entities (`BlockAttachedEntity.setPos`) and of any entity
 //! kind into another dimension (`Entity.teleportCrossDimension`).
-use crate::game::{Dim, Game};
+use crate::game::{Dim, Game, commands::Target};
 use horizon_client::chunk::Chunk;
 use horizon_core::position::ChunkPos;
 use std::sync::Arc;
@@ -196,4 +196,82 @@ fn a_cross_level_tp_keeps_only_the_motion_of_its_relative_axes() {
         "execute in minecraft:the_nether run tp @e[type=minecraft:arrow,limit=1] 2.5 64 0.5";
     assert!(game.run_command(command), "{command}");
     assert_eq!(crossed(&mut game), Vec3::ZERO);
+}
+
+/// What a mod does while a ridden entity teleports.
+#[derive(Clone, Copy, PartialEq)]
+enum OnTeleport {
+    TakeRidersOff,
+    SendRidersOn,
+    /// Sends this other vehicle away.
+    Send(u32),
+}
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for OnTeleport {
+    fn entity_teleport(
+        &self,
+        host: &mut dyn mod_api::ServerHost,
+        event: &mut mod_api::EntityTeleportEvent<'_>,
+    ) {
+        let epoch = host.level(event.dimension).unwrap().epoch();
+        let end = "minecraft:the_end";
+        if let Self::Send(other) = *self {
+            if event.entity != other {
+                let other = mod_api::EntityRef::new(epoch, other);
+                assert!(other.teleport_to_level(host, end, [0.5, 64.0, 0.5], None));
+            }
+            return;
+        }
+        let vehicle = mod_api::EntityRef::new(epoch, event.entity);
+        for rider in vehicle.passengers(host).unwrap() {
+            assert!(rider.stop_riding(host));
+            if *self == Self::SendRidersOn {
+                assert!(rider.teleport_to_level(host, end, [0.5, 64.0, 0.5], None));
+            }
+        }
+    }
+}
+
+/// A rider that a mod takes off stays in its level, so a running function and a click in progress
+/// keep the live one. A rider that leaves by any way counts as gone.
+#[test]
+#[ignore = "daily"]
+fn a_rider_a_mod_takes_off_has_not_left() {
+    // The first two entities of the fresh level are the boat and its cow.
+    for (hook, left) in [
+        (OnTeleport::TakeRidersOff, false),
+        (OnTeleport::SendRidersOn, true),
+        (OnTeleport::Send(3), true),
+    ] {
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new("hook", Box::new(hook))].into();
+        mod_platform::testing::with_mods(mods, || {
+            let mut resources = None;
+            let mut game = game(&mut resources);
+            game.options.dedicated = Some(Vec::new());
+            for command in [
+                "summon minecraft:oak_boat 0.5 2 0.5 {Passengers:[{id:\"minecraft:cow\",NoAI:1b}]}",
+                "summon minecraft:spruce_boat 4.5 2 0.5",
+            ] {
+                assert!(game.run_command(command), "{command}");
+            }
+            let ids: Vec<u32> = game.boats.iter().map(|b| b.id).collect();
+            assert_eq!(ids, [1, 3]);
+            let cow = game.mobs.iter().next().unwrap().id;
+            game.clicked_mob = Some((cow, None));
+            let source = game.player_source();
+            let held = game.hold_sources();
+            let line =
+                "execute in minecraft:the_nether run tp @e[type=minecraft:oak_boat] 0.5 64 0.5";
+            assert!(game.execute_line(line, source).is_ok());
+            assert!(game.left_entity(Target::Boat(1)).is_some());
+            assert_eq!(game.mobs.is_empty(), left);
+            assert_eq!(game.left_entity(Target::Mob(cow)).is_some(), left);
+            let clicked_left = game
+                .clicked_mob
+                .as_ref()
+                .is_some_and(|(_, left)| left.is_some());
+            assert_eq!(clicked_left, left);
+            game.release_sources(held);
+        });
+    }
 }
