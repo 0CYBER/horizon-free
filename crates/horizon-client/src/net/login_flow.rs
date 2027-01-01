@@ -382,6 +382,7 @@ pub(super) fn login_once(
                     ))));
                 }
                 Some(login::Clientbound::CustomQuery(q)) => {
+                    status(send, &tr(lang, "connect.negotiating"));
                     c.send(
                         &login::Serverbound::CustomQueryAnswer(login::CustomQueryAnswer {
                             transaction: q.transaction,
