@@ -25,6 +25,7 @@ fn box_entity(width: f32, height: f32, response: bool) -> commands::OtherEntity 
         interaction: Some(crate::game::interactions::InteractionState {
             width,
             height,
+            resized: [width, height] != [1.0; 2],
             response,
             attack: None,
             interaction: None,
@@ -130,6 +131,7 @@ fn a_click_on_a_server_interaction_consumes_like_vanilla() {
         let negative = crate::game::interactions::InteractionState {
             width: 1.0,
             height: -2.0,
+            resized: true,
             response: false,
             attack: None,
             interaction: None,

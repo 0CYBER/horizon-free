@@ -561,7 +561,7 @@ impl Game<'_> {
             .iter()
             .find(|c| c.id == id && c.kind == super::minecarts::CartKind::Rideable)?;
         let (mut position, _, _) = self.remote_minecart_lerp(id, partial)?;
-        position[1] += super::minecarts::SEAT;
+        position[1] += super::minecarts::PASSENGER_Y - self.rider_attachment();
         Some(position)
     }
 
@@ -633,9 +633,8 @@ impl Game<'_> {
                     });
                 self.travel_rider(keys)?;
                 if let Some(p) = self.player.as_mut() {
-                    let scale = p.dimensions.width
-                        / horizon_client::pose::Pose::Standing.dimensions(1.0).width;
-                    let (seat, previous) = generic_player_seat(at, before.unwrap_or(at), scale);
+                    let (seat, previous) =
+                        generic_player_seat(at, before.unwrap_or(at), p.vehicle_attachment());
                     let previous = if before.is_some() {
                         previous
                     } else {
@@ -655,7 +654,7 @@ impl Game<'_> {
         }
         let seat = if let Some(c) = self.cushions.iter().find(|c| c.id == id) {
             // The seat does not move; the rider sits on the cushion.
-            Some(c.seat())
+            Some(c.seat(self.rider_attachment()))
         } else if let Some(i) = self.boats.iter().position(|b| b.id == id) {
             // AbstractBoat.tick on the controlling client: steer and move.
             // It steers with the input `LocalPlayer.rideTick` latched on the
@@ -691,17 +690,13 @@ impl Game<'_> {
                 });
             }
             // A minecart: the server moves it, the rider sits in it.
-            self.carts.iter().find(|c| c.id == id).map(|c| {
-                c.position
-                    .add_vector(Vec3::new(0.0, super::minecarts::SEAT, 0.0))
-            })
+            let below = self.rider_attachment();
+            let cart = self.carts.iter().find(|c| c.id == id);
+            cart.map(|c| super::minecarts::player_seat(c.position, below))
         } else if let Some(at) =
             self.passenger_riding_position(id, None, None, &std::collections::HashMap::new())
         {
-            let scale = self.player.as_ref().map_or(1.0, |p| {
-                p.dimensions.width / horizon_client::pose::Pose::Standing.dimensions(1.0).width
-            });
-            Some(Vec3::new(at.x, at.y - f64::from(0.6_f32 * scale), at.z))
+            Some(Vec3::new(at.x, at.y - self.rider_attachment(), at.z))
         } else {
             // Entity.baseTick: a passenger whose vehicle is gone stops
             // riding it. Nothing with the id is in the level any more (it
@@ -1298,8 +1293,7 @@ mod correction_tests;
 mod first_passenger_tests;
 
 /// Avatar's VEHICLE attachment scales independently of the vehicle's seat.
-fn generic_player_seat(at: glam::DVec3, before: glam::DVec3, scale: f32) -> (Vec3, Vec3) {
-    let offset = 0.6 * f64::from(scale);
+fn generic_player_seat(at: glam::DVec3, before: glam::DVec3, offset: f64) -> (Vec3, Vec3) {
     (
         Vec3::new(at.x, at.y - offset, at.z),
         Vec3::new(before.x, before.y - offset, before.z),
@@ -1316,13 +1310,13 @@ mod tests {
     fn generic_player_seat_offsets_both_positions_and_scales() {
         let at = glam::DVec3::new(10.5, -59.5, 0.5);
         let before = glam::DVec3::new(10.0, -59.0, 0.5);
-        let (seat, previous) = super::generic_player_seat(at, before, 1.0);
+        let (seat, previous) = super::generic_player_seat(at, before, 0.6);
         assert_eq!(seat, horizon_core::geometry::Vec3::new(10.5, -60.1, 0.5));
         assert_eq!(
             previous,
             horizon_core::geometry::Vec3::new(10.0, -59.6, 0.5)
         );
-        let (scaled, _) = super::generic_player_seat(at, before, 2.0);
+        let (scaled, _) = super::generic_player_seat(at, before, 1.2);
         assert_eq!(scaled.y, -60.7);
     }
 

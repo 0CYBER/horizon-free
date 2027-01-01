@@ -311,6 +311,9 @@ impl Game<'_> {
                 let slot = &self.others[i];
                 let mut new = Self::other_from_nbt(&mut tag, id, &slot.kind).ok_or_else(stale)?;
                 new.join = slot.join;
+                if let (Some(new), Some(old)) = (&mut new.interaction, slot.interaction) {
+                    new.resized |= old.resized;
+                }
                 let from = slot.position;
                 if new.eye.is_some() {
                     self.clean_saved_stack(&mut tag, "Item");

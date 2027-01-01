@@ -332,7 +332,7 @@ impl Game<'_> {
         rider: u32,
     ) -> Option<(horizon_core::geometry::Vec3, Option<crate::pose::Pose>)> {
         let mob = self.mob_object(rider)?;
-        let plain = self.plain_vehicle_seat(v).map(|seat| seat.position);
+        let plain = self.player_vehicle_seat(v).map(|seat| seat.position);
         let portal_y = plain.filter(|&at| self.in_portal_block(at)).map(|at| at.y);
         if let Some(y) = self.removed_vehicle_y(v).or(portal_y) {
             return Some((

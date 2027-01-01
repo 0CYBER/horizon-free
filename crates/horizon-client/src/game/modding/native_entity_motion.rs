@@ -526,7 +526,7 @@ impl Game<'_> {
             _ => {
                 let other = self.others.iter().find(|o| target == Target::Other(o.id));
                 let height = match other.and_then(|o| o.interaction.as_ref()) {
-                    Some(interaction) => interaction.height,
+                    Some(interaction) => interaction.seat_size()[1],
                     None => self.attachment_height(entity, &self.target_type_cow(target))?,
                 };
                 points::fallback(attachment, height)

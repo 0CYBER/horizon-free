@@ -1436,3 +1436,34 @@ fn review_mount_callback_must_not_link_removed_vehicle() {
         })
     });
 }
+
+/// `LivingEntity.dismountVehicle`: a removed vehicle leaves its rider at the higher of the two
+/// feet, not on top of the vehicle's box.
+#[test]
+#[ignore = "daily"]
+fn a_discarded_interaction_or_armor_stand_leaves_its_rider_at_its_feet() {
+    for kind in ["interaction", "armor_stand"] {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let (vehicle, at) = (71, Vec3::new(10.5, 200.0, 20.5));
+            if kind == "armor_stand" {
+                let stand = horizon_client::entities::ArmorStand::new(vehicle, at, 0.0);
+                game.armor_stands.push(stand);
+            } else {
+                let mut tag = horizon_core::nbt::parse_snbt("{Pos:[10.5d,200d,20.5d]}")
+                    .unwrap()
+                    .0;
+                let other = Game::other_from_nbt(&mut tag, vehicle, "minecraft:interaction");
+                game.others.push(other.unwrap());
+            }
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            let mut rider = Mob::new(72, pig, Vec3::new(10.5, 199.9, 20.5), 0.0);
+            rider.extra.mount = Some(vehicle);
+            game.mobs.push(rider);
+            let entity = game.entity(vehicle).unwrap();
+            assert!(game.entity_remove(entity, mod_api::RemovalReason::Discarded));
+            let rider = game.mob_object(72).unwrap();
+            assert_eq!(rider.extra.mount, None);
+            assert_eq!(rider.position, at, "{kind}");
+        });
+    }
+}

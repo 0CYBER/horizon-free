@@ -543,6 +543,7 @@ impl Game<'_> {
             sleep_timer: self.sleep_timer,
             passenger: self.riding.is_some(),
             riding_vehicle: self.riding,
+            vehicle_attachment: p.vehicle_attachment(),
             vehicle: self.riding.and_then(|id| {
                 if let Some(b) = self.boats.iter().find(|b| b.id == id) {
                     // A boat's box: 1.375 wide and 0.5625 high around its position.

@@ -87,3 +87,26 @@ fn a_riders_attack_box_takes_its_vehicles_width() {
     rider.extra.mount = None;
     assert_eq!(rider.hitbox().min_position().y, at.y);
 }
+
+/// `LivingEntity.getHitbox` of a player: its seat is its vehicle attachment above its feet, and
+/// `EntityAttachments.scale` scales that with the player.
+#[test]
+#[ignore = "daily"]
+fn a_riding_player_is_hit_from_its_seat_up_at_any_scale() {
+    let ran = crate::mobs::world::with_test_world(&[], |w, _| {
+        for (passenger, attachment, floor) in
+            [(false, 1.8, 64.0), (true, 0.6, 64.6), (true, 1.8, 65.8)]
+        {
+            let mut player = crate::mobs::world::test_player(Vec3::new(0.5, 64.0, 0.5));
+            player.passenger = passenger;
+            player.vehicle_attachment = attachment;
+            let world = MobWorld {
+                player: Some(player),
+                ..w.clone()
+            };
+            let hitbox = world.target_info(Who::Player).unwrap().hitbox;
+            assert_eq!(hitbox.min_position().y, floor);
+        }
+    });
+    assert!(ran, "vanilla data is missing");
+}

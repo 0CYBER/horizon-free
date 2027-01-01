@@ -1,0 +1,5 @@
+# Seats and dismounts at any scale: the test games and worlds read the prepared vanilla data.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan_vehicles::controller_tests::a_guest_sits_in_the_boat_it_steers_at_its_own_scale lib daily resources
+horizon-client game::passengers::nested_vehicle_discard_tests::a_discarded_interaction_or_armor_stand_leaves_its_rider_at_its_feet lib daily resources
+horizon-client-lib mobs::goals::melee_range_tests::a_riding_player_is_hit_from_its_seat_up_at_any_scale lib daily resources

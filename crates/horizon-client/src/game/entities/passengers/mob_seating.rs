@@ -29,8 +29,10 @@ impl Game<'_> {
             let vehicle_box = self
                 .local_passenger_vehicle_bounds(v)
                 .unwrap_or_else(|| Aabb::new(seat, seat));
-            let vehicle_width =
-                (vehicle_box.max_position().x - vehicle_box.min_position().x) as f32;
+            let vehicle_width = self.seat(v).map_or_else(
+                || (vehicle_box.max_position().x - vehicle_box.min_position().x) as f32,
+                |seat| seat.width,
+            );
             let before = self
                 .text_displays
                 .get(&(v as i32))

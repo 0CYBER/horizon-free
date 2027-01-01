@@ -115,12 +115,12 @@ fn turned(a: [f64; 3], yaw: f32) -> Vec3 {
 
 /// `Entity.getPassengerRidingPosition` for a player on `m`: the vehicle's
 /// attachment point, turned with it, less the player's own vehicle attachment
-/// (`Avatar.DEFAULT_VEHICLE_ATTACHMENT`, a `Vec3(0.0, 0.6, 0.0)` of doubles).
-fn seat_of(m: &horizon_client::mobs::Mob, attachment: [f64; 3]) -> Vec3 {
+/// `below`.
+fn seat_of(m: &horizon_client::mobs::Mob, attachment: [f64; 3], below: f64) -> Vec3 {
     let at = turned(attachment, m.yaw);
     Vec3::new(
         m.position.x + at.x,
-        m.position.y + at.y - 0.6,
+        m.position.y + at.y - below,
         m.position.z + at.z,
     )
 }
@@ -940,7 +940,8 @@ impl Game<'_> {
         // `Entity.getPassengerRidingPosition`: the vehicle type's own passenger
         // attachment (`EntityAttachments`, `getClamped(PASSENGER, 0, yRot)`),
         // turned with the vehicle, less the player's own vehicle attachment
-        // (`Avatar.DEFAULT_VEHICLE_ATTACHMENT`).
+        // (`Avatar.DEFAULT_VEHICLE_ATTACHMENT`, at the player's scale).
+        let below = self.rider_attachment();
         let mut at = if horizon_client::mobs::camel::is_camel(m.species()) {
             // Camel.getPassengerAttachmentPoint: the driver half a block
             // forward, at the body anchor (lower while sitting), turned with
@@ -952,9 +953,10 @@ impl Game<'_> {
             seat_of(
                 m,
                 horizon_client::mobs::camel::passenger_attachment_at(m, seat, count, false),
+                below,
             )
         } else {
-            seat_of(m, horizon_client::mobs::riders::type_attachment(m))
+            seat_of(m, horizon_client::mobs::riders::type_attachment(m), below)
         };
         if m.species() == Species::HappyGhast {
             // The attachment of the player's seat on the harnessed back.
@@ -962,6 +964,7 @@ impl Game<'_> {
             at = seat_of(
                 m,
                 horizon_client::mobs::riders::passenger_attachment_at(m, seat),
+                below,
             );
         }
         // AbstractHorse.getPassengerAttachmentPoint: the rider slides back and
@@ -1133,8 +1136,9 @@ impl Game<'_> {
         if let Some(other) = self.others.iter().find(|other| other.id == vehicle)
             && let Some(interaction) = &other.interaction
         {
-            let up = Vec3::new(0.0, f64::from(interaction.height), 0.0);
-            return Some(other.position.add_vector(up));
+            let at = other.position;
+            let top = interaction.bounds(at).max_position().y;
+            return Some(Vec3::new(at.x, top, at.z));
         }
         let bounds = self.local_passenger_vehicle_bounds(vehicle)?;
         let target = self.level_entity(vehicle as i32)?;

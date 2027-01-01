@@ -38,7 +38,6 @@ pub mod permission_service;
 pub mod piglin_level;
 pub mod piglins;
 pub mod repro;
-pub mod seats;
 pub mod spill;
 pub mod state_digest;
 pub mod stats;

@@ -324,6 +324,7 @@ mod interaction_click_tests {
             interaction: Some(super::interactions::InteractionState {
                 width: 2.0,
                 height: 1.5,
+                resized: true,
                 response,
                 attack: None,
                 interaction: None,

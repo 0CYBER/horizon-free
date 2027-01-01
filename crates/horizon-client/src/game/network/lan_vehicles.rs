@@ -9,7 +9,7 @@
 //! here with the rider's input (`ServerPlayer.getLastClientMoveIntent`).
 //! Sneaking gets out (`Player.rideTick`: `wantsToStopRiding`), and the client
 //! is teleported where the player lands (`ServerPlayer.dismountTo`).
-use super::{Dim, Game, Keys, lan::LanHost, minecarts::SEAT};
+use super::{Dim, Game, Keys, lan::LanHost, minecarts};
 use horizon_client::collisions::SceneCollisions;
 use horizon_client::lan::guest::Guest;
 use horizon_client::lan::hub::{VehicleEffect, no_blocks_in};
@@ -417,7 +417,7 @@ impl Game<'_> {
                     return None;
                 }
                 let c = game.cushions.iter().find(|c| Some(c.id) == game.riding)?;
-                let p = c.seat();
+                let p = c.seat(game.rider_attachment());
                 return Some([p.x, p.y, p.z]);
             }
             // An armor stand, a display, a marker...: the rider keeps its seat as the vehicle is
@@ -434,7 +434,7 @@ impl Game<'_> {
                     game.dismount(i);
                     return None;
                 }
-                let p = game.boat_seat(i, boat_seat);
+                let p = game.boat_seat(i, boat_seat, game.rider_attachment());
                 return Some([p.x, p.y, p.z]);
             }
             // The minecart moves with the rider's input, and lets it out when
@@ -521,29 +521,30 @@ impl Game<'_> {
             }
             return;
         }
+        let below = self.guest_attachment(conn);
         let at = self
             .boats
             .iter()
             .position(|b| b.id == vehicle)
             .map(|i| {
                 let seat = usize::from(!self.guest_controls_vehicle(conn, vehicle));
-                (self.boats[i].position, self.boat_seat(i, seat))
+                (self.boats[i].position, self.boat_seat(i, seat, below))
             })
             .or_else(|| {
                 self.carts
                     .iter()
                     .find(|c| c.id == vehicle)
-                    .map(|c| (c.position, c.position.add_vector(Vec3::new(0.0, SEAT, 0.0))))
+                    .map(|c| (c.position, minecarts::player_seat(c.position, below)))
             })
             .or_else(|| {
                 self.cushions
                     .iter()
                     .find(|c| c.id == vehicle)
-                    .map(|c| (c.position, c.seat()))
+                    .map(|c| (c.position, c.seat(below)))
             })
             .or_else(|| {
                 self.player_vehicle_seat(vehicle)
-                    .map(|s| (s.position, s.player_seat()))
+                    .map(|s| (s.position, s.player_seat(below)))
             });
         if let Some((p, seat)) = at {
             let Some(host) = self.lan.as_mut() else {
@@ -977,7 +978,8 @@ impl Game<'_> {
         // last fluid sample. The server walks the accepted moves at tick time.
         let fall = self.boat_fall(&self.boats[i], target.y - old.y);
         self.boats.update(i, |b| b.fall_distance = fall);
-        let seat = self.player_boat_seat(i);
+        let below = self.guest_attachment(conn);
+        let seat = self.boat_seat(i, 0, below);
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -985,6 +987,12 @@ impl Game<'_> {
             g.previous_position = g.position;
             g.position = [seat.x, seat.y, seat.z];
         });
+    }
+
+    /// How far below a vehicle's passenger point the guest `conn` sits.
+    fn guest_attachment(&mut self, conn: u32) -> f64 {
+        self.as_guest_here(conn, |game| game.rider_attachment())
+            .unwrap_or(horizon_client::mobs::riders::attachment_points::AVATAR_VEHICLE)
     }
 
     /// `Entity.getControllingPassenger` of a vehicle a server player rides: a

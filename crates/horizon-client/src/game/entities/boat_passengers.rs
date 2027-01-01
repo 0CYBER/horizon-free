@@ -31,9 +31,6 @@ enum Met {
 
 /// `Entity.boardingCooldown` once a mob leaves its boat.
 pub(super) const BOARDING_COOLDOWN: i32 = 60;
-/// `Player.DEFAULT_VEHICLE_ATTACHMENT`: how far below the seat a player's
-/// feet are.
-const PLAYER_RIDING_OFFSET: f64 = 0.6;
 
 /// How many box queries the walk over every mob answers, once a write to the mob list has
 /// made the grid stale, before a new grid is built: about what building one costs (with
@@ -385,16 +382,17 @@ impl Game<'_> {
             .as_ref()
             .and_then(|r| listed.iter().position(|&p| p == r.entity_id as u32))
         {
-            return b.seat(index, listed.len(), false, PLAYER_RIDING_OFFSET, false);
+            return b.seat(index, listed.len(), false, self.rider_attachment(), false);
         }
-        self.boat_seat(i, 0)
+        self.boat_seat(i, 0, self.rider_attachment())
     }
-    /// `Entity.positionRider` for a player whose seat the server has assigned.
-    pub(super) fn boat_seat(&self, i: usize, index: usize) -> Vec3 {
+    /// `Entity.positionRider` for a player whose seat the server has assigned,
+    /// and whose feet are `below` it.
+    pub(super) fn boat_seat(&self, i: usize, index: usize, below: f64) -> Vec3 {
         let b = &self.boats[i];
         let (aboard, players) = self.seat_counts(b.id);
         let count = aboard + usize::from(players == 0);
-        b.seat(index, count, false, PLAYER_RIDING_OFFSET, false)
+        b.seat(index, count, false, below, false)
     }
     /// `getRootVehicle` of mob `j`: the mob or boat at the bottom of what it
     /// rides, None when it rides nothing.

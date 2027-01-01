@@ -7,7 +7,7 @@ use crate::mobs::{Mob, Species, camel, polar_bear, sniffer, warden};
 use mod_api::{EntityAttachment, Pose};
 
 /// `Avatar.DEFAULT_VEHICLE_ATTACHMENT`.
-const AVATAR_VEHICLE: f64 = 0.6;
+pub const AVATAR_VEHICLE: f64 = 0.6;
 
 /// `EntityAttachment.createFallbackPoints`: the only point of a size that lists none.
 pub fn fallback(attachment: EntityAttachment, height: f32) -> [f64; 3] {

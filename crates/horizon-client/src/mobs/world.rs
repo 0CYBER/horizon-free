@@ -809,11 +809,9 @@ impl MobWorld<'_> {
                 position: p.position,
                 eye_y: p.eye[1],
                 bounds: p.bounds,
-                // A riding player's seat is `Avatar.DEFAULT_VEHICLE_ATTACHMENT`
-                // (0.6) above its feet.
                 hitbox: if p.passenger {
                     let (lo, hi) = (p.bounds.min_position(), p.bounds.max_position());
-                    let y = (p.position.y + f64::from(0.6_f32)).max(lo.y);
+                    let y = (p.position.y + p.vehicle_attachment).max(lo.y);
                     Aabb::new(Vec3::new(lo.x, y, lo.z), hi)
                 } else {
                     p.bounds
@@ -1267,6 +1265,7 @@ pub(crate) fn test_player(position: Vec3) -> super::PlayerView {
         sleep_timer: 0,
         passenger: false,
         riding_vehicle: None,
+        vehicle_attachment: 0.6,
         vehicle: None,
     }
 }

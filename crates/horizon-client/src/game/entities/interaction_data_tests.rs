@@ -110,6 +110,7 @@ fn the_live_settings_are_what_the_interaction_saves() {
         let default = InteractionState {
             width: 1.0,
             height: 1.0,
+            resized: false,
             response: false,
             attack: None,
             interaction: None,
@@ -127,6 +128,7 @@ fn the_live_settings_are_what_the_interaction_saves() {
         let live = find(game, [66, 0, 0, 1]);
         let edited = InteractionState {
             width: 2.5,
+            resized: true,
             response: true,
             attack: Some(PlayerAction {
                 player: [1, 2, 3, 4],

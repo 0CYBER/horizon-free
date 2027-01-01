@@ -5,12 +5,9 @@
 //! default passenger attachment and gets off on sneak, as vanilla's `Entity` does for a vehicle that
 //! overrides neither.
 use super::entity::{Entity, with_entity};
-use super::{Game, Keys, commands::Target};
+use super::{Game, Keys, commands::Target, interactions::InteractionState};
+use horizon_client::mobs::riders::attachment_points::AVATAR_VEHICLE;
 use horizon_core::geometry::Vec3;
-use horizon_core::nbt::Tag;
-
-/// `Avatar.DEFAULT_VEHICLE_ATTACHMENT`: a player sits this far below the vehicle's passenger point.
-const PLAYER_VEHICLE_ATTACHMENT: f64 = 0.6;
 
 /// Such a vehicle: where it is, and how tall and wide its box is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,11 +19,11 @@ pub(super) struct Seat {
 
 impl Seat {
     /// `Entity.positionRider` for a player: the default passenger attachment `(0, height, 0)`
-    /// (`EntityAttachments.createDefault`), less the player's vehicle attachment.
-    pub fn player_seat(&self) -> Vec3 {
+    /// (`EntityAttachments.createDefault`), less the player's vehicle attachment, `below`.
+    pub fn player_seat(&self, below: f64) -> Vec3 {
         Vec3::new(
             self.position.x,
-            self.position.y + self.height - PLAYER_VEHICLE_ATTACHMENT,
+            self.position.y + self.height - below,
             self.position.z,
         )
     }
@@ -42,20 +39,15 @@ impl Seat {
 
 /// The box height of an entity Horizon keeps as its compound, from its type's `EntityDimensions` (the
 /// passenger attachment sits on top of it): displays and markers are `sized(0, 0)`, an interaction is as
-/// tall as its `height` (1 by default), an area effect cloud half a block.
-fn other_height(kind: &str, tag: Option<&Tag>) -> (f64, f32) {
+/// tall as its `height` once that or its width was set, an area effect cloud half a block.
+fn other_height(kind: &str, interaction: Option<InteractionState>) -> (f64, f32) {
     match kind {
         "minecraft:interaction" => {
-            let field = |key: &str| match tag.and_then(|t| t.get(key)) {
-                Some(Tag::Float(v)) => Some(f64::from(f32::from_bits(*v))),
-                _ => None,
-            };
-            (
-                field("height").unwrap_or(1.0),
-                field("width").unwrap_or(1.0) as f32,
-            )
+            let [width, height] = interaction.map_or([0.0; 2], |i| i.seat_size());
+            (f64::from(height), width)
         }
         "minecraft:area_effect_cloud" => (0.5, 6.0),
+        "minecraft:eye_of_ender" => (0.25, 0.25),
         _ => (0.0, 0.0),
     }
 }
@@ -73,12 +65,10 @@ impl Game<'_> {
     /// The armor stand or kept entity `id` as a vehicle, if it is one.
     pub(super) fn seat(&self, id: u32) -> Option<Seat> {
         if let Some(a) = self.armor_stands.iter().find(|a| a.id == id) {
-            let (height, width) =
-                horizon_gameplay::seats::armor_stand_dimensions(a.marker, a.small);
             return Some(Seat {
                 position: a.position,
-                height,
-                width,
+                height: a.seat_height(),
+                width: a.dims()[0],
             });
         }
         if let Some(row) = self.general_row(id)
@@ -109,7 +99,7 @@ impl Game<'_> {
         if matches!(o.kind.as_str(), "minecraft:marker" | "marker") {
             return None;
         }
-        let (height, width) = other_height(&o.kind, self.persist_raw(id));
+        let (height, width) = other_height(&o.kind, o.interaction);
         Some(Seat {
             position: o.position,
             height,
@@ -178,9 +168,23 @@ impl Game<'_> {
         })
     }
 
-    /// `Entity.getDismountLocationForPassenger` of a [`Self::plain_vehicle`]: on top of its box. A hanging
-    /// entity's position is the middle of its box, so that is not its passenger point.
+    /// `Entity.getDismountLocationForPassenger` of a [`Self::seat`] or a [`Self::plain_vehicle`]:
+    /// on top of its box. A hanging entity's position is the middle of its box,
+    /// so that is not its passenger point.
     pub(super) fn plain_vehicle_dismount(&self, id: u32) -> Option<Vec3> {
+        if let Some(a) = self.armor_stands.iter().find(|a| a.id == id) {
+            let up = Vec3::new(0.0, f64::from(a.dims()[1]), 0.0);
+            return Some(a.position.add_vector(up));
+        }
+        if let Some(o) = self.others.iter().find(|o| o.id == id)
+            && let Some(state) = o.interaction
+        {
+            let top = state.bounds(o.position).max_position().y;
+            return Some(Vec3::new(o.position.x, top, o.position.z));
+        }
+        if let Some(seat) = self.seat(id) {
+            return Some(seat.dismount());
+        }
         let target = self.plain_vehicle(id)?;
         let [x, _, z] = self.target_position(target)?;
         let top = match target {
@@ -217,9 +221,16 @@ impl Game<'_> {
         guest.seat_y.filter(|&(seat, _)| seat == id).map(|(_, y)| y)
     }
 
+    /// How far below a vehicle's passenger point the acting player sits.
+    pub(super) fn rider_attachment(&self) -> f64 {
+        self.player
+            .as_ref()
+            .map_or(AVATAR_VEHICLE, |p| p.vehicle_attachment())
+    }
+
     /// Seats the player in place on such a vehicle (`ServerPlayer.startRiding`: at once, as a teleport).
     pub(super) fn board_seat(&mut self, id: u32, seat: Seat) {
-        let at = seat.player_seat();
+        let at = seat.player_seat(self.rider_attachment());
         if let Some(player) = self.player.as_mut() {
             player.position = at;
             player.velocity = Vec3::ZERO;
@@ -268,7 +279,7 @@ impl Game<'_> {
             return None;
         }
         self.note_seat_height(id, seat.position.y);
-        let at = seat.player_seat();
+        let at = seat.player_seat(self.rider_attachment());
         if let Some(p) = self.player.as_mut() {
             self.previous_position = p.position;
             p.position = at;
@@ -309,6 +320,7 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_core::nbt::Tag;
 
     #[test]
     fn a_player_sits_on_the_passenger_point_and_gets_off_on_top() {
@@ -318,7 +330,7 @@ mod tests {
             height: 0.0,
             width: 0.0,
         };
-        assert_eq!(display.player_seat(), Vec3::new(1.5, 63.4, -2.5));
+        assert_eq!(display.player_seat(0.6), Vec3::new(1.5, 63.4, -2.5));
         assert_eq!(display.dismount(), Vec3::new(1.5, 64.0, -2.5));
         // An armor stand: its passenger point on top of its 1.975 box.
         let stand = Seat {
@@ -326,7 +338,7 @@ mod tests {
             height: 1.975,
             width: 0.5,
         };
-        assert!((stand.player_seat().y - 65.375).abs() < 1e-9);
+        assert!((stand.player_seat(0.6).y - 65.375).abs() < 1e-9);
         assert!((stand.dismount().y - 65.975).abs() < 1e-9);
     }
 
@@ -334,7 +346,14 @@ mod tests {
     fn kept_entities_are_as_tall_as_their_type() {
         assert_eq!(other_height("minecraft:item_display", None), (0.0, 0.0));
         assert_eq!(other_height("minecraft:marker", None), (0.0, 0.0));
-        assert_eq!(other_height("minecraft:interaction", None), (1.0, 1.0));
+        // `Interaction` keeps its type's 0 by 0 until a size is set, even to the default again.
+        let mut interaction = InteractionState::from_tag(&Tag::Compound(Default::default()));
+        let seat = |state| other_height("minecraft:interaction", Some(state));
+        assert_eq!(seat(interaction), (0.0, 0.0));
+        interaction.resized = true;
+        assert_eq!(seat(interaction), (1.0, 1.0));
+        let wide = Tag::compound([("width", Tag::Float(2.0_f32.to_bits()))]);
+        assert_eq!(seat(InteractionState::from_tag(&wide)), (1.0, 2.0));
         assert_eq!(
             other_height("minecraft:area_effect_cloud", None),
             (0.5, 6.0)

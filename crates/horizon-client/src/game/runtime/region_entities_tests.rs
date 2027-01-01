@@ -547,6 +547,7 @@ fn what_a_players_mount_rides_stays_until_the_player_goes() {
     crate::game::region_teleport_tests::on_server_stack(|| {
         region_of_two_far_players(|a, spare, _shared, spares| {
             spares.give(spare);
+            let _b = a.region_topology().born.into_iter().next().unwrap().game;
             let cow = a.res.mob_types().get("minecraft:cow").unwrap().clone();
             let at = Vec3::new(FAR + 2.5, 64.0, 5.5);
             a.spawn_primed_tnt(

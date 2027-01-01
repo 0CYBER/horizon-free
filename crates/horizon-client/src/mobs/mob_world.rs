@@ -91,6 +91,8 @@ pub struct PlayerView {
     pub passenger: bool,
     /// The vehicle entity id, including mounts without a `Vehicle` follow view.
     pub riding_vehicle: Option<u32>,
+    /// How far above its feet the player's seat is while it rides (`PlayerMotion::vehicle_attachment`).
+    pub vehicle_attachment: f64,
     /// The boat or nautilus the player rides and steers (`getControllingPassenger`).
     pub vehicle: Option<Vehicle>,
 }

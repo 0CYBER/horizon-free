@@ -657,7 +657,11 @@ fn a_ridden_item_or_projectile_travels_without_the_player_a_mod_refuses() {
     use horizon_client::projectiles::{Projectile, ProjectileKind};
     with_gate(|game, spare, heard| {
         let (at, entry) = (Vec3::new(0.5, 64.0, 0.5), BlockPos::new(0, 64, 0));
-        for (kind, refused) in [("item", false), ("item", true), ("snowball", false)] {
+        for (kind, rider, refused) in [
+            ("item", 12, true),
+            ("item", 12, false),
+            ("snowball", 13, false),
+        ] {
             let label = format!("{kind}, refused: {refused}");
             let id = if kind == "item" {
                 let stone = horizon_client::items::ItemStack::new("minecraft:stone", 1);
@@ -670,8 +674,8 @@ fn a_ridden_item_or_projectile_travels_without_the_player_a_mod_refuses() {
                 game.creatures.projectiles.push(ball);
                 game.next_entity
             };
-            (game.lan.as_mut().unwrap().hub).update_guest(12, |g| g.vehicle = Some(id));
-            spare.store(if refused { 12 } else { 0 }, Ordering::Relaxed);
+            (game.lan.as_mut().unwrap().hub).update_guest(rider, |g| g.vehicle = Some(id));
+            spare.store(if refused { rider } else { 0 }, Ordering::Relaxed);
             heard.lock().unwrap().clear();
             let waiting = game.portals.arrivals.len();
             if kind == "snowball" {
@@ -681,13 +685,12 @@ fn a_ridden_item_or_projectile_travels_without_the_player_a_mod_refuses() {
             game.leave_through_portal(id, entry);
             game.carry_riders_through_portals();
             let asked: Vec<_> = heard.lock().unwrap().iter().map(|e| e.0).collect();
-            assert_eq!(asked, [id, 12], "{label}");
+            assert_eq!(asked, [id, rider], "{label}");
             assert_eq!(game.portals.arrivals.len(), waiting + 1, "{label}");
             assert!(game.level_entity(id as i32).is_none(), "{label}");
-            let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+            let guest = game.lan.as_ref().unwrap().hub.guest(rider).unwrap();
             assert_eq!(guest.vehicle, None, "{label}");
-            assert_eq!(game.on_server_trip(12), !refused, "{label}");
-            game.server_trips.clear();
+            assert_eq!(game.on_server_trip(rider), !refused, "{label}");
         }
     });
 }

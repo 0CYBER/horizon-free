@@ -394,10 +394,7 @@ mod tests {
                 .expect("the packet's steps play");
             assert!((first[0] - 2.0 / 3.0).abs() < 1e-6, "{first:?}");
             assert_eq!(first[2], 0.0);
-            assert!(
-                (first[1] - crate::game::minecarts::SEAT).abs() < 1e-6,
-                "{first:?}"
-            );
+            assert!((first[1] + 0.4125).abs() < 1e-6, "{first:?}");
             // Third tick at a quarter: alpha 3/4 over the batch, halfway
             // between the east and south steps (the curve's midpoint).
             game.tick_remote_entities(true);

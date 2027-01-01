@@ -782,7 +782,7 @@ impl Game<'_> {
             self.get_up_from_cushion(&c);
             return true;
         }
-        let seat = c.seat();
+        let seat = c.seat(self.rider_attachment());
         if let Some(p) = self.player.as_mut() {
             self.previous_position = p.position;
             p.position = seat;

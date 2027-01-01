@@ -158,6 +158,19 @@ impl Dimensions {
     }
 }
 impl PlayerMotion {
+    /// How far below its vehicle's passenger point a player sits: its pose's vehicle attachment
+    /// (`Avatar.POSES`) at its scale. `Entity.startRiding` stands a player up, so a swim or glide
+    /// left from before the ride doesn't count.
+    pub fn vehicle_attachment(&self) -> f64 {
+        use crate::mobs::riders::attachment_points::avatar_point;
+        let pose = if self.held_pose || self.pose == Pose::SpinAttack {
+            self.pose
+        } else {
+            Pose::Standing
+        };
+        let (point, height) = (mod_api::EntityAttachment::Vehicle, self.dimensions.height);
+        avatar_point(point, pose.into(), height, self.scale)[1]
+    }
     /// `LivingEntity.aiStep` counting down `autoSpinAttackTicks` for a
     /// server's copy of a player, which runs no client tick: the spin ends
     /// after its ticks and its damage goes with it, so the pose (and the eye

@@ -493,8 +493,10 @@ pub fn push_along(push: Vec3, movement: Vec3) -> Vec3 {
         push
     }
 }
-/// The minecart's passenger attachment minus Player.DEFAULT_VEHICLE_ATTACHMENT.
-pub const SEAT: f64 = PASSENGER_Y - 0.6;
+/// `Entity.positionRider` for a player in a minecart at `at`, whose own vehicle attachment is `below`.
+pub fn player_seat(at: Vec3, below: f64) -> Vec3 {
+    Vec3::new(at.x, at.y + PASSENGER_Y - below, at.z)
+}
 /// The placeholder container key under which an open cart's items live.
 pub const CART_KEY_Y: i32 = horizon_client::lan::menu::VEHICLE_KEY_Y;
 

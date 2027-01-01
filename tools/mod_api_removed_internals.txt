@@ -2154,6 +2154,9 @@ horizon_client::game::take_first_launch  kind=fn  #32144
 horizon_client::game::tick_sleep_timer  kind=fn  #32144
 horizon_client::game::view_vector  kind=fn  #32144
 horizon_client::game::write_level_for_role  kind=fn  #32144
+# A player's seat now comes from the player's own scaled attachment (`PlayerMotion::vehicle_attachment`).
+horizon_client::game::boat_passengers::PLAYER_RIDING_OFFSET  kind=const  #32761
+horizon_client::game::seats::PLAYER_VEHICLE_ATTACHMENT  kind=const  #32761
 # Helper types, constants, and functions moved from net.rs into net::{configure, login_flow, play_loop, reason, status_ping} (#32175); public/crate items remain re-exported in net.rs.
 horizon_client_lib::net::BundleEntry  #32175
 horizon_client_lib::net::KEEPALIVE_LOOKAHEAD_BYTES  #32175

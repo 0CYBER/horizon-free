@@ -692,6 +692,7 @@ mod golem_touch_tests {
                 sleep_timer: 0,
                 passenger: false,
                 riding_vehicle: None,
+                vehicle_attachment: 0.6,
                 vehicle: None,
             });
             let mut slime = Mob::new(

@@ -459,11 +459,8 @@ fn a_bound_cart_commits_the_ridden_tick() {
     bound_cart_case(CartKind::Rideable, |game| {
         game.carts.update(0, |cart| cart.in_water = true);
         game.player = Some(
-            horizon_client::motion::PlayerMotion::new(
-                game.motion,
-                Vec3::new(0.5, 70.0 + SEAT, 0.5),
-            )
-            .unwrap(),
+            horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(0.5, 69.5875, 0.5))
+                .unwrap(),
         );
         game.riding = Some(71);
         assert!(game.tick_cart_riding(Keys::default()));

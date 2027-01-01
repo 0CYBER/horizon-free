@@ -136,6 +136,9 @@ impl PlayerAction {
 pub(super) struct InteractionState {
     pub width: f32,
     pub height: f32,
+    /// Whether the size ever differed from the default. Until then `Entity.dimensions`, which
+    /// seats the passengers, stay the type's, 0 by 0, though the box is 1 by 1 from the start.
+    pub resized: bool,
     pub response: bool,
     pub attack: Option<PlayerAction>,
     pub interaction: Option<PlayerAction>,
@@ -148,12 +151,22 @@ impl InteractionState {
     pub fn bounds(&self, position: Vec3) -> Aabb {
         box_at(position, self.width, self.height)
     }
+    /// `Entity.dimensions`, as `[width, height]`: a passenger sits on top of them.
+    pub fn seat_size(&self) -> [f32; 2] {
+        if self.resized {
+            [self.width, self.height]
+        } else {
+            [0.0; 2]
+        }
+    }
     /// `Interaction.readAdditionalSaveData`: the dimensions, optional action records and response.
     pub fn from_tag(tag: &horizon_core::nbt::Tag) -> Self {
         let float = |key| horizon_client::save::float(tag.get(key)).unwrap_or(1.0) as f32;
+        let (width, height) = (float("width"), float("height"));
         Self {
-            width: float("width"),
-            height: float("height"),
+            width,
+            height,
+            resized: [width, height] != [1.0; 2],
             response: horizon_client::entity_nbt::flag(tag, "response"),
             attack: PlayerAction::from_tag(tag.get("attack")),
             interaction: PlayerAction::from_tag(tag.get("interaction")),
