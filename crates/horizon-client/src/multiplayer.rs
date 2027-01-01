@@ -198,6 +198,8 @@ pub enum DisconnectBack {
     /// `DisconnectedScreen.init` when `!minecraft.allowsMultiplayer()`: "Back to Title Screen"
     /// (`gui.toTitle`), to the title screen whatever the parent was.
     NoMultiplayer,
+    /// `QuickPlay.joinSingleplayerWorld`: "Back to World List" (`gui.toWorld`), to Select World.
+    WorldList,
 }
 
 impl DisconnectBack {
@@ -218,6 +220,7 @@ impl DisconnectBack {
             }
             Self::Realms => crate::lang::get_or("gui.back", "Back"),
             Self::NoMultiplayer => crate::lang::get_or("gui.toTitle", "Back to Title Screen"),
+            Self::WorldList => crate::lang::get_or("gui.toWorld", "Back to World List"),
         }
     }
     /// What pressing it asks the title screen to do.
@@ -225,6 +228,7 @@ impl DisconnectBack {
         match self {
             Self::ServerList => Outcome::Open(Box::new(Screen::list(saves))),
             Self::Realms => Outcome::Realms,
+            Self::WorldList => Outcome::Worlds,
             Self::SinglePlayer | Self::NoMultiplayer => Outcome::Back,
         }
     }
@@ -311,6 +315,8 @@ pub enum Outcome {
     OpenFolder(PathBuf),
     /// The Realms screen (`RealmsMainScreen`), which a Realm's disconnect screen returns to.
     Realms,
+    /// Select World (`SelectWorldScreen`), which a failed quick play's screen returns to.
+    Worlds,
 }
 
 /// The job of [`Screen::buttons`]'s button `id`, for the controller.
@@ -325,6 +331,18 @@ pub fn button_action(id: u8) -> Option<crate::widgets::Action> {
 }
 
 impl Screen {
+    /// `QuickPlay.joinSingleplayerWorld`: the world asked for does not exist.
+    pub fn quick_play_failed() -> Self {
+        Self::Disconnected {
+            title: DisconnectTitle::QuickPlayFailed,
+            reason: Text::translate("quickplay.error.invalid_identifier", &[]),
+            retry: None,
+            lines: std::cell::Cell::new(1),
+            back: DisconnectBack::WorldList,
+            report: None,
+            bug_report: None,
+        }
+    }
     /// The id native mods see for this screen (`ScreenView.id`, the
     /// screen hooks): one per variant, a hook's contract, so it stays the
     /// same from release to release. A new variant must add one.

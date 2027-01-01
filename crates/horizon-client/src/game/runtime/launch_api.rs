@@ -93,7 +93,7 @@ pub const OPTIONS: &[LaunchOption] = &[
     option(
         "--quickPlaySingleplayer",
         Some("WORLD"),
-        "Opens this world of `saves/` at start, only if it exists (else the title screen). WORLD is one folder name: a path is refused.",
+        "Opens this world of `saves/` at start, only if it exists (else an error screen). WORLD is one folder name, a path is refused; an empty one is the last played world.",
     ),
     option(
         "--quickPlayMultiplayer",
@@ -536,6 +536,7 @@ mod tests {
             );
         }
         assert!(parse(&["--quickPlaySingleplayer", "E2E World"]).is_ok());
+        assert!(parse(&["--quickPlaySingleplayer", ""]).is_ok());
     }
 
     /// The content a build says it loads is what its checks take: content mods of api 0.2,

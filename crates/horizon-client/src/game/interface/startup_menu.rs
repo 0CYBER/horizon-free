@@ -55,6 +55,8 @@ pub(super) struct StartupMenu {
     /// the screen it leaves (`Screen.clearFocus`).
     focus_screen: u64,
     pub pending: Option<PendingWorldEntry>,
+    /// Quick play's world does not exist: the title opens on its error.
+    quick_play_failed: bool,
     pub reload_packs: bool,
     /// Browse mods' worker (`mod_browser`).
     mod_jobs: super::mod_browser::Jobs,
@@ -104,6 +106,7 @@ impl StartupMenu {
         };
         let mut menu = Self {
             pending,
+            quick_play_failed: options.quick_play_failed,
             ..Default::default()
         };
         menu.root = options.resources.clone();
@@ -163,6 +166,10 @@ impl StartupMenu {
             // Gui.addInitialScreens: the accessibility onboarding comes first.
             if settings.file.bool("onboardAccessibility") {
                 title.start_onboarding();
+            } else if self.quick_play_failed {
+                title.mode = horizon_client::title::Mode::Multiplayer(
+                    horizon_client::multiplayer::Screen::quick_play_failed(),
+                );
             }
             self.title = Some(title);
         }

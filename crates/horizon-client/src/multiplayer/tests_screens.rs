@@ -588,6 +588,16 @@ fn a_realm_disconnect_says_back_to_realms_and_no_multiplayer_goes_to_the_title()
     });
 }
 
+/// `QuickPlay.joinSingleplayerWorld`'s DisconnectedScreen: its button leads to Select World.
+#[test]
+fn a_failed_quick_play_goes_back_to_the_world_list() {
+    let saves = std::path::PathBuf::from("saves");
+    let mut screen = Screen::quick_play_failed();
+    let click = screen.click(Some(54), 0.0, 0.0, (427.0, 240.0), &saves);
+    assert!(matches!(click, Outcome::Worlds));
+    assert!(matches!(screen.escape(&saves), Outcome::Worlds));
+}
+
 #[test]
 fn disconnect_screen_narrates_a_translated_reason() {
     let language = crate::lang::Language::of(

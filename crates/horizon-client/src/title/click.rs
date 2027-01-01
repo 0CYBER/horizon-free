@@ -267,6 +267,10 @@ impl Title {
                     self.open_realms_after_disconnect();
                     Action::None
                 }
+                crate::multiplayer::Outcome::Worlds => {
+                    self.enter_singleplayer();
+                    Action::None
+                }
                 crate::multiplayer::Outcome::None | crate::multiplayer::Outcome::Open(_) => {
                     Action::None
                 }

@@ -535,6 +535,10 @@ pub(super) fn start_game<'a>(
             // Gui.addInitialScreens: the accessibility onboarding comes first.
             if game.settings.file.bool("onboardAccessibility") {
                 title.start_onboarding();
+            } else if game.options.quick_play_failed {
+                title.mode = horizon_client::title::Mode::Multiplayer(
+                    horizon_client::multiplayer::Screen::quick_play_failed(),
+                );
             }
             game.show_title(title);
         }

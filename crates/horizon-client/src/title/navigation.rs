@@ -827,6 +827,10 @@ impl Title {
                     self.open_realms_after_disconnect();
                     return;
                 }
+                crate::multiplayer::Outcome::Worlds => {
+                    self.enter_singleplayer();
+                    return;
+                }
                 _ => {}
             }
         }

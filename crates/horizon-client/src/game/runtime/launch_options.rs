@@ -103,9 +103,23 @@ pub(crate) struct Options {
     pub(super) game_dir: Option<PathBuf>,
     /// `--quickPlaySingleplayer`, checked once the game folder is known.
     pub(super) quick_play: Option<String>,
+    /// The world `--quickPlaySingleplayer` asked for does not exist.
+    pub(super) quick_play_failed: bool,
     pub(super) session_file: Option<String>,
     /// `--session-stdin`: the session file's JSON comes on standard input instead.
     pub(super) session_stdin: bool,
+}
+
+/// `QuickPlay.connect`: the world `id` names, or the last played one for a blank id. None when
+/// there is no such world.
+fn quick_play_world(saves: &std::path::Path, id: String) -> Option<String> {
+    if id.trim().is_empty() {
+        let worlds = horizon_client::title::list_worlds(saves);
+        return worlds.into_iter().next().map(|w| w.folder);
+    }
+    horizon_client::save::level_dat_path(&saves.join(&id))
+        .is_file()
+        .then_some(id)
 }
 
 impl Options {
@@ -188,15 +202,11 @@ impl Options {
                 .and_then(|()| std::env::set_current_dir(&dir))
                 .map_err(|e| format!("game folder {}: {e}", dir.display()))?;
         }
-        // Vanilla's quick play (Main, QuickPlay.joinSingleplayerWorld): only a
-        // world that exists opens; else the title screen. --world also creates one.
+        // Vanilla's quick play (Main, QuickPlay.joinSingleplayerWorld): only a world that
+        // exists opens, else its error screen. --world also creates one.
         if let Some(world) = o.quick_play.take() {
-            let path = std::env::current_dir()?.join("saves").join(&world);
-            if horizon_client::save::level_dat_path(&path).is_file() {
-                o.world = Some(world);
-            } else {
-                eprintln!("Quick play: there is no world {world} in saves/");
-            }
+            o.world = quick_play_world(&std::env::current_dir()?.join("saves"), world);
+            o.quick_play_failed = o.world.is_none();
         }
         Ok(o)
     }
@@ -285,6 +295,7 @@ impl Options {
             fullscreen: false,
             game_dir: Some(context.game_dir),
             quick_play: None,
+            quick_play_failed: false,
             session_file: std::env::var("HORIZON_SESSION_FILE").ok(),
             session_stdin: false,
         };
@@ -293,7 +304,7 @@ impl Options {
                 Argument::Switch(arg) => match arg.as_str() {
                     "--help" | "-h" => {
                         println!(
-                            "Horizon — Minecraft Java Edition {} in Rust\n\n  --resources PATH        Prepared resources (horizon-prepare)\n  --render-distance N     Chunks, 2..128 (default 12)\n  --world NAME            World folder under saves/ (default \"New World\")\n  --seed N                World seed for new worlds (default random)\n  --width N, --height N   Window size (default 1280 x 720)\n  --creative              Creative mode (default survival)\n  --test-terrain          Simple test terrain instead of vanilla generation\n  --game-tests            Enable test-only mod content (or HORIZON_GAME_TESTS=1/true)\n  --frames N              Exit after N frames (testing)\n  --world-frames N        Exit after N frames drawn in the world (testing)\n  --smoke-report PATH     Write a JSON report on exit\n  --benchmark SCENARIO    Run a benchmark (standard, village, forest, ocean, mountain, travel, ab:SWITCH), write its report to benchmarks/ and quit\n  --profile               With --benchmark: also write a performance capture that embeds the report\n  --benchmark-set S=V     With --benchmark travel: set gpu-culling, section-cull, section-sides or section-draws\n  --agent-session MODE    Supervisor only (rendered or logic, via horizon-ctl session or horizon-ctl mcp --isolated)\n  --agent-fps N           Rendered session frame cap (1..240, default 30)\n  --control               Accept horizon-ctl commands on a local socket\n  --control-socket PATH   Control socket path (default $XDG_RUNTIME_DIR/horizon-control.sock)\n  --server HOST[:PORT]    Join a multiplayer server (offline mode) at start\n  --quickPlaySingleplayer WORLD  Open this world of saves/ at start, only if it exists (vanilla's)\n  --quickPlayMultiplayer HOST[:PORT]  The same as --server (vanilla's name)\n  --name NAME             Player name for multiplayer (default: generated once, kept in horizon-player.txt)\n  --session-file PATH     Signed-in account from the launcher (read once, then deleted)\n  --session-stdin         The same account as JSON on standard input\n  --game-dir DIR          Game folder: saves, options.txt, packs, mods (default: the working directory)\n  --home DIR              Logs and crash reports (default $HORIZON_HOME, else the platform data folder)\n  --player-dir DIR        This player's own files when several play in one game folder: options.txt, logs, horizon-player.txt, servers.dat, screenshots\n  --fullscreen            Open the window fullscreen\n  --launch-api            Print the Launch API version and options as JSON (docs/api/launch.md)\n  --gpu-diag              Print GPU/backend diagnostics as JSON and exit\n  --dev-mod PATH          A content mod (.hmod or folder) to develop: always on\n  --pregen                Add Horizon's /pregen command (docs/pregeneration.md)\n  --no-experimental-warning  Open worlds with experimental settings without the unsupported-settings warning and its backup prompt\n  --warm-cache        Write the startup caches in the game folder (.horizon-cache) and quit\n\nSubcommands:\n  convert WORLD --into native|anvil [--resources DIR] [--verify] [--keep-staging]\n                          Experimental: convert a closed world between Anvil and native chunk storage\n\nControls: mouse look, WASD move, Space jump, Left Shift sneak, Left Ctrl sprint,\nleft click break, right click place/use, 1-9/scroll hotbar, E inventory,\nQ drop, F3 debug, Esc pause.",
+                            "Horizon — Minecraft Java Edition {} in Rust\n\n  --resources PATH        Prepared resources (horizon-prepare)\n  --render-distance N     Chunks, 2..128 (default 12)\n  --world NAME            World folder under saves/ (default \"New World\")\n  --seed N                World seed for new worlds (default random)\n  --width N, --height N   Window size (default 1280 x 720)\n  --creative              Creative mode (default survival)\n  --test-terrain          Simple test terrain instead of vanilla generation\n  --game-tests            Enable test-only mod content (or HORIZON_GAME_TESTS=1/true)\n  --frames N              Exit after N frames (testing)\n  --world-frames N        Exit after N frames drawn in the world (testing)\n  --smoke-report PATH     Write a JSON report on exit\n  --benchmark SCENARIO    Run a benchmark (standard, village, forest, ocean, mountain, travel, ab:SWITCH), write its report to benchmarks/ and quit\n  --profile               With --benchmark: also write a performance capture that embeds the report\n  --benchmark-set S=V     With --benchmark travel: set gpu-culling, section-cull, section-sides or section-draws\n  --agent-session MODE    Supervisor only (rendered or logic, via horizon-ctl session or horizon-ctl mcp --isolated)\n  --agent-fps N           Rendered session frame cap (1..240, default 30)\n  --control               Accept horizon-ctl commands on a local socket\n  --control-socket PATH   Control socket path (default $XDG_RUNTIME_DIR/horizon-control.sock)\n  --server HOST[:PORT]    Join a multiplayer server (offline mode) at start\n  --quickPlaySingleplayer WORLD  Open this world of saves/ at start, only if it exists; \"\" is the last played one (vanilla's)\n  --quickPlayMultiplayer HOST[:PORT]  The same as --server (vanilla's name)\n  --name NAME             Player name for multiplayer (default: generated once, kept in horizon-player.txt)\n  --session-file PATH     Signed-in account from the launcher (read once, then deleted)\n  --session-stdin         The same account as JSON on standard input\n  --game-dir DIR          Game folder: saves, options.txt, packs, mods (default: the working directory)\n  --home DIR              Logs and crash reports (default $HORIZON_HOME, else the platform data folder)\n  --player-dir DIR        This player's own files when several play in one game folder: options.txt, logs, horizon-player.txt, servers.dat, screenshots\n  --fullscreen            Open the window fullscreen\n  --launch-api            Print the Launch API version and options as JSON (docs/api/launch.md)\n  --gpu-diag              Print GPU/backend diagnostics as JSON and exit\n  --dev-mod PATH          A content mod (.hmod or folder) to develop: always on\n  --pregen                Add Horizon's /pregen command (docs/pregeneration.md)\n  --no-experimental-warning  Open worlds with experimental settings without the unsupported-settings warning and its backup prompt\n  --warm-cache        Write the startup caches in the game folder (.horizon-cache) and quit\n\nSubcommands:\n  convert WORLD --into native|anvil [--resources DIR] [--verify] [--keep-staging]\n                          Experimental: convert a closed world between Anvil and native chunk storage\n\nControls: mouse look, WASD move, Space jump, Left Shift sneak, Left Ctrl sprint,\nleft click break, right click place/use, 1-9/scroll hotbar, E inventory,\nQ drop, F3 debug, Esc pause.",
                             horizon_core::VANILLA_VERSION
                         );
                         return Ok(None);
@@ -422,10 +433,12 @@ impl Options {
                             "--world" => o.world = Some(value),
                             "--quickPlaySingleplayer" => {
                                 let mut parts = std::path::Path::new(&value).components();
-                                if !matches!(
-                                    (parts.next(), parts.next()),
-                                    (Some(std::path::Component::Normal(_)), None)
-                                ) {
+                                if !value.trim().is_empty()
+                                    && !matches!(
+                                        (parts.next(), parts.next()),
+                                        (Some(std::path::Component::Normal(_)), None)
+                                    )
+                                {
                                     return Err("not a folder name of saves/".into());
                                 }
                                 o.quick_play = Some(value);
@@ -582,6 +595,23 @@ mod tests {
             .unwrap()
             .unwrap()
             .time_limit()
+    }
+
+    #[test]
+    fn quick_play_opens_a_world_that_exists_or_the_last_played_one() {
+        let saves = tempfile::tempdir().unwrap();
+        let open = |id: &str| quick_play_world(saves.path(), id.to_owned());
+        assert_eq!(open(""), None);
+        for (name, seconds) in [("Old", 1_000), ("Recent", 3_000), ("Middle", 2_000)] {
+            let dir = saves.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            let level = std::fs::File::create(dir.join("level.dat")).unwrap();
+            let played = std::time::UNIX_EPOCH + Duration::from_secs(seconds);
+            level.set_modified(played).unwrap();
+        }
+        assert_eq!(open("Old").as_deref(), Some("Old"));
+        assert_eq!(open("Gone"), None);
+        assert_eq!(open(" ").as_deref(), Some("Recent"));
     }
 
     #[test]
