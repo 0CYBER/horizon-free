@@ -613,19 +613,22 @@ horizon_platform::lang::register(LANG)?;
 
 ## Extras that may leave the game
 
-Horizon's extras are Horizon-layer code. Each one is a candidate to become an optional native mod that players add
-themselves, or stays a cfg-gated module linked into the official build. None moves yet; the list is here so new work doesn't add to them. See [extras.md](extras.md) for each one:
+An [existing Extra](design/mod-first.md#moving-an-existing-client-extra) can leave the engine and
+still ship with the official client. Own name tag and chunk pregeneration already have their own
+Horizon crates. Horizon Inventory bundles Mouse Tweaks and sorting as a mod. Zoom, Keystrokes and
+FPS Counter are [separate registry packages](extras.md#moved-to-mods).
 
-- zoom (OptiFine-style), keystrokes and FPS overlays, own name tag;
-- Mouse Tweaks controls, sorting, scroll-wheel settings, smooth chat;
-- auto-reconnect, UI-sound channels, the music page;
-- the PvP & HUD presets and widgets, the AI agent page;
-- the Horizon Settings menu itself, the advanced menu that hosts them;
-- the renderer's extras: fullbright, dynamic lights, hidden block-break particles;
-- chunk pregeneration.
+The game still contains parts of these features.
 
-The minimap already moved to a native mod ([extras.md](extras.md#moved-to-native-mods)). Splitscreen,
-controllers and replay recording are not extras: they are platform ([above](#controllers-splitscreen-replays-and-ui-pages)).
+- Scroll-wheel settings and smooth chat
+- Auto-reconnect settings, UI sound channels and the music page
+- PvP and HUD presets and widgets, and the AI agent page
+- Horizon Settings and the advanced menu that hosts it
+- Fullbright, dynamic lights and hidden block-break particles in the renderer
+
+The game retains [minimap support](extras.md#moved-to-mods) for mods.
+[Splitscreen, controllers and replay recording](#controllers-splitscreen-replays-and-ui-pages)
+belong to the platform.
 
 ## The checks
 

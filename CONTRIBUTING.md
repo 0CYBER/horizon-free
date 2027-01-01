@@ -14,6 +14,8 @@ Its API reference comes from this repository's `docs/api/`.
 - **Bugs** belong in [GitHub issues](https://github.com/horizon-rust/horizon/issues). Include the steps to
   reproduce, what you expected, what happened, your Horizon version and your operating system.
 - **Mod-first design.** Keep specialized algorithms in shared Rust libraries and finished features in mods.
+  When moving [an existing client Extra](docs/design/mod-first.md#moving-an-existing-client-extra),
+  explain whether players control a setting or manage a separate package.
   For new mod APIs, platform capabilities or built-in gameplay, [propose the smallest missing primitive](docs/design/mod-first.md)
   before claiming or coding, even for a small PR. Check the [Modding Roadmap](docs/design/mod-api/roadmap.md)
   and [API direction](docs/design/mod-api/direction.md) first.

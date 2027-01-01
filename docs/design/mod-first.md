@@ -18,6 +18,32 @@ mod can ship with the game. Existing published contracts keep their [SDK guarant
 | Run a distant farm | Load chunks and enforce global spawn limits | Decide where and when to simulate a player |
 | Move a structure | Snapshot blocks and apply moves safely | Compute mass and inertia |
 
+## Moving an existing client Extra
+
+Decide what players manage before choosing a package. Moving code out of the engine under
+[M5](../layers.md#how-a-horizon-crate-plugs-in) is a separate decision from changing how it ships.
+
+| What the player manages | Where the feature belongs |
+| --- | --- |
+| A setting that updates with the official client | A Horizon crate such as `horizon-pregen` or `horizon-name-tag`. Use platform hooks and register it in `horizon-official`. Keep one setting and no mod ID. |
+| A package they can install, update and remove independently | A registry mod such as [Zoom or FPS Counter](../extras.md#moved-to-mods). A collection can group packages while preserving individual choices. |
+| A mod that needs to ship with the client and can be disabled separately | A bundled mod such as [Horizon Inventory](../../extras/mods/inventory/horizon-mod.toml). Justify both bundling and the extra switch. |
+| Rules chosen by a server operator | A server mod. Shared validation and world authority stay in the game. |
+
+For example, a player who turns on Auto-reconnect already controls whether the client retries.
+The retry budget and delays can live in a Horizon crate. The game still connects, shows the
+countdown and handles Cancel. A second switch would leave the player guessing why their first
+choice had no effect.
+
+Review the move on a fresh install and an upgrade. Check the original default, saved key, per-player
+choices, keybindings, server restrictions and calls made by published mods. Keep a single writer
+for each setting. Check what happens when the plain client has no provider. For rendering controls,
+preserve the [options available to forks](../forking.md).
+
+Use the usual design process below for new hooks, built-in features and provider registrations.
+An existing setting or a link to a tracking issue grants no approval. If the bot flags an internal
+registration as a bundled provider, explain what it registers and how players control it.
+
 ## Before implementation
 
 Use the [design form](https://github.com/horizon-rust/horizon/issues/new?template=design.yml) for new public mod
