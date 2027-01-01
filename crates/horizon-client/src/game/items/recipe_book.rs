@@ -2265,7 +2265,7 @@ impl Game<'_> {
         if let Some(search) = &ui.search {
             widgets::narratable(|| {
                 Narratable::edit_box(
-                    tr("itemGroup.search", &[]),
+                    tr("gui.recipebook.search_box", &[]),
                     search.value.clone(),
                     [xo + 25.0, yo + 13.0, 81.0, 14.0],
                 )
@@ -2275,8 +2275,8 @@ impl Game<'_> {
             });
         }
         widgets::narratable(|| {
-            // A CycleButton of no name that hides its label: ": <value>",
-            // the value's tooltip.
+            // A CycleButton that hides its label: "<name>: <value>", and the value alone
+            // for the one a click moves to. Its tooltip isn't narrated.
             let label = |filtering: bool| {
                 tr(
                     if !filtering {
@@ -2293,14 +2293,14 @@ impl Game<'_> {
                 )
             };
             let filtering = self.book_filtering(book_type);
-            let full = |filtering| tr("options.generic_value", &["", &label(filtering)]);
+            let name = tr("gui.recipebook.filter", &[]);
             Narratable::cycle(
-                full(filtering),
-                full(!filtering),
+                tr("options.generic_value", &[&name, &label(filtering)]),
+                label(!filtering),
                 [xo + 110.0, yo + 12.0, 26.0, 16.0],
                 true,
             )
-            .hint(label(filtering))
+            .without_tooltip()
             .key(key_of(&(group, "filter")))
             .in_group(group)
         });
@@ -2322,27 +2322,31 @@ impl Game<'_> {
         if pages > 1 {
             let current = (ui.page + 1).to_string();
             let total = pages.to_string();
-            let here = tr("gui.recipebook.page", &[&current, &total]);
+            let here = tr("narration.recipe_book.current_page", &[&current, &total]);
+            let turn = |key: &str| {
+                let button = tr("gui.narrate.button", &[&tr(key, &[])]);
+                widgets::join_for_narration(&[&button, &here])
+            };
             if ui.page > 0 {
                 widgets::narratable(|| {
-                    Narratable::button(
-                        tr("gui.recipebook.previous_page", &[]),
+                    Narratable::named(
+                        turn("gui.recipebook.previous_page"),
                         [xo + 38.0, yo + 137.0, 12.0, 17.0],
                         true,
                     )
-                    .hint(here.clone())
+                    .without_tooltip()
                     .key(key_of(&(group, "page_previous")))
                     .in_group(group)
                 });
             }
             if ui.page + 1 < pages {
                 widgets::narratable(|| {
-                    Narratable::button(
-                        tr("gui.recipebook.next_page", &[]),
+                    Narratable::named(
+                        turn("gui.recipebook.next_page"),
                         [xo + 93.0, yo + 137.0, 12.0, 17.0],
                         true,
                     )
-                    .hint(here.clone())
+                    .without_tooltip()
                     .key(key_of(&(group, "page_next")))
                     .in_group(group)
                 });
