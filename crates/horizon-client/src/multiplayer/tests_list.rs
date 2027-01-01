@@ -332,6 +332,21 @@ fn player_list_styles_sample_names_and_counts_the_rest() {
     assert!(player_list(&serde_json::json!({"online": 2, "sample": []}), 2).is_empty());
 }
 
+/// A player who isn't listed shows in the reader's language; a player really called that doesn't.
+#[test]
+fn an_unlisted_player_is_named_in_the_games_language() {
+    let players = serde_json::json!({"online": 2, "sample": [
+        {"name": "Anonymous Player", "id": "00000000-0000-0000-0000-000000000000"},
+        {"name": "Anonymous Player", "id": "00000000-0000-0000-0000-000000000005"},
+    ]});
+    let lines = player_list(&players, 2);
+    assert_eq!(
+        lines[0].translation_key(),
+        Some("multiplayer.status.anonymous_player")
+    );
+    assert_eq!(lines[1].translation_key(), None);
+}
+
 #[test]
 fn player_list_tooltip_covers_only_the_player_count() {
     let servers = vec![ServerEntry::new("Test", "server0")];

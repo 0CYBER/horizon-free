@@ -18,6 +18,9 @@ impl Ping {
         .with_color(DARK_GRAY)
     }
 }
+fn is_nil_uuid(id: &str) -> bool {
+    id == "00000000-0000-0000-0000-000000000000"
+}
 /// ServerStatusPinger: each sample name as a literal line (its `§` codes
 /// styled as the font does), then `multiplayer.status.and_more` for the
 /// players the sample leaves out.
@@ -27,7 +30,14 @@ pub(super) fn player_list(players: &serde_json::Value, online: i64) -> Vec<Text>
     };
     let mut lines: Vec<Text> = sample
         .iter()
-        .map(|p| Text::literal(p["name"].as_str().unwrap_or_default()).resolve_legacy())
+        .map(|p| {
+            let name = p["name"].as_str().unwrap_or_default();
+            // MinecraftServer.ANONYMOUS_PLAYER_PROFILE: who turned "Allow Server Listings" off.
+            if name == "Anonymous Player" && p["id"].as_str().is_some_and(is_nil_uuid) {
+                return Text::translate("multiplayer.status.anonymous_player", &[]);
+            }
+            Text::literal(name).resolve_legacy()
+        })
         .collect();
     let shown = sample.len() as i64;
     if shown < online {
