@@ -4,8 +4,8 @@
 //! key up by then it never says so: only the server's flags (LocalPlayer.onSyncedDataUpdated)
 //! start the shield again there, to be let go. Without them the server had it raised, and the
 //! replay slowed, until the next use.
-use super::prediction_packets_tests::*;
 use super::Game;
+use super::prediction_packets_tests::*;
 use crate::game::native_entity_refs::tests::with_game;
 use horizon_client::first_person::Hand;
 use horizon_core::geometry::Vec3;
@@ -93,7 +93,9 @@ impl Runner<'_, '_> {
     /// The slot the server has the player using, if any.
     fn server_uses(&self) -> Option<usize> {
         let play = &self.game.lan.as_ref().unwrap().play;
-        play.get(&CONN).and_then(|p| p.using()).map(|(slot, _)| slot)
+        play.get(&CONN)
+            .and_then(|p| p.using())
+            .map(|(slot, _)| slot)
     }
 
     /// Server ticks that raised the prediction's or the blatant check's level so far.
@@ -204,7 +206,12 @@ fn a_shield_tapped_as_a_meal_ends_is_let_go() {
             }
         }
     }
-    assert!(failed.is_empty(), "{}:\n{}", failed.len(), failed.join("\n"));
+    assert!(
+        failed.is_empty(),
+        "{}:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
 }
 
 /// The shield lost as the meal ended, and a click of the main hand that starts no use (here a
@@ -255,7 +262,9 @@ fn an_honest_client_that_taps_within_a_long_ping_is_never_flagged() {
         });
         if let Some(line) = lines.first() {
             let n = lines.len();
-            failed.push(format!("lag {lag}, down {down}, up {up}: {n} lines, {line}"));
+            failed.push(format!(
+                "lag {lag}, down {down}, up {up}: {n} lines, {line}"
+            ));
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
@@ -399,7 +408,12 @@ fn a_shield_lost_in_any_way_is_let_go() {
             }
         }
     }
-    assert!(failed.is_empty(), "{}:\n{}", failed.len(), failed.join("\n"));
+    assert!(
+        failed.is_empty(),
+        "{}:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
 }
 
 /// Meals, shields, slots, swaps, hits and teleports in any order, the key held on or tapped, at a
@@ -553,7 +567,11 @@ fn a_shield_that_slows_nobody_is_counted() {
             r.answer(2);
             r.run(11);
         }
-        counts.push(("late answers, many uses".to_owned(), r.counted() - before, 300));
+        counts.push((
+            "late answers, many uses".to_owned(),
+            r.counted() - before,
+            300,
+        ));
     });
     // The same with long uses, far apart.
     runner(0, |r| {
@@ -570,7 +588,11 @@ fn a_shield_that_slows_nobody_is_counted() {
             r.answer(2);
             r.run(31);
         }
-        counts.push(("late answers, long uses".to_owned(), r.counted() - before, 80));
+        counts.push((
+            "late answers, long uses".to_owned(),
+            r.counted() - before,
+            80,
+        ));
     });
     println!("{counts:?}");
     for (name, counted, least) in counts {

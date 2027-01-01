@@ -688,8 +688,13 @@ mod enchant_narration_tests {
 
     #[test]
     fn an_enchanting_option_says_its_clue_then_its_costs() {
-        let lines = ["Unbreaking I . . . ?", "", "1 Lapis Lazuli", "1 Enchantment Level"]
-            .map(String::from);
+        let lines = [
+            "Unbreaking I . . . ?",
+            "",
+            "1 Lapis Lazuli",
+            "1 Enchantment Level",
+        ]
+        .map(String::from);
         let rect = [0.0, 0.0, 108.0, 19.0];
         let button = |message: &str, active| What::Button {
             message: message.into(),

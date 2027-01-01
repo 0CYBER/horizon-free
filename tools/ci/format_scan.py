@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The repository's formatting scan used by `tools/pr_ready.py`.
+"""The repository's formatting scan, used by `tools/pr_ready.py` and CI.
 
     python3 tools/ci/format_scan.py          # show every unformatted file
     python3 tools/ci/format_scan.py --fix    # format them
@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 # Files outside those packages that are held to the same formatting: fixtures, and what a `#[path]` includes.
 DISCOVERED = ("packaging/**/*.rs",
+              "docs/modding/examples/*/src/**/*.rs",
               "crates/horizon-mod-wasm/tests/fixture/**/*.rs",
               "crates/horizon-mod-wasm/tests/mixed-output-fixture/**/*.rs",
               "crates/horizon-mod-api-gen/dispatch-tests/src/fixtures/*.rs",
