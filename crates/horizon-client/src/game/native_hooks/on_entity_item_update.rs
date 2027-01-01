@@ -26,6 +26,8 @@ impl Game<'_> {
                     && !(merging && self.joined_during_entity_pass(id))
                     && ticking(x, z)
                 {
+                    // A move the mods make in the hooks counts; the last tick's does not.
+                    self.dropped[i].previous = self.dropped[i].position;
                     let kind = native_ticks::TickKind::Fixed("minecraft:item");
                     if self.native_tick_pre_batch(&mut round, id, kind)
                         && update_hook

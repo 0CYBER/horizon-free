@@ -86,10 +86,6 @@ fn movement_record(body: &impl entity::Entity) -> MovementRecord {
     }
 }
 
-/// The square of the smallest body's width: what moves no further than its
-/// own size leaves no block untouched between its last box and this one.
-const PASSING_STEP_SQR: f64 = 0.25 * 0.25;
-
 /// The entity-sensing blocks a body was inside during `movement`
 /// (`Entity.checkInsideBlocks`); `bounds` is its box where it ended. A
 /// tripwire is one only when the body met its shape on the way.
@@ -209,11 +205,11 @@ impl Game<'_> {
         // simulation distance presses, burns and slows on nothing, and neither
         // does one that joined during this pass.
         let entity_ticking = self.entity_ticking_area();
-        // A shot that flew out of the ticking chunks still ticked where it
-        // started; one past them keeps no old position (its tick clears it).
-        let ticked = |at: Vec3, from: Vec3, shot: bool| {
+        // A body that left the ticking chunks still ticked where it started.
+        // One that did not tick keeps no old position.
+        let ticked = |at: Vec3, from: Vec3, living: bool| {
             entity_ticking(at.x.floor_i32(), at.z.floor_i32())
-                || shot && entity_ticking(from.x.floor_i32(), from.z.floor_i32())
+                || !living && entity_ticking(from.x.floor_i32(), from.z.floor_i32())
         };
         // Primed TNT and falling blocks that no spawn packet has named yet
         // tick later in this tick (`tick_late_contacts`).
@@ -265,7 +261,7 @@ impl Game<'_> {
                         && e.is_alive()
                         && !waits(e.id(), e.join_seq(), e.waits_for_spawn_packet())
                         && e.sweeps_blocks_inside()
-                        && entity_ticking(at.x.floor_i32(), at.z.floor_i32())
+                        && ticked(at, e.previous_position(), e.is_living())
                     {
                         let b = e.bounds();
                         standing_feet(
@@ -285,7 +281,7 @@ impl Game<'_> {
                     if !t.is_removed()
                         && t.is_alive()
                         && !joined(t.id)
-                        && entity_ticking(at.x.floor_i32(), at.z.floor_i32())
+                        && ticked(at, t.previous, false)
                     {
                         let b = t.bounds();
                         standing_feet(
@@ -325,10 +321,7 @@ impl Game<'_> {
             scratch.boat_cells.clear();
             let boxes = level.boat_trigger_boxes_with_positions();
             for (boat, (at, bounds)) in level.entities().boats.iter().zip(boxes) {
-                if players
-                    || joined(boat.id)
-                    || !entity_ticking(at.x.floor() as i32, at.z.floor() as i32)
-                {
+                if players || joined(boat.id) || !ticked(at, boat.previous, false) {
                     continue;
                 }
                 let (lo, hi) = (bounds.min_position(), bounds.max_position());
@@ -376,15 +369,13 @@ impl Game<'_> {
                     {
                         let at = entity.position();
                         let from = entity.previous_position();
-                        if ticked(at, from, entity.moves_by_set_pos()) {
+                        if ticked(at, from, entity.is_living()) {
                             let bounds = entity.bounds();
                             touch(bounds);
-                            // A body can pass a string within one tick, and the
-                            // string counts it then too. A mob's step can be a
-                            // teleport, which passes nothing.
-                            if !entity.is_living()
-                                && at.subtract(from).length_squared() > PASSING_STEP_SQR
-                            {
+                            // A body can pass or leave a string within one
+                            // tick, and the string counts it then too. A mob's
+                            // step can be a teleport, which passes nothing.
+                            if !entity.is_living() && at != from {
                                 moved_through(
                                     b,
                                     level.registry,
@@ -406,7 +397,7 @@ impl Game<'_> {
                 }
                 for t in level.entities().tridents {
                     let at = t.position;
-                    if !t.no_physics && !joined(t.id) && ticked(at, t.previous, true) {
+                    if !t.no_physics && !joined(t.id) && ticked(at, t.previous, false) {
                         moved_through(
                             b,
                             level.registry,
@@ -536,11 +527,12 @@ impl Game<'_> {
         let ticking = self.entity_ticking_area();
         let mut late = Vec::new();
         for_each_entity!(entity_lists_of!(self), e => {
-            let at = e.position();
             if e.waits_for_spawn_packet()
                 && e.join_seq() >= announced
                 && !self.entity_joined_this_pass(e.id())
-                && ticking(at.x.floor_i32(), at.z.floor_i32())
+                && [e.position(), e.previous_position()]
+                    .iter()
+                    .any(|at| ticking(at.x.floor_i32(), at.z.floor_i32()))
             {
                 late.push(BodyContact::of(e));
             }

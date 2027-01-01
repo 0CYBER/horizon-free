@@ -73,6 +73,12 @@ impl Game<'_> {
         let walked = &mut self.resident_entities.general.walked;
         walked.clear();
         walked.resize(total, false);
+        // A row that does not tick below keeps no old position, and neither
+        // does a rider whose vehicle does not tick.
+        for index in 0..total {
+            let row = &mut self.resident_entities.general.rows[index];
+            row.previous = row.position;
+        }
         for index in 0..total {
             let (id, slot, join, mount, at) = {
                 let row = &self.resident_entities.general.rows[index];

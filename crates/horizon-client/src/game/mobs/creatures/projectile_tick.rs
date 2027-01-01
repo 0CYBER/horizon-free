@@ -283,7 +283,6 @@ impl Game<'_> {
             }
             let current_id = projectiles[i].id;
             if round.canceled(current_id) {
-                projectiles.update(i, |p| p.previous = at);
                 i += 1;
                 continue;
             }
@@ -292,6 +291,7 @@ impl Game<'_> {
             let current_kind = projectiles[i].entity_type();
             let each_here = has_each && round.each(current_kind);
             if each_here && answer.is_none() {
+                projectiles.update(i, |p| p.previous = at);
                 let mut canceled = false;
                 let proj_changed = self.projectile_yield_each(
                     &mut projectiles,
@@ -888,11 +888,7 @@ impl Game<'_> {
             // `AbstractArrow.stepMoveAndHit` move to the hit and run
             // `applyEffectsFromBlocks` before `onHit` breaks the projectile.
             if crate::game::entity::Entity::sweeps_blocks_inside(&p)
-                && !self
-                    .creatures
-                    .projectiles
-                    .iter()
-                    .any(|kept| kept.id == p.id)
+                && self.creatures.projectiles.locate(p.join).is_none()
             {
                 use crate::game::block_ticks::BodyContact;
                 self.leaving_body_contacts(BodyContact {

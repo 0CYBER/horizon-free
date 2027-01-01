@@ -3668,6 +3668,8 @@ horizon_client_render::mesher::merges_faces  #32531
 horizon_client_render::mesher::set_distant_merging  #32531
 # An entity's block contacts run at the end of the entity pass, swept for every kind by block_ticks.
 horizon_client::game::Game<'_>::contact_drops  kind=field  #32640
+# Every move is swept from its start, however short.
+horizon_client::game::block_ticks::PASSING_STEP_SQR  kind=const  #32754
 # A vehicle waits for the riders of every open trip at once: vehicles_of_guests_on_trips.
 horizon_client::game::server_travel::Game<'_>::carries_guest_on_trip  #32608
 # Aux keys route through the shared global and screen key dispatch: the per-screen event wrappers go.

@@ -301,6 +301,7 @@ impl Game<'_> {
                     && ticking(at.x.floor() as i32, at.z.floor() as i32)
                     && !round.each(kind)
                 {
+                    self.creatures.projectiles.update(i, |p| p.previous = at);
                     let before_stamp = self.creatures.projectiles.stamp();
                     self.native_tick_pre_batch(
                         &mut round,

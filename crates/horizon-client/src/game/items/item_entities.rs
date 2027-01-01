@@ -511,6 +511,7 @@ impl Game<'_> {
                 horizon_core::jmath::floor_i32(items[i].position.z),
             );
             if !ticking(bx, bz) {
+                items[i].previous = items[i].position;
                 self.went_idle(turn.join);
                 round.not_ticked(turn.id);
                 continue;
@@ -535,6 +536,7 @@ impl Game<'_> {
                 };
             }
             if each_item {
+                items[i].previous = items[i].position;
                 self.put_back_dropped(items);
                 let mut canceled = false;
                 self.native_entity_tick_pre(
@@ -1227,16 +1229,23 @@ impl Game<'_> {
             self.orbs[i].count = count;
             self.orbs[i].age = self.orbs[i].age.min(age);
             let gone = self.orbs.remove(j);
-            self.merged_orb_contacts(&gone);
+            if self.ticks_before(gone.join, into_join) {
+                self.merged_orb_contacts(&gone);
+            }
         }
     }
-    /// The `applyEffectsFromBlocks` an orb had before it merged away. One that
-    /// joined in this pass has not ticked; what an older one reached last tick
-    /// is pressed already.
+    /// The `applyEffectsFromBlocks` an orb had in its tick before it merged
+    /// into the one that ticks now.
     fn merged_orb_contacts(&mut self, gone: &ExperienceOrb) {
-        if !self.entity_joined_this_pass(gone.id) {
-            self.leaving_body_contacts(super::block_ticks::BodyContact::of(gone));
-        }
+        self.leaving_body_contacts(super::block_ticks::BodyContact::of(gone));
+    }
+    /// Whether the entity that joined as `join` has its turn before `other`'s.
+    fn ticks_before(
+        &self,
+        join: crate::join_seq::JoinSeq,
+        other: crate::join_seq::JoinSeq,
+    ) -> bool {
+        self.ordered.tick_key(join) < self.ordered.tick_key(other)
     }
     /// `ExperienceOrb.unstuckIfPossible`, which the orb's constructor runs on an
     /// orb whose box is in a block: the free spot nearest its box's centre. An

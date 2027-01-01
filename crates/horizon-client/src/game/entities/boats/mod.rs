@@ -701,6 +701,12 @@ impl Game<'_> {
                     || driven.contains(&id)
                     || !ticking(p.x.floor() as i32, p.z.floor() as i32)
                 {
+                    if !ticking(p.x.floor() as i32, p.z.floor() as i32)
+                        && self.remote.is_none()
+                        && self.boats[i].previous != p
+                    {
+                        self.boats.update(i, |b| b.previous = p);
+                    }
                     // Its rider's client moves it, but the server still wears
                     // off its damage and then burns it.
                     if ticking(p.x.floor() as i32, p.z.floor() as i32) {
@@ -740,9 +746,11 @@ impl Game<'_> {
                     self.boat_server_passes(id, &driven, &ticking, &round);
                     break 'boat;
                 }
-                // Before the mods hear of the tick: a velocity they set in it counts.
+                // Before the mods hear of the tick: a velocity they set or a
+                // move they make in it counts.
                 self.rest_riding_boat(i);
                 let kind = if round.listening() {
+                    self.boats.update(i, |b| b.previous = b.position);
                     self.boats[i].entity_type()
                 } else {
                     String::new()
@@ -850,7 +858,10 @@ impl Game<'_> {
             self.boat_stuck_in_blocks(&mut b);
             let ticks = self.ticks;
             self.boats.update(i, |boat| {
-                boat.client_moves = None;
+                // Without a new packet the last one's move is over.
+                if boat.client_moves.take().is_none() {
+                    boat.previous = boat.position;
+                }
                 // The guest supplies movement, but this is still the boat's
                 // server tick for `ServerLevel.tickPassenger`.
                 boat.last_tick = Some(ticks);

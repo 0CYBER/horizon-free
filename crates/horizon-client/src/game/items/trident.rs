@@ -938,8 +938,8 @@ impl Game<'_> {
             };
             hint = i + 1;
             let at = self.tridents[i].position;
+            self.tridents[i].previous = at;
             if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
-                self.tridents[i].previous = at;
                 continue;
             }
             if !self.native_tick_pre_one(&mut round, id, "minecraft:trident") {

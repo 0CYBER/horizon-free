@@ -109,7 +109,9 @@ impl OrderedTickHost for Game<'_> {
         let Some(i) = self.tnts.locate(join) else {
             return Ok(());
         };
+        // Before the mods hear of the tick: a move they make in it counts.
         let at = self.tnts[i].position;
+        self.tnts[i].previous = at;
         if !self.entity_ticking_area()(at.x.floor() as i32, at.z.floor() as i32) {
             self.went_idle(join);
             return Ok(());
@@ -166,6 +168,7 @@ impl OrderedTickHost for Game<'_> {
         };
         *next_falling = i + 1;
         let at = self.falling[i].position;
+        self.falling.update(i, |f| f.previous = at);
         if !self.entity_ticking_area()(at.x.floor() as i32, at.z.floor() as i32) {
             self.went_idle(join);
             return (false, Ok(()));
@@ -217,6 +220,7 @@ impl OrderedTickHost for Game<'_> {
         };
         let at = self.orbs[i].position;
         if !self.entity_ticking_area()(at.x.floor() as i32, at.z.floor() as i32) {
+            self.orbs[i].previous = at;
             self.went_idle(join);
             return;
         }
@@ -330,8 +334,13 @@ impl OrderedTickHost for Game<'_> {
         let (from, to) = (snow.0, snow.1);
         self.entity_section_step(orb_id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
         self.orb_moved(i, step);
+        // `ExperienceOrb.tick` ages out after `applyEffectsFromBlocks`.
+        let expired = !stays && self.remote.is_none() && self.orbs[i].age >= 6000;
         if dead {
-            self.orbs.remove(i);
+            let gone = self.orbs.remove(i);
+            if expired {
+                self.leaving_body_contacts(super::block_ticks::BodyContact::of(&gone));
+            }
         }
     }
 

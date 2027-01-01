@@ -645,6 +645,56 @@ fn a_cloud_follows_a_guest_driven_boat_only_when_it_ticks() {
     assert_eq!(game.breath_clouds[0].at, seat);
 }
 
+/// The move of a guest's last packet presses what it passed once.
+#[test]
+#[ignore = "daily"]
+fn a_guest_boat_without_a_new_packet_passes_nothing() {
+    let root = movement_resource_root();
+    crate::game::resource_load::integrated_test_game!(
+        game,
+        root,
+        std::env::temp_dir().join(format!("horizon-boat-wire-{}", std::process::id()))
+    );
+    game.build_registries();
+    game.set_allow_commands(true);
+    forceload_stone_floor(&mut game);
+    assert!(game.run_command("summon oak_boat 4.5 200 4.5"));
+    let boat = game.boats[0].id;
+    host_vehicle_game(&mut game, "boat-wire-test", 2);
+    let mut driver = guest(2, 21);
+    (driver.vehicle, driver.vehicle_order) = (Some(boat), 1);
+    game.lan.as_mut().unwrap().hub.guests.push(driver);
+    game.settings.simulation_distance = 4;
+    game.update_chunk_tickets();
+    let registry = &game.pack.assets.registry;
+    let wire = registry.default_state("minecraft:tripwire").unwrap();
+    let pressed = |game: &Game| {
+        let state = game.world.block(7, 200, 4);
+        game.pack.assets.registry.state(state).unwrap().properties["powered"] == "true"
+    };
+
+    game.world.set(7, 200, 4, wire).unwrap();
+    tick_then_move(
+        &mut game,
+        2,
+        &play::MoveVehicleRequest {
+            position: [10.5, 200.0, 4.5],
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: true,
+        },
+    );
+    game.tick_boats();
+    game.tick_entity_contacts().unwrap();
+    assert!(pressed(&game));
+
+    game.world.set(7, 200, 4, wire).unwrap();
+    game.ticks += 1;
+    game.tick_boats();
+    game.tick_entity_contacts().unwrap();
+    assert!(!pressed(&game));
+}
+
 /// AbstractBoat.tick runs the block passes on both sides of a ride. Only
 /// the authority counts the drop there. The server checks its guest's
 /// packets before it knows which blocks the boat crossed.
