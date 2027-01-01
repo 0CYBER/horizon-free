@@ -1152,7 +1152,9 @@ fn a_deleted_message_shows_60_ticks_then_becomes_the_marker() {
     assert_eq!(stored(&chat), ["<Alex> hi".to_owned(), marker.clone()]);
     assert!(chat.deletions.is_empty());
     let line = &chat.lines[1];
-    assert_eq!(line.tag.as_ref().map(|t| t.color), Some(SYSTEM_INDICATOR));
+    let tag = line.tag.as_ref().unwrap();
+    assert_eq!(tag.color, SYSTEM_INDICATOR);
+    assert_eq!(tag.text.translation_key(), Some("chat.tag.system"));
     assert_eq!(line.added, 100, "the marker keeps the message's time");
     assert!(
         line.content

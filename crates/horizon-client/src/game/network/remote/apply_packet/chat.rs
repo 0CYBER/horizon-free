@@ -150,7 +150,7 @@ impl Game<'_> {
         self.handle_player_chat(QueuedChat {
             line,
             signature: None,
-            trust: ChatTrust::Secure,
+            trust: ChatTrust::System,
             narration,
             sender: 0,
             chat_type: p.chat_type.chat_type.registry_id(),

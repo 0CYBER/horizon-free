@@ -333,6 +333,14 @@ impl Tag {
             text: Text::translate("chat.tag.system_single_player", &[]),
         }
     }
+    /// `GuiMessageTag.system`.
+    pub fn system() -> Self {
+        Self {
+            color: SYSTEM_INDICATOR,
+            icon: false,
+            text: Text::translate("chat.tag.system", &[]),
+        }
+    }
     /// `GuiMessageTag.chatNotSecure`.
     pub fn not_secure() -> Self {
         Self {
@@ -1156,9 +1164,7 @@ impl Chat {
             repeats: 1,
             wrapped: 0,
             content: Self::deleted_marker(),
-            tag: Some(std::sync::Arc::new(Tag::system_single_player(
-                SYSTEM_INDICATOR,
-            ))),
+            tag: Some(std::sync::Arc::new(Tag::system())),
             source: ChatSource::Server,
             signature: None,
             key: None,

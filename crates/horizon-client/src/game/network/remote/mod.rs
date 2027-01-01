@@ -189,6 +189,8 @@ pub(super) enum ChatTrust {
     Secure,
     Modified(String),
     NotSecure,
+    /// `GuiMessageTag.system`: the line of `ChatListener.handleDisguisedChatMessage`.
+    System,
     /// `GuiMessageTag.chatError`: the line `ChatListener.handleChatMessageError` adds.
     Error,
 }
@@ -199,6 +201,7 @@ impl ChatTrust {
             Self::Secure => None,
             Self::Modified(original) => Some(horizon_client::chat::Tag::modified(original)),
             Self::NotSecure => Some(horizon_client::chat::Tag::not_secure()),
+            Self::System => Some(horizon_client::chat::Tag::system()),
             Self::Error => Some(horizon_client::chat::Tag::chat_error()),
         }
     }
