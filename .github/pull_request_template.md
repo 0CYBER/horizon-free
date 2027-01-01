@@ -13,7 +13,8 @@
 - [ ] bug: a crash or a breakage
 - [ ] perf: faster, or less memory
 - [ ] feature: something new for players (listed under New in the release notes)
-- [ ] extra: Horizon-only, off by default
+- [ ] extra: a new Horizon feature, off by default
+- [ ] refactor: reorganize existing code without adding player features
 - [ ] tooling: tools, CI, tests, harnesses
 - [ ] docs
 
@@ -27,7 +28,10 @@
        look are off by default;
      - no new built-in server address outside the Horizon layer. -->
 
-<!-- New mod APIs, platform capabilities, built-in features and non-vanilla gameplay need independent
+<!-- For an existing feature, name the current setting or behavior and what stays unchanged.
+     For a new internal integration point, put Architecture: #123 on its own line outside this
+     comment and describe the boundary. An independent reviewer checks it on this PR.
+     New mod APIs, platform capabilities, built-in features and non-vanilla gameplay need independent
      design approval even for a small diff (docs/design/mod-first.md). Put Design: #123 on its own line
      outside this comment. Name the smallest missing primitive, what stays in a mod or library and any
      changes since approval. Keep the issue link for closing it too. -->

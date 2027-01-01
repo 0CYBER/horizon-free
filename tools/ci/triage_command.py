@@ -94,7 +94,8 @@ def parse(body: str) -> Command | None:
 
 def label_refusal(name: str, verb: str = "label") -> str | None:
     low = name.lower()
-    if low in ("design-approved", "needs-design", "belongs-in-mod", "architecture-review"):
+    if low in ("design-approved", "needs-design", "belongs-in-mod", "architecture-review",
+               "needs-architecture", "architecture-approved"):
         return "The design workflow manages decisions and the Greptile review budget."
     if "release" in low or low == "full-parity":
         return f"`{safe(name)}` is a release or parity label: only the council touches those."

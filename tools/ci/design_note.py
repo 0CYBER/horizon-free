@@ -32,7 +32,8 @@ def request_review(item, signals, decision, mode):
     if REVIEW in gate.labels(item) or item["draft"] or item["base"]["ref"] != "main":
         return False
     targets = {"capabilities": {WIRE}, "mod-api": gate.API_SIGNALS}
-    return bool(item["state"] == "open" and decision.token and
+    # Automatic requests are reserved for PRs with a reviewed design proposal.
+    return bool(item["state"] == "open" and decision.label in ("needs-design", "design-approved") and decision.token and
                 (mode == "budgeted" or set(signals).intersection(targets.get(mode, ()))))
 
 
@@ -72,12 +73,7 @@ def review(api, event, mode):
 
 
 def add_labels(api, n, add):
-    for name in add - api.existing_labels():
-        try:
-            api.create_label(name, *OPTIONS[name])
-        except RuntimeError:
-            if name not in api.existing_labels():
-                raise
+    gate.pr_labels.ensure_labels(api, {name: OPTIONS[name] for name in add})
     api.add(n, sorted(add))
 
 
@@ -113,7 +109,10 @@ def publish(api, event, mode):
         "🤖 Agent: **Mod-first review** · The change that prompted this review is gone."]
     if signals:
         info.append("Detected " + ", ".join(signals) + ".")
-    if is_pr and decision.label:
+    if is_pr and decision.label in ("needs-architecture", "architecture-approved"):
+        info.append(f"Head `{item['head']['sha']}`. One review on this PR covers the internal change. "
+                    "After approval, re-run any failed checks.")
+    elif is_pr and decision.label:
         info.append(f"Head `{item['head']['sha'][:12]}`. After issue approval, comment `/design check` here. "
                     "After scope approval, re-run any failed checks.")
     info.append(f"[Design guide](https://github.com/{api.repo}/blob/main/{gate.GUIDE}) · "
@@ -127,5 +126,8 @@ def publish(api, event, mode):
 
 if __name__ == "__main__":
     action = review if sys.argv[1:] == ["--review"] else publish
-    action(gate.Github(os.environ["REPO"]), json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
-           os.getenv("GREPTILE_ARCHITECTURE", ""))
+    try:
+        action(gate.Github(os.environ["REPO"]), json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),
+               os.getenv("GREPTILE_ARCHITECTURE", ""))
+    except gate.ns.Refused as error:
+        sys.exit(str(error))

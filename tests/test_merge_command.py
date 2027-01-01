@@ -463,7 +463,7 @@ Path(calls).write_text('{"calls":[]}')
     def test_hold_labels_added_while_waiting_for_the_receipt_fail_the_group(self):
         self.write(self.INSIDE, "updated\n")
         entry = self.entry(self.commit())
-        for label in ("needs-proof", "Release-Now"):
+        for label in ("needs-proof", "Release-Now", "needs-architecture"):
             with self.subTest(label=label):
                 def appears(entries):
                     self.api.queue_labels.return_value = {5: ["bug", label]}

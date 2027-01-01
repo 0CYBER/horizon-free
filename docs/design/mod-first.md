@@ -21,11 +21,12 @@ mod can ship with the game. Existing published contracts keep their [SDK guarant
 ## Before implementation
 
 Use the [design form](https://github.com/horizon-rust/horizon/issues/new?template=design.yml) for new public mod
-API, hooks, host or wire contracts, platform crates, non-vanilla gameplay systems and built-in features that
+API, public hooks, host or wire contracts, platform crates, non-vanilla gameplay systems and built-in features that
 could be mods. Bundling a mod with Horizon also needs review, even when it uses only the existing SDK.
 Explain why it should ship with the game, who enables it and what happens to existing settings and saves
 if it is disabled. This applies at any size, even if the addition fixes a port. Ordinary fixes, vanilla parity,
 internal optimizations, code moves, tests and docs that introduce none of these follow the normal process.
+Use a regular work issue for an [internal integration](#internal-integration) that preserves an existing feature.
 
 For an existing issue, use the same seven `###` headings. A short answer to each is enough.
 
@@ -40,12 +41,52 @@ For an existing issue, use the same seven `###` headings. A short answer to each
 
 ## Approval
 
+| What changes | PR description | Required review |
+| --- | --- | --- |
+| Existing behavior moves behind the same interfaces | Choose `refactor` and describe what stays the same | Ordinary code review |
+| An existing feature needs a new internal hook, registration or settings connection | Link the work issue with `Architecture: #123` | One independent check on the PR |
+| New gameplay, a bundled provider, a platform crate or a public API, host or wire change | Link the approved proposal with `Design: #123` | Design approval before claiming and a scope check on the PR |
+
+Use the strongest applicable review for the whole PR. A `refactor` checkbox cannot excuse a new public
+contract or a bundled provider. Ordinary code review, proof requirements and CODEOWNERS always apply.
+If a fix, parity change or optimization affects player-facing text, saves or packets, use its actual kind.
+For a refactor touching those areas, explain how the behavior stays the same. A reviewer should check
+the evidence before accepting that explanation. New settings, telemetry, systems and very large features
+need an explicit maintainer decision before implementation.
+
+### Internal integration
+
+For example, moving Auto-reconnect's retry delays into another file is an ordinary refactor.
+Giving the official client a new way to supply that policy to the game needs an internal review.
+Exposing the hook to mods or adding a new gameplay feature needs a full design.
+
+1. Claim a regular issue. On the PR, put `Architecture: #123` on its own line. Keep `Fixes #123` too
+   if it closes the task. Describe the existing behavior and who owns the new interface.
+2. A council member or active trusted reviewer independent of both authors who did not write the change
+   checks the diff. Confirm that
+   the interface stays internal and that defaults, saved settings, published callers and the client without
+   a provider still work. Post the bot's exact `/design approve <revision>` command alone on the PR.
+   No separate issue approval or seven-question proposal is needed.
+3. Re-run failed checks. Each push or change to the linked task's title or description requires a fresh
+   PR decision. A reviewer can require a full proposal with `/design hold` or redirect with `/design mod`.
+   A hold or redirect on the linked task also blocks approval. Leave these decisions to humans.
+
+When several agents share one account, a fresh agent that did not write the change can review the code.
+Record the reviewer's name, model, full head SHA and findings. This gives the human reviewer evidence
+for that exact revision. GitHub can identify the account but cannot prove who wrote or reviewed the
+code. The author's account cannot grant its own approval, even with a separate agent review.
+
+### Full design
+
 1. Open a `Design:` or `mod API:` issue. Keep it open until the PR merges. The bot shows the missing answers
    or a command with the current revision. A council member or an active listed trusted reviewer reads the
    proposal and posts the exact `/design approve <revision>` command alone in a new comment. The reviewer
    must be independent of the issue author and the person taking the work. Wait for approval before `/claim`.
 2. Include `Design: #123` on its own line in the PR description. Keep `Fixes #123` too when closing the issue.
    Record new public IDs and Wasm calls in the [lifecycle catalog](mod-api/lifecycle.md).
+   For [mod APIs](mod-api/direction.md#what-new-api-looks-like), name the closest existing call, its gap
+   and a concrete example. For always-running callbacks, world-changing calls and new subsystems, also
+   identify a published mod, someone building one or the design decision that needs it.
    Large changes can use the same issue for [the spec](../../CONTRIBUTING.md#large-pull-requests).
 3. A reviewer compares the actual diff to the approved scope and uses the **PR's** approval command on the PR.
    For SDK changes, check the [published mod comparison](../nightly-mod-check.md#before-merge) for
@@ -65,13 +106,16 @@ For an existing issue, use the same seven `###` headings. A short answer to each
 | --- | --- |
 | `needs-design` | Read the bot note. Fill in missing answers, link the proposal or get an independent decision. |
 | `design-approved` | The current issue or PR revision has a design decision. Continue normal review and CI. |
+| `needs-architecture` | Link the open work issue and get one independent review of the internal change on the PR. |
+| `architecture-approved` | The current PR revision and linked task have passed internal review. |
 | `belongs-in-mod` | Move the feature to a mod or library. A reviewer can reopen a narrower proposal with `/design hold`. |
 | `architecture-review` | Greptile was requested separately. Its advice cannot grant or block approval. |
 
-**Already open PRs** stay open. The rollout leaves existing claims and checks alone. The next edit,
-push or `/design check` refreshes the note. The merge queue checks the current design even if the PR
-passed CI before rollout. For an affected PR, reuse its existing issue, add the seven answers and get
-both decisions before queueing. If a queue check failed, queue the PR again after approval.
+**Already open PRs** keep their claims. An explicit `Design:` link still requests full review. For a move
+that only adds internal wiring, update the title and kind to `refactor` and replace the design link with
+`Architecture: #123` using the existing issue. Once the kind label updates, comment `/design check`
+to refresh the note. A check started against older policy may need a branch update to pick up the new
+base. The merge queue checks live decisions again. If a queue check failed, queue again after approval.
 
 **Reviewers** should check whether an existing hook or a shared library already suffices and compare the
 diff with the approved primitive. Use `/design hold` for a missed case, including a gameplay rule inside
@@ -80,7 +124,7 @@ an existing function. After a proposal edit, ask the contributor to refresh the 
 The bot maintains one note and one decision label.
 Approval comes from the current revision and the reviewer's numeric GitHub ID. A label, a PR checkbox,
 a bot review or a copied command from another revision cannot grant approval. A paused trusted-reviewer
-list leaves only council members eligible. Normal code review, proof requirements and CODEOWNERS still apply.
+list leaves only council members eligible.
 
 ## What automation catches
 
@@ -91,6 +135,16 @@ new declarations, wire handlers, platform entries in the layer map, built-in mod
 against live decisions again, including ordinary team merges. If an SDK addition surfaces only in CI, add
 the design link to get the review note. A reviewer still needs to read the diff for gameplay policy hidden
 inside an existing function.
+
+For internal review, the bot looks for new interfaces in `horizon-hooks` and `horizon-platform`, wiring
+in `horizon-official` and new hook slots. On a claimed refactor it also looks for new text, persistence
+and packet handling. New settings and telemetry signals prompt full review. These are clues.
+Include the architecture link even when
+the bot misses a new internal interface. The advisory `architecture-review` label is separate from the
+human decision and the automatic Greptile budget still covers only full designs.
+
+The workflow reads diffs and file contents as data using the base branch's code. If GitHub cannot
+return the current diff, linked issue or decisions, check the link and retry the failed job.
 
 A **new bundled provider** triggers review regardless of the PR title, kind or labels. The gate checks
 for a new `extras/mods/<name>/horizon-mod.toml`, a new mod ID or enabling `builtin` in an existing

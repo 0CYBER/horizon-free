@@ -215,6 +215,15 @@ class SizeTests(unittest.TestCase):
         self.run_event(api, "edited")
         self.assertEqual(api.calls, [])
 
+    def test_move_from_extra_to_refactor_preserves_independent_feature_labels(self):
+        for have, want in [({"extra"}, {"refactor"}), ({"feature"}, {"feature"}),
+                           ({"feature", "extra"}, {"feature", "extra"})]:
+            api = FakeApi(labels=have)
+            self.run_event(api, "edited", event(body("refactor"), body("extra"), labels=have))
+            self.assertEqual(api.now, want)
+            if "refactor" in want:
+                self.assertEqual(api.calls[0], ("create", "refactor"))
+
     def test_event_preserves_a_kind_set_after_webhook_snapshot(self):
         for action in ("opened", "synchronize"):
             with self.subTest(action=action):

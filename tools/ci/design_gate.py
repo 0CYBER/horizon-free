@@ -25,16 +25,24 @@ else:
 LABELS = {
     "needs-design": ("fbca04", "Waiting for a mod-first design decision"),
     "design-approved": ("0e8a16", "Design approved for this revision"),
+    "needs-architecture": ("fbca04", "Waiting for an independent review of an internal integration"),
+    "architecture-approved": ("0e8a16", "Internal integration reviewed for this PR revision"),
     "belongs-in-mod": ("5319e7", "Build this in a mod or shared library"),
 }
 QUESTIONS = ("Limitation", "Existing API", "Mod or library", "Smallest primitive",
              "Other uses", "Compatibility", "Performance")
 LINK = re.compile(r"^Design:[ \t]*#([1-9][0-9]{0,8})[ \t]*$", re.I | re.M)
+ARCHITECTURE = re.compile(r"^Architecture:[ \t]*#([1-9][0-9]{0,8})[ \t]*$", re.I | re.M)
+INTERNAL = "internal integration point"
+GAME_KINDS = {"feature", "extra"}
+REFACTOR_SIGNALS = {INTERNAL, "player-facing text", "saved data", "network traffic"}
+LANG_FILES = {"crates/horizon-client/assets/horizon/lang/en_us.json", "launcher/lang/en.json"}
 COMMAND = re.compile(r"/design (hold|mod|approve [a-f0-9]{16})")
 API_SIGNALS = {"mod API declaration", "capability or wire contract", "engine extension point"}
 TEST_FILE = re.compile(r"/(?:tests?|fixtures)(?:[/.]|_|$)|_tests\.rs$")
 BUNDLED_MANIFEST = re.compile(r"extras/mods/[^/]+/horizon-mod\.toml")
 REGISTER_CALL = r"\b(?:register_builtin(?:_mod)?|hooks::register|pack_browser::register)\s*\("
+INTERNAL_CALL = re.compile(r"(\bhooks::(?:\w+::)+register\()\s*(&(?:\w+::)+(?:HOOKS|PROVIDER))\s*,?\s*\)")
 REGISTRATION = re.compile(
     REGISTER_CALL
     + r"|(?:^|\[)\s*(?:\w+::)*BuiltinMod\s*\{"
@@ -129,23 +137,49 @@ def registration_context(lines, blob):
     return full
 
 
-def registrations(lines, side):
+def production_hunks(lines, side):
     # Keep unchanged context on both sides, including the call above an edited argument.
     # Only skip complete rustfmt-style test modules in the available context.
     source = "\n".join(line[1:].partition("//")[0] if line.startswith((" ", side)) else "@@"
                        for line in lines if line.startswith((" ", side, "@@")))
     for hunk in re.split(r"^@@$", source, flags=re.M):
-        code = INLINE_TESTS.sub("", hunk)
+        # A wrapped internal registration's argument isn't a standalone entry in PARTS.
+        yield INTERNAL_CALL.sub(r"\1\2)", INLINE_TESTS.sub("", hunk))
+
+
+def registrations(lines, side):
+    for code in production_hunks(lines, side):
         code = re.sub(f"({REGISTER_CALL})\\s+", r"\1", code)
         for line in code.splitlines():
             if REGISTRATION.search(line.strip()):
                 yield "".join(line.split()).replace("horizon_game::BuiltinMod", "BuiltinMod")
 
 
-def new_bundled_provider(files, read_blob=None):
+def incomplete_patch(f, lines):
+    # A rename from outside the crate can bring in code even with zero line edits.
+    if not lines and f["status"] != "removed" and (f["status"] != "modified" or f.get("additions") != 0):
+        return True
+    return sum(line.startswith("+") for line in lines) < (f.get("additions") or 0)
+
+
+def diff_context(read_blob):
+    """Share up to four exact file reads across both scans. Otherwise use the conservative diff."""
+    blobs = {}
+
+    def expand(f, lines):
+        sha = f.get("sha") or ""
+        if not read_blob or f["status"] != "modified" or not re.fullmatch("[0-9a-f]{40}", sha):
+            return lines
+        if sha not in blobs and len(blobs) < 4:
+            blobs[sha] = read_blob(sha)
+        return registration_context(lines, blobs[sha]) if blobs.get(sha) else lines
+
+    return expand
+
+
+def new_bundled_provider(files, expand):
     """A package can be added and wired into the executable in separate PRs."""
     added, removed = Counter(), Counter()
-    remaining = 4  # Bound extra GitHub reads per decision. Otherwise use the conservative diff.
     for f in files:
         path, status = f["filename"], f["status"]
         if BUNDLED_MANIFEST.fullmatch(path):
@@ -165,21 +199,125 @@ def new_bundled_provider(files, read_blob=None):
         else:
             continue
         lines = (f.get("patch") or "").splitlines()
-        # A large diff can be missing or incomplete. A rename from outside the
-        # registration crate can bring in code even with zero line edits.
-        if not lines and status != "removed" and (status != "modified" or f.get("additions") != 0):
+        if incomplete_patch(f, lines):
             return True
-        if sum(line.startswith("+") for line in lines) < (f.get("additions") or 0):
-            return True
-        if (entries is registrations and status == "modified" and read_blob and remaining
-                and re.fullmatch("[0-9a-f]{40}", f.get("sha") or "")
-                and any(REGISTRATION.search(line[1:].strip()) or "cfg(test)" in line for line in lines)):
-            remaining -= 1
-            if blob := read_blob(f["sha"]):
-                lines = registration_context(lines, blob)
+        if entries is registrations and any(REGISTRATION.search(line[1:].strip()) or "cfg(test)" in line for line in lines):
+            lines = expand(f, lines)
         added.update((owner, entry) for entry in entries(lines, "+"))
         removed.update((owner, entry) for entry in entries(lines, "-"))
     return bool(added - removed)
+
+
+HOOK_CRATES = {"horizon-hooks", "horizon-platform"}
+INTERFACE = re.compile(r"^pub (?:trait|mod|use|fn|type|struct|enum|static|const)\b")
+METHOD = re.compile(r"^fn \w+\s*\(&(?:mut )?self\b")
+GROUPED_USE = re.compile(r"\bpub use ([\w:]+::)\{([^{};]+)\};")
+WIRING = re.compile(r"::register\b|&(?:\w+::)+(?:SETTING|SECTION|MAPPINGS)\b")
+SLOT = re.compile(r"\bSlot<dyn |^impl horizon_(?:hooks|platform::hooks)::Hooks for ")
+
+
+def integrations(crate, lines, side):
+    """Compare internal interfaces and wiring, ignoring indentation and complete test modules."""
+    for code in production_hunks(lines, side):
+        if crate in HOOK_CRATES:
+            code = re.sub(r"(\bfn \w+\s*\()\s+(?=&(?:mut )?self\b)", r"\1", code)
+            # Compare exported names, even when rustfmt wraps or splits a group.
+            code = GROUPED_USE.sub(lambda m: "\n".join(f"pub use {m[1]}{name.strip()};"
+                                                       for name in m[2].split(",") if name.strip()), code)
+        impl_indent = None
+        for raw in code.splitlines():
+            line = raw.strip()
+            if not line:
+                continue
+            indent = len(raw) - len(raw.lstrip())
+            if impl_indent is not None and indent <= impl_indent:
+                impl_indent = None
+            if re.match(r"impl\b", line):
+                impl_indent = indent
+            if crate in HOOK_CRATES and (INTERFACE.match(line) or impl_indent is None and METHOD.match(line)):
+                yield crate, "".join(line.partition("{")[0].split())
+            elif (crate == "horizon-official" and WIRING.search(line)) or SLOT.search(line):
+                yield crate, "".join(line.split())
+
+
+def new_internal_integration(files, expand):
+    added, removed = Counter(), Counter()
+    for f in files:
+        path, patch = f["filename"], f.get("patch") or ""
+        if not path.startswith("crates/") or "/src/" not in path or not path.endswith(".rs"):
+            continue
+        if TEST_FILE.search(path) or moved(f):
+            continue
+        crate = path.split("/")[1]
+        if (crate not in HOOK_CRATES and crate != "horizon-official"
+                and "Slot<" not in patch and "impl horizon_" not in patch):
+            continue
+        lines = patch.splitlines()
+        if incomplete_patch(f, lines):
+            return True
+        # A partial hunk may be inside an impl, test or grouped re-export.
+        lines = expand(f, lines)
+        added.update(integrations(crate, lines, "+"))
+        removed.update(integrations(crate, lines, "-"))
+    return bool(added - removed)
+
+
+TEXT_CALL = re.compile(r'\b(?:Text::tr|lang::get(?:_or)?|trf?)\s*\(\s*("(?:[^"\\]|\\.)*")')
+SETTING = re.compile(r"(?:pub \w+: |(?:pub )?const \w+_KEY: )")
+SAVE_PATH = re.compile(r"/(?:save|saves|storage|player_data|nbt)[/.]")
+NETWORK_PATH = re.compile(r"/(?:packets?|network|protocol)[/.]|^crates/horizon-protocol/")
+
+
+def refactor_signals(files):
+    """Match both sides so a moved setting stays ordinary and a removed write still gets checked."""
+    before, after = Counter(), Counter()
+    settings_fields = set()
+    for f in files:
+        path = f["filename"]
+        lines = (f.get("patch") or "").splitlines()
+        if path in LANG_FILES:
+            if incomplete_patch(f, lines):
+                yield "player-facing text"
+            for side, counts in [("-", before), ("+", after)]:
+                counts.update(("player-facing text", line[1:].strip().rstrip(",")) for line in lines
+                              if line.startswith(side) and line[1:].lstrip().startswith('"'))
+            continue
+        if (not path.startswith(("crates/", "launcher/src/")) or not path.endswith(".rs")
+                or TEST_FILE.search(path) or moved(f)):
+            continue
+        settings = path.endswith(("/extras.rs", "/settings.rs", "/options.rs"))
+        save, network = SAVE_PATH.search(path), NETWORK_PATH.search(path)
+        for side, counts in [("-", before), ("+", after)]:
+            for hunk in production_hunks(lines, side):
+                counts.update(("player-facing text", key) for key in TEXT_CALL.findall(hunk))
+                crate = path.split("/src/")[0]
+                owner = crate
+                for line in map(str.strip, hunk.splitlines()):
+                    # A settings type can move out of the game into another crate. For a
+                    # partial hunk, only cancel matching fields within the same crate.
+                    if struct := re.match(r"(?:pub(?:\(\w+\))? )?struct (\w+)\b.*\{$", line):
+                        owner = struct[1]
+                    elif line == "}":
+                        owner = crate
+                    if SETTING.match(line):
+                        field = (owner, line)
+                        counts["new setting", field] += 1
+                        if settings and side == "+":
+                            settings_fields.add(field)
+                    if (save and re.search(r"\b(?:write\w*|save\w*|insert|put\w*|set_\w+)\s*\(", line)
+                            or "Tag::" in line and (save or ".insert(" in line)):
+                        counts["saved data", line] += 1
+                    if network and re.search(r"\b(?:\w*Packet|send\w*|encode\w*|decode\w*|read\w*|write\w*)\b"
+                                             r"|\b(?:r|w|reader|writer)\.\w+\(", line):
+                        counts["network traffic", line] += 1
+                    if "telemetry" in path and re.search(r"\b(?:pub \w+:|send\(|post\(|record\()", line):
+                        counts["telemetry change", line] += 1
+    for signal, entry in after - before:
+        if signal != "new setting" or entry in settings_fields:
+            yield signal
+    for signal, _ in before - after:
+        if signal in REFACTOR_SIGNALS:
+            yield signal
 
 
 def reasons(pr, files, growth=False, read_blob=None):
@@ -187,9 +325,16 @@ def reasons(pr, files, growth=False, read_blob=None):
     found = set()
     if growth:
         found.add("new public SDK items or wire calls")
-    if new_bundled_provider(files, read_blob):
+    expand = diff_context(read_blob)
+    if new_bundled_provider(files, expand):
         found.add("new bundled provider")
+    elif new_internal_integration(files, expand):
+        found.add(INTERNAL)
+    # Multiple ticks are ambiguous for labelling. A checked gameplay kind still needs review.
     kinds = set(pr_labels.kind_of(pr.get("body"), pr.get("title"))) | labels(pr)
+    kinds.update(pr_labels.ticked(pr.get("body")))
+    if "refactor" in kinds:
+        found.update(refactor_signals(files))
     # File splits often move whole modules under modding/. Ignore declarations moved verbatim.
     removed = {line[1:].strip() for f in files if f["filename"].endswith(".rs")
                for line in (f.get("patch") or "").splitlines() if line.startswith("-")}
@@ -206,7 +351,7 @@ def reasons(pr, files, growth=False, read_blob=None):
             continue
         if TEST_FILE.search(path) or moved(f):
             continue
-        if kinds & {"feature", "extra"} and game_change(path, patch):
+        if kinds & GAME_KINDS and game_change(path, patch):
             found.add("new game feature")
         # A generator's own Rust helpers are not exported mod API. Its emitted wire contracts still count.
         sdk = path.startswith(("crates/horizon-mod-vocab/", "crates/horizon-mod-api/"))
@@ -239,14 +384,14 @@ class Decision:
 
     @property
     def blocked(self):
-        return self.label in ("needs-design", "belongs-in-mod")
+        return self.label in ("needs-design", "needs-architecture", "belongs-in-mod")
 
 
 def revision(*parts):
     return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
-def latest(comments, reviewers, excluded):
+def decisions(comments, reviewers, excluded):
     """Only original, single-line human commands count. Edited decisions cannot grant approval."""
     for c in reversed(comments):
         user = c.get("user") or {}
@@ -255,8 +400,22 @@ def latest(comments, reviewers, excluded):
         if m := COMMAND.fullmatch((c.get("body") or "").strip()):
             # An edited decision can't grant approval or revive a prior one.
             if not c.get("created_at") or c["created_at"] != c.get("updated_at"):
-                return "hold"
-            return m[1]
+                yield "hold"
+            else:
+                yield m[1]
+
+
+def latest(comments, reviewers, excluded):
+    return next(decisions(comments, reviewers, excluded), "")
+
+
+def restriction(comments, reviewers, excluded, token=None):
+    """Where approval isn't required, a stale vote must neither create nor lift a hold."""
+    for command in decisions(comments, reviewers, excluded):
+        if command in ("mod", "hold"):
+            return command
+        if command == f"approve {token}":
+            break
     return ""
 
 
@@ -282,14 +441,51 @@ def issue_decision(issue, comments, reviewers, exclude=None):
     return decide(command, token)
 
 
+def architecture_decision(pr, comments, reviewers, issue_lookup, n):
+    """A human checks the integration on this head. There is no standing or issue approval."""
+    author = pr["user"]["id"]
+    issue, discussion = issue_lookup(n)
+    if "pull_request" in issue or issue.get("state") != "open":
+        return Decision("needs-architecture", "Link an open task in this repository with `Architecture: #123`.")
+    excluded = {author, issue["user"]["id"]}
+    task = revision("issue", n, issue["user"]["id"], issue["title"], issue["body"])
+    decision = restriction(discussion, reviewers, excluded, task if not missing(issue.get("body")) else None)
+    token = revision("architecture", pr["number"], author, pr["head"]["sha"], task)
+    blocked = restriction(comments, reviewers, excluded, token)
+    if "mod" in (decision, blocked):
+        return decide("mod", "")
+    if decision == "hold":
+        return Decision("needs-design", f"Resolve the design hold on #{n} first.")
+    if blocked == "hold":
+        return Decision("needs-design", "A reviewer requested a full design. Use `Design: #123` instead.")
+    if latest(comments, reviewers, excluded) == f"approve {token}":
+        return Decision("architecture-approved", f"Internal integration approved for revision `{token}`.", token)
+    return Decision("needs-architecture", "Check that the feature already exists, its settings and callers "
+                    "still work, and the new interface stays internal. An independent reviewer can approve "
+                    f"here with `/design approve {token}`.", token)
+
+
 def pull_decision(pr, signals, comments, reviewers, issue_lookup):
     author = pr["user"]["id"]
-    command = latest(comments, reviewers, {author})
-    links = LINK.findall(visible(pr.get("body")))
+    body = visible(pr.get("body"))
+    links = LINK.findall(body)
+    architecture = ARCHITECTURE.findall(body)
+    if not (signals or links or architecture):
+        command = restriction(comments, reviewers, {author})
+        if not command:
+            return Decision()
+    else:
+        command = latest(comments, reviewers, {author})
     if command == "mod":
         return decide(command, "")
-    if not (signals or links or command):
-        return Decision()
+    if not links and (architecture or signals) and set(signals) <= REFACTOR_SIGNALS and command != "hold":
+        if len(architecture) != 1:
+            return Decision("needs-architecture", "Check the PR kind. For an internal change, link one open task "
+                            "with `Architecture: #123` on its own line.")
+        return architecture_decision(pr, comments, reviewers, issue_lookup, int(architecture[0]))
+    if architecture:
+        return Decision("needs-design", "Full design review is required. Replace the review links with one "
+                        "`Design: #123` line linking the approved proposal.")
     if len(links) != 1:
         return Decision("needs-design", "Add one line `Design: #123` linking the approved proposal.")
     n = int(links[0])
@@ -334,6 +530,13 @@ class Github:
         return self.get(f"issues/{number}"), self.comments(number)
 
     def evaluate(self, n, expected=None, growth=False):
+        try:
+            return self._evaluate(n, expected, growth)
+        except (RuntimeError, ValueError, KeyError) as error:
+            raise ns.Refused(f"#{n} could not check the current diff, linked issue or reviews on GitHub. "
+                             "Check the issue link and re-run the design check.") from error
+
+    def _evaluate(self, n, expected, growth):
         pr = self.get(f"pulls/{n}")
         head = pr["head"]["sha"]
         if expected and head != expected:
@@ -342,13 +545,15 @@ class Github:
         comments = self.comments(n)
         if len(files) != pr["changed_files"] or len(files) >= ns.LISTING_CAP:
             signals = []
-            decision = Decision("needs-design", "GitHub returned an incomplete file list. Split the PR before design review.")
+            action = "Split the PR before design review." if len(files) >= ns.LISTING_CAP else "Re-run the design check."
+            decision = Decision("needs-design", f"GitHub returned an incomplete file list. {action}")
         else:
             signals = reasons(pr, files, growth, self.read_blob)
             decision = pull_decision(pr, signals, comments, self.reviewers, self.issue)
         fresh = self.get(f"pulls/{n}")
         if (fresh["head"]["sha"] != head or fresh["title"] != pr["title"]
-                or fresh.get("body") != pr.get("body") or fresh["base"]["ref"] != pr["base"]["ref"]):
+                or fresh.get("body") != pr.get("body") or fresh["base"]["ref"] != pr["base"]["ref"]
+                or (labels(fresh) ^ labels(pr)) & (GAME_KINDS | {"refactor"})):
             raise ns.Refused(f"#{n} changed during design review.")
         return decision, pr, comments, signals
 

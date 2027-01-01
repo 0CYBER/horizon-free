@@ -28,13 +28,15 @@ import subprocess
 import sys
 import urllib.parse
 
+REFACTOR = "Kind: reorganize existing code without adding player features"
 # Kind: (the word ticked in the template, the label, its description).
 KINDS = [
     ("parity", "parity", "Kind: matches vanilla 26.4.1 behaviour"),
     ("bug", "bug", "Something isn't working"),
     ("perf", "perf", "Kind: faster, or less memory"),
     ("feature", "feature", "A new feature: listed under New in the release notes (Kira pings for it)"),
-    ("extra", "extra", "Kind: Horizon-only, off by default"),
+    ("extra", "extra", "Kind: new Horizon feature, off by default"),
+    ("refactor", "refactor", REFACTOR),
     ("tooling", "tooling", "Kind: tools, CI, tests, harnesses"),
     ("docs", "documentation", "Improvements or additions to documentation"),
 ]
@@ -251,6 +253,16 @@ def plan_event(event: dict, files: list[tuple[str, int]] | None,
     return new, remove
 
 
+def ensure_labels(api, labels):
+    """Provision new labels on first use, tolerating concurrent PRs creating the same label."""
+    for name in labels.keys() - api.existing_labels():
+        try:
+            api.create_label(name, *labels[name])
+        except RuntimeError:
+            if name not in api.existing_labels():
+                raise
+
+
 def event(api) -> int:
     with open(os.environ["GITHUB_EVENT_PATH"]) as f:
         ev = json.load(f)
@@ -264,6 +276,8 @@ def event(api) -> int:
         size, stale = size_change(have, files)
         add += [size] if size else []
         removes += stale
+    if "refactor" in add:
+        ensure_labels(api, {"refactor": ("5319e7", REFACTOR)})
     for name in removes:
         api.remove(n, name)
     if add:

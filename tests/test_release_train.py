@@ -554,6 +554,7 @@ class ReleaseTrainTests(unittest.TestCase):
         self.assertNotIn("Stable", body)
 
     def test_notes(self):
+        self.assertEqual(train.plain("refactor(multiplayer): move reconnect"), "Move reconnect")
         prs = [pr(5, "Nether portals: vanilla timing and linking (fixes #94)", issues=[94]),
                pr(6, "Controllers: gilrs input layer and gameplay", labels=["feature"], author="cosmic"),
                pr(7, "Release folder in Rust", labels=["skip-release"]),

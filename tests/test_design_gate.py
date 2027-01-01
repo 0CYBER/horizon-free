@@ -211,6 +211,190 @@ class DetectionTests(unittest.TestCase):
         self.assertTrue(gate.reasons({}, files, growth=True))
 
 
+class InternalReviewTests(unittest.TestCase):
+    task = dict(ISSUE, title="Move reconnect", body="Keep the existing retry settings.")
+    ordinary = dict(PR, title="refactor(multiplayer): move reconnect", body="## Kind\n- [x] refactor")
+    pr = dict(ordinary, body="Architecture: #17\nFixes #17\n" + ordinary["body"])
+    moves = [file("crates/horizon-client/src/reconnect.rs", "-fn retry() {}"),
+             file("crates/horizon-reconnect/src/lib.rs", "+fn retry() {}", "added")]
+    hook = file("crates/horizon-hooks/src/disconnect.rs", "+pub trait Provider: crate::Hooks {", "added")
+
+    def review(self, comments=(), *, pr=None, files=None, growth=False, issue=None, discussion=()):
+        pr = pr or self.pr
+        signals = gate.reasons(pr, files if files is not None else [self.hook], growth)
+        return gate.pull_decision(pr, signals, comments, REVIEWERS, lambda n: (issue or self.task, discussion))
+
+    def test_code_motion_is_ordinary_but_an_internal_boundary_needs_one_pr_review(self):
+        self.assertFalse(self.review(pr=self.ordinary, files=self.moves).blocked)
+        self.assertEqual(self.review(files=self.moves).label, "needs-architecture")
+        for body in ("", "<!-- Architecture: #17 -->", "Architecture: #17\nArchitecture: #18"):
+            missing = self.review(pr=dict(self.ordinary, body=body))
+            self.assertEqual(missing.label, "needs-architecture")
+            self.assertFalse(missing.token)
+        for change in (
+            self.hook,
+            file("crates/horizon-hooks/src/lib.rs", "+    fn name_decoration(\n+        &self,\n"
+                 "+        player: &Player,\n+    ) -> Option<Decoration> {"),
+            file("crates/horizon-hooks/src/lib.rs", None),
+            dict(file("crates/horizon-platform/src/lib.rs", "+// ..."), additions=5),
+            file("crates/horizon-hooks/src/settings.rs", "+    fn bindings(&self, visit: &mut Visitor) {}"),
+            file("crates/horizon-platform/src/lib.rs", "+    pub use horizon_pvp_hud::counters;"),
+            file("crates/horizon-platform/src/lib.rs", " pub use horizon_hooks::{\n+    Reconnect,\n };"),
+            file("crates/horizon-official/src/lib.rs", "+    hooks::disconnect::register(&retry::HOOKS);"),
+            file("crates/horizon-official/src/lib.rs", "+    hooks::disconnect::register(\n"
+                 "+        &retry::HOOKS,\n+    );"),
+            file("crates/horizon-pvp-hud/src/lib.rs", "+static COUNTERS: Slot<dyn Counters> = Slot::new();"),
+        ):
+            with self.subTest(change=change):
+                files = self.moves + [change]
+                self.assertEqual(self.review(pr=self.ordinary, files=files).label, "needs-architecture")
+                decision = self.review(files=files)
+                self.assertEqual(decision.label, "needs-architecture")
+                self.assertTrue(decision.blocked)
+                self.assertEqual(self.review([approve(decision)], files=files).label, "architecture-approved")
+
+    def test_internal_moves_cancel_only_in_the_same_production_crate(self):
+        interface = "pub trait Provider: crate::Hooks {"
+        for path, blocked in [("crates/horizon-hooks/src/lib.rs", False),
+                              ("crates/horizon-hooks/src/tests.rs", True),
+                              ("crates/horizon-client/src/lib.rs", True)]:
+            files = [file(path, "-" + interface, "removed"), self.hook]
+            self.assertEqual(self.review(pr=self.ordinary, files=files).blocked, blocked)
+        tests = "+#[cfg(test)]\n+mod tests {\n+    pub fn example() {}\n+}"
+        files = [file("crates/horizon-hooks/src/lib.rs", tests + "\n+// Slot<dyn Provider>")]
+        self.assertFalse(self.review(pr=self.ordinary, files=files).blocked)
+
+    def test_private_helpers_and_regrouping_existing_exports_are_ordinary(self):
+        helpers = file("crates/horizon-hooks/src/registry.rs",
+                       " impl<T> Registry<T> {\n+    fn take(&self) -> Vec<T> {\n+        vec![]\n+    }\n }")
+        exports = file("crates/horizon-platform/src/lib.rs", "-pub use horizon_hooks::{Client, Server};\n"
+                       "+pub use horizon_hooks::Client;\n+pub use horizon_hooks::Server;")
+        wrap = file("crates/horizon-official/src/lib.rs", "-hooks::disconnect::register(&retry::HOOKS);\n"
+                    "+hooks::disconnect::register(\n+    &retry::HOOKS,\n+);")
+        self.assertFalse(self.review(pr=self.ordinary, files=[helpers, exports, wrap]).blocked)
+
+    def test_extracting_existing_settings_to_a_new_module_does_not_add_a_setting(self):
+        source = file("crates/horizon-client-render/src/pvp.rs", "-pub struct Hud {\n-    pub cps: bool,\n-}")
+        for path in ["crates/horizon-client-render/src/pvp/settings.rs", "crates/horizon-pvp-hud/src/settings.rs"]:
+            target = file(path, "+pub struct Hud {\n+    pub cps: bool,\n+}", "added")
+            self.assertFalse(self.review(pr=self.ordinary, files=[source, target]).blocked)
+            self.assertEqual(self.review(files=[source, target, self.hook]).label, "needs-architecture")
+            self.assertEqual(self.review(pr=self.ordinary, files=[target]).label, "needs-design")
+            unrelated = dict(source, patch=source["patch"].replace("Hud", "Debug"))
+            self.assertEqual(self.review(pr=self.ordinary, files=[unrelated, target]).label, "needs-design")
+
+    def test_an_observable_change_needs_a_scope_check_when_presented_as_a_refactor(self):
+        for change in (
+            file("launcher/lang/en.json", '+  "Cannot fetch releases": "Cannot fetch releases",'),
+            file("crates/horizon-client/src/menu.rs", '+    Text::tr("example.enabled")'),
+            file("crates/horizon-client/src/save.rs", '+    tag.insert("Custom", value);'),
+            file("crates/horizon-protocol/src/packets/play.rs", "+    w.write_var_int(id);"),
+            file("crates/horizon-protocol/src/packets/configuration.rs", "-w.bool(v.allows_listing);\n+w.bool(true);"),
+            file("crates/horizon-world/src/chunk.rs", '-map.insert(key("sections"), Tag::List(Vec::new()));'),
+            file("launcher/src/error.rs", ' trf(\n-    "Old {message}",\n+    "New {message}",\n     &args,\n );'),
+        ):
+            with self.subTest(path=change["filename"]):
+                self.assertEqual(self.review(pr=self.ordinary, files=[change]).label, "needs-architecture")
+                for kind in ("bug", "parity", "perf"):
+                    pr = dict(self.ordinary, title=f"{kind}: existing behavior", body="")
+                    self.assertFalse(self.review(pr=pr, files=[change]).blocked)
+        moved = [file("crates/horizon-client/src/old.rs", '-Text::tr("existing")', "removed"),
+                 file("crates/horizon-client/src/new.rs", '+    Text::tr("existing")', "added")]
+        self.assertFalse(self.review(pr=self.ordinary, files=moved).blocked)
+
+    def test_partial_diffs_use_the_current_file_to_distinguish_tests_and_interfaces(self):
+        registration = "        hooks::register(&example::HOOKS);"
+        change = dict(file("crates/horizon-official/src/lib.rs", "@@ -4,0 +4 @@\n+" + registration), sha="1" * 40)
+        head = "#[cfg(test)]\nmod tests {\n    fn register() {\n" + registration + "\n    }\n}"
+        self.assertFalse(gate.reasons(self.ordinary, [change], read_blob=lambda sha: head))
+        export = dict(file("crates/horizon-platform/src/lib.rs", "@@ -3,0 +3 @@\n+    Server,"), sha="2" * 40)
+        head = "pub use horizon_hooks::{\n    Client,\n    Server,\n};"
+        self.assertEqual(gate.reasons(self.ordinary, [export], read_blob=lambda sha: head), [gate.INTERNAL])
+
+    def test_task_and_pr_revision_must_match_an_independent_human_decision(self):
+        pr = dict(self.pr, body="Architecture: #17\nFixes #17")
+        pending = self.review(pr=pr)
+        approval = approve(pending)
+        self.assertFalse(self.review([approval], pr=pr).blocked)
+        for invalid in [approve(pending, 9), approve(pending, 8), approve(pending, 99),
+                        dict(approval, updated_at="edited"), comment(approval["body"], kind="Bot")]:
+            self.assertTrue(self.review([invalid], pr=pr).blocked)
+        for changed in [dict(pr, number=22), dict(pr, head={"sha": "b" * 40}),
+                        dict(pr, body="Architecture: #23"), self.ordinary]:
+            self.assertTrue(self.review([approval], pr=changed).blocked)
+        for task in [dict(self.task, body="Changed"), dict(self.task, state="closed"), dict(self.task, pull_request={})]:
+            self.assertTrue(self.review([approval], pr=pr, issue=task).blocked)
+        for decision in [comment("/design hold"), comment("/design mod"), dict(approval, updated_at="edited")]:
+            self.assertTrue(self.review([approval, decision], pr=pr).blocked)
+            self.assertTrue(self.review([approval], pr=pr, discussion=[decision]).blocked)
+
+    def test_architecture_cannot_approve_full_design_work(self):
+        pr = dict(self.pr, body="Architecture: #17", labels=[{"name": "architecture-approved"}])
+        approved = [approve(self.review(pr=pr))]
+        for change in [
+            file("tools/layers.json", '+   "horizon-example": "platform",'),
+            file("crates/horizon-client-render/src/extras.rs", "+    pub new_toggle: bool,"),
+            file("crates/horizon-telemetry/src/lib.rs", "+    pub new_measurement: u64,"),
+            file("crates/horizon-mod-vocab/src/lib.rs", "+pub trait New {}"),
+            file("crates/horizon-mod-api-gen/src/wire.rs", "+handler!(New);"),
+            file("crates/horizon-client/src/game.rs", "+#[mod_api::host_call]"),
+            file("crates/horizon-client/src/game/extras/feature.rs", "+fn new_gameplay() {}", "added"),
+            file("extras/mods/map/horizon-mod.toml", None, "added"),
+            file("crates/horizon-official/src/lib.rs", "+hooks::register(&map::HOOKS);"),
+        ]:
+            with self.subTest(change=change):
+                self.assertEqual(self.review(approved, pr=pr, files=[self.hook, change]).label, "needs-design")
+        self.assertEqual(self.review(approved, pr=pr, growth=True).label, "needs-design")
+        for kind in ("feature", "extra"):
+            kind_body = pr["body"] + f"\n## Kind\n- [x] {kind}"
+            for changed in [dict(pr, labels=[{"name": kind}]), dict(pr, body=kind_body),
+                            dict(pr, body=kind_body + "\n- [x] refactor")]:
+                self.assertEqual(self.review(approved, pr=changed).label, "needs-design")
+        for link in ("Design: #17", "Design: #17\nArchitecture: #17"):
+            self.assertEqual(self.review(approved, pr=dict(pr, body=link)).label, "needs-design")
+
+    def test_unrelated_votes_neither_lift_a_hold_nor_require_design_after_the_hook_is_removed(self):
+        approved = [approve(self.review())]
+        ordinary = dict(self.ordinary, head={"sha": "c" * 40})
+        self.assertFalse(self.review(approved, pr=ordinary, files=self.moves).blocked)
+        for action, label in [("mod", "belongs-in-mod"), ("hold", "needs-design")]:
+            history = [comment(f"/design {action}"), comment("/design approve 0000000000000000")]
+            self.assertEqual(self.review(approved, discussion=history).label, label)
+            self.assertEqual(self.review(approved + history).label, label)
+            self.assertEqual(self.review(history, pr=ordinary, files=self.moves).label, label)
+        resolved = [comment("/design hold"), approve(gate.issue_decision(ISSUE, [], REVIEWERS))]
+        self.assertEqual(self.review(issue=ISSUE, discussion=resolved).label, "needs-architecture")
+
+    def test_bot_verify_and_queue_recheck_the_same_approval(self):
+        api = gate.Github("example/repo")
+        pr = dict(self.pr, labels=[{"name": "needs-design"}])
+        api.get = lambda path: pr
+        api.pages = lambda path: [self.hook]
+        api.issue = lambda n: (self.task, [])
+        comments = [{"id": 7, "body": gate.MARK, "user": {"id": gate.ACTIONS_ID}}]
+        api.comments = lambda n: comments
+        api.reviewers = REVIEWERS
+        with mock.patch.object(gate.pr_labels, "Api") as labels, mock.patch.object(gate.ns, "gh") as gh:
+            labels.return_value.existing_labels.return_value = set(gate.LABELS)
+            design_note.publish(api, {"pull_request": pr}, "budgeted")
+            labels.return_value.remove.assert_called_once_with(18, "needs-design")
+            labels.return_value.add.assert_called_once_with(18, ["needs-architecture"])
+            note = gh.call_args.args[-1]
+            self.assertNotIn("After issue approval", note)
+            self.assertIn("/design approve", note)
+            self.assertIn(pr["head"]["sha"], note)
+        with self.assertRaisesRegex(gate.ns.Refused, "needs-architecture"):
+            api.check(18, pr["head"]["sha"])
+        comments.append(approve(api.evaluate(18)[0]))
+        api.check(18, pr["head"]["sha"])
+        self.assertFalse(design_note.request_review(pr, [gate.INTERNAL], api.evaluate(18)[0], "budgeted"))
+        with self.assertRaisesRegex(gate.ns.Refused, "new public SDK"):
+            api.check(18, pr["head"]["sha"], growth=True)
+        api.get = mock.Mock(side_effect=[pr, dict(pr, labels=[{"name": "feature"}])])
+        with self.assertRaisesRegex(gate.ns.Refused, "changed during"):
+            api.check(18, pr["head"]["sha"])
+
+
 class Decisions(unittest.TestCase):
     def setUp(self):
         self.issue = gate.issue_decision(ISSUE, [], REVIEWERS)
@@ -299,6 +483,18 @@ class Decisions(unittest.TestCase):
         api.get = lambda path: dict(PR, title="fix: x", body="", changed_files=0)
         with self.assertRaisesRegex(gate.ns.Refused, "new public SDK"):
             api.check(18, PR["head"]["sha"], growth=True)
+
+    def test_unavailable_reviews_are_retryable_and_do_not_change_labels(self):
+        api = gate.Github("example/repo")
+        api.get = lambda path: PR
+        api.pages = mock.Mock(side_effect=RuntimeError("GitHub unavailable"))
+        with mock.patch.object(gate.pr_labels, "Api") as labels:
+            with self.assertRaisesRegex(gate.ns.Refused, "#18 .*re-run"):
+                design_note.publish(api, {"pull_request": PR}, "")
+            labels.assert_not_called()
+        api.get = lambda path: dict(PR, title="bug: fix clouds", body="", changed_files=0)
+        api.pages = lambda path: []
+        self.assertFalse(api.evaluate(18)[0].blocked)
 
     def test_incomplete_file_list_replaces_stale_approval_and_refuses_merge(self):
         api = gate.Github("example/repo")

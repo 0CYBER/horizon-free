@@ -43,7 +43,7 @@ MAX_DAYS = 31
 MAX_PER_DAY = 60  # a soft cap on what one account can send out: two runs at once can both pass it
 PREFIX = "🤖 Merge: "
 # The Team's probation rule (GOVERNANCE.md): proof-waiting pull requests, and ones that release at once, are the Team's.
-HELD = ("needs-proof", "release-now", "needs-design", "belongs-in-mod")
+HELD = ("needs-proof", "release-now", "needs-design", "needs-architecture", "belongs-in-mod")
 MAX_COMMITS = 100  # one page of a pull request's commits
 MAX_AUTHORS = 10  # of one commit
 MAX_FILES = 300  # GitHub compares no more

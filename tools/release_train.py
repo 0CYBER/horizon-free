@@ -478,7 +478,7 @@ def decision(kind, prs, now, paused=False, force=False, new_line=None, blockers=
 
 # A title's `kind(area): ` prefix (CONTRIBUTING.md "Pull requests") labels the pull request; release names and notes
 # read the words after it.
-KIND_PREFIX = re.compile(r"^\s*(?:parity|bug|fix|perf|feature|feat|extra|tooling|docs)(?:\([^)]*\))?\s*:\s*", re.I)
+KIND_PREFIX = re.compile(r"^\s*(?:parity|bug|fix|perf|feature|feat|extra|refactor|tooling|docs)(?:\([^)]*\))?\s*:\s*", re.I)
 
 
 def plain(title):

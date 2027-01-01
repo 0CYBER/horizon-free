@@ -191,7 +191,8 @@ class ActionTests(unittest.TestCase):
 
 class RefusalTests(unittest.TestCase):
     def test_design_decisions_and_review_requests_stay_with_the_design_workflow(self):
-        for name in ("design-approved", "needs-design", "belongs-in-mod", "Architecture-Review"):
+        for name in ("design-approved", "needs-design", "belongs-in-mod", "Architecture-Review",
+                     "needs-architecture", "architecture-approved"):
             for verb in ("label", "unlabel"):
                 with self.assertRaisesRegex(tc.Refused, "design workflow"):
                     do(f"/{verb} {name}")

@@ -24,7 +24,8 @@ Crates, file map, `Game` layout, and server-thread details: [docs/architecture.m
 
 ## Workflow
 
-- **Design labels, including on existing PRs.** `needs-design` waits for a human decision, `belongs-in-mod` redirects the feature and `design-approved` covers the current revision only. `architecture-review` requests advisory Greptile feedback. Never change these labels yourself. Link the approved issue with `Design: #123`, then use `🤖 Agent: /design check` to refresh the note. After a push, ask for a new scope review. [Reviewer guide](docs/design/mod-first.md#approval).
+- **Existing behavior.** Use `refactor` for code moves. For new internal integration points, link the work issue with `Architecture: #123` for one independent human review on the PR. If anything needs full design review, use only `Design: #123` for the review link.
+- **Design labels, including on existing PRs.** `needs-design` and `needs-architecture` wait for human decisions, `belongs-in-mod` redirects the feature and `design-approved` and `architecture-approved` cover the current revision only. `architecture-review` requests advisory Greptile feedback. Never change these labels yourself. Use `🤖 Agent: /design check` to refresh the note. After a push, ask for a fresh review. [Reviewer guide](docs/design/mod-first.md#approval).
 - **Worth a PR?** Every PR costs a review and a CI run. Bundle small cleanups that change no behaviour into one PR per area, with one issue, and skip those that only change spelling. Small bug fixes, removing real duplication and splitting big files are always welcome.
 - **Look for what it breaks:** before opening a PR, check every caller, existing saves, and the write path if you changed a read.
 - **Check for duplicate work first:** inspect linked PRs, run `gh pr list --state open --search "<issue number, function or file name>"`, then `/claim`.
