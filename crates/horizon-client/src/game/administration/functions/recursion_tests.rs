@@ -153,3 +153,47 @@ fn a_function_tag_condition_stops_at_its_first_return() {
         [Some(1), None, Some(1)]
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn debug_function_is_refused_as_a_return_run() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    add_function(
+        &mut game,
+        "t:traced",
+        &["scoreboard players add #traced t 1"],
+    );
+    game.exec = ExecState::default();
+    let source = game.player_source();
+    let error = game
+        .execute_line("return run debug function t:traced", source)
+        .unwrap_err();
+    assert_eq!(error.key, "commands.debug.function.noReturnRun");
+    assert_eq!(score(&game, "#traced"), None);
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_return_in_a_traced_function_does_not_end_its_caller() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    add_function(
+        &mut game,
+        "t:traced",
+        &["return 1", "scoreboard players add #past t 1"],
+    );
+    add_function(
+        &mut game,
+        "t:caller",
+        &[
+            "debug function t:traced",
+            "scoreboard players add #after t 1",
+        ],
+    );
+    run(&mut game, "function t:caller");
+    assert_eq!(
+        (score(&game, "#past"), score(&game, "#after")),
+        (None, Some(1))
+    );
+}

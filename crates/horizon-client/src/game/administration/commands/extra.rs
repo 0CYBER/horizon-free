@@ -1112,7 +1112,7 @@ impl Game<'_> {
     /// `DebugCommand.TraceCustomExecutor`: run the functions with a tracer
     /// writing to `debug/debug-trace-<time>.txt`.
     pub(super) fn cmd_debug_function(&mut self, ctx: &Context) -> R<i32> {
-        if !self.exec.functions.is_empty() {
+        if self.exec.tracing {
             return Err(err("commands.debug.function.noRecursion", &[]));
         }
         let Some(Arg::Resource(id)) = ctx.get("name").cloned() else {
@@ -1130,11 +1130,7 @@ impl Game<'_> {
                 Err((key, args)) => {
                     let args: Vec<&dyn std::fmt::Display> =
                         args.iter().map(|s| s as &dyn std::fmt::Display).collect();
-                    let reason = Text::tr(&key, &args);
-                    self.command_failure(Text::translate(
-                        "commands.function.instantiationFailure",
-                        &[Text::literal(f.id.clone()), reason],
-                    ));
+                    self.command_failure(Text::tr(&key, &args));
                     continue;
                 }
             };
@@ -1142,7 +1138,9 @@ impl Game<'_> {
             traced.push(f.id.clone());
             trace.push_str(&f.id);
             trace.push('\n');
+            self.exec.tracing = true;
             self.trace_function(&f.id, &lines, 0, &mut trace);
+            self.exec.tracing = false;
         }
         let written = std::fs::create_dir_all(&dir)
             .and_then(|()| std::fs::write(dir.join(&output), trace))
@@ -1176,6 +1174,8 @@ impl Game<'_> {
             silent: true,
             ..self.player_source()
         };
+        // `CallFunction` gives it a frame of its own: a `return` ends it, not its caller.
+        let outer = self.exec.returned.take();
         for line in lines {
             out.push_str(&format!("{}[C] {line}", indent(depth + 1)));
             match self.execute_line(line, source) {
@@ -1185,7 +1185,11 @@ impl Game<'_> {
                     out.push_str(&format!("{}[E] {}", indent(depth + 2), e.message.plain()));
                 }
             }
+            if self.exec.returned.is_some() {
+                break;
+            }
         }
+        self.exec.returned = outer;
     }
 
     /// `/jfr start|stop` (JfrCommand). Horizon has no JVM flight recorder:

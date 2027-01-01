@@ -1,0 +1,2 @@
+horizon-client game::functions::recursion_tests::a_return_in_a_traced_function_does_not_end_its_caller lib daily resources
+horizon-client game::functions::recursion_tests::debug_function_is_refused_as_a_return_run lib daily resources

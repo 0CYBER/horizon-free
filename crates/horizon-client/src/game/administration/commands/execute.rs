@@ -132,6 +132,8 @@ pub(in crate::game) struct ExecState {
     /// Function IDs in execution order, with the active frame last.
     pub functions: Vec<String>,
     pub prepared_function: Option<super::super::functions::PreparedFunctionCall>,
+    /// `/debug function` is tracing (`ExecutionControl.tracer`).
+    pub tracing: bool,
     /// Original input for the active parsed mod command, including any execute prefix.
     pub native_command_input: Option<String>,
     /// The leaf text of the mod command whose `run_mod_command` listeners run
@@ -1033,6 +1035,11 @@ impl Game<'_> {
             return Err(err("command.unknown.command", &[]));
         };
         let last = command.last_child();
+        // `TraceCustomExecutor.runGuarded` refuses to run as a `return run`;
+        // its error leaves the function frame alone.
+        if last.command == Some("debug") && last.literals.iter().any(|l| l == "function") {
+            return Err(err("commands.debug.function.noReturnRun", &[]));
+        }
         let result = self.run_chain(command, last);
         // The command's own callbacks do not fire; the function frame gets
         // its result instead.
