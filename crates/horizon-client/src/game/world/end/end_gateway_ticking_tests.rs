@@ -159,6 +159,66 @@ fn a_fast_item_crosses_an_end_gateway_with_no_other_portal_loaded() {
     );
 }
 
+/// `ThrownEnderpearl.teleport` places a `PORTAL` ticket where the pearl comes
+/// out, so a pearl thrown into a gateway falls at the exit with no player near
+/// it, and takes its owner there when it lands (#32791).
+#[test]
+#[ignore = "daily"]
+fn a_pearl_lands_at_a_far_gateway_exit_and_takes_its_owner_there() {
+    use crate::game::end::{Arriving, GatewayArrival, GatewayJob};
+    use horizon_client::mobs::Who;
+    use horizon_client::projectiles::{Projectile, ProjectileKind};
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.dim = Dim::End;
+    let start = Vec3::new(8.5, 65.0, 8.5);
+    game.player = Some(horizon_client::motion::PlayerMotion::new(game.motion, start).unwrap());
+    // The exit: chunk (62, 0), far outside everything the player's own tickets reach.
+    game.load_ticking_neighbourhood(62, 0);
+    let stone = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:end_stone")
+        .unwrap();
+    game.world.set(1000, 70, 8, stone).unwrap();
+    game.update_chunk_tickets();
+    assert!(
+        !game.entity_ticking_area()(1000, 8),
+        "nothing ticks at the exit before the pearl comes out"
+    );
+    game.end.travel.arrivals.push(GatewayArrival {
+        traveller: Arriving::Pearl(Box::new(Projectile::new(
+            ProjectileKind::EnderPearl,
+            Vec3::new(40.5, 64.5, 8.5),
+            Some(Who::Player),
+        ))),
+        job: GatewayJob::Known {
+            exit: [1000, 75, 8],
+            exact: true,
+        },
+        target: Vec3::new(1000.5, 75.0, 8.5),
+    });
+    game.resolve_end_gateway_arrivals().unwrap();
+    assert_eq!(game.creatures.projectiles.len(), 1, "the pearl came out");
+    for _ in 0..40 {
+        game.update_chunk_tickets();
+        game.tick_projectiles_now().unwrap();
+    }
+    assert!(
+        game.creatures.projectiles.is_empty(),
+        "the pearl landed instead of hanging at the exit: {:?}",
+        game.creatures.projectiles.iter().next().map(|p| p.position)
+    );
+    let owner = game.player.as_ref().unwrap().position;
+    assert_eq!(
+        (owner.x, owner.z),
+        (1000.5, 8.5),
+        "the pearl took its owner"
+    );
+    assert!((71.0..73.0).contains(&owner.y), "onto the stone: {owner:?}");
+}
+
 /// `TheEndGatewayBlockEntity.portalTick` counts the Age up in the block entity
 /// itself, so `/data get block` reads 0, then 5, then 25 (#13202), also far
 /// from the player, where nothing draws the gateway.

@@ -2478,6 +2478,9 @@ impl Game<'_> {
             Arriving::Pearl(mut pearl) => {
                 horizon_client::end_gateway::place_pearl(&mut pearl, at);
                 // ThrownEnderpearl.teleport: placePortalTicket where it came out.
+                // That ticket makes the chunk tick, so the pearl falls; the travel's own
+                // entry keeps the chunk loaded until streaming has read the ticket.
+                self.place_portal_ticket(key);
                 self.end.travel.tickets.retain(|(c, _)| *c != key);
                 self.end.travel.tickets.push((key, PORTAL_TICKET));
                 self.add_projectile(*pearl);
