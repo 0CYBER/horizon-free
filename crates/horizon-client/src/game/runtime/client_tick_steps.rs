@@ -1,5 +1,5 @@
 //! The client ticks of one frame (`Minecraft.runTick`'s tick loop). Finish
-//! packet processing before each tick, including catch-up ticks.
+//! packet processing once before the loop, including on catch-up frames.
 use super::*;
 
 impl Game<'_> {
@@ -12,9 +12,13 @@ impl Game<'_> {
         steps: u32,
         event_loop: Option<&dyn EventLoopCtl>,
     ) -> Result<()> {
+        // Minecraft.runTick drains queued packets before the first tick. A ping or
+        // teleport received during catch-up must wait until the next frame.
+        if steps > 0 {
+            horizon_client::spans::time("poll_before_tick", || self.poll_before_client_tick())?;
+        }
         for _ in 0..steps {
             let started = Instant::now();
-            horizon_client::spans::time("poll_before_tick", || self.poll_before_client_tick())?;
             horizon_client::social::set_presence_status(self.presence_status());
             horizon_client::social::tick();
             // Minecraft.tick: every client tick, paused or not, in menus too.

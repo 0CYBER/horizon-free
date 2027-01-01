@@ -1,2 +1,3 @@
 # Client ticks drain a frozen network turn, with the real chunk decoder and prepared resources.
 horizon-client game::remote_chunks::tests::client_tick_retires_only_the_captured_packets_in_order lib daily resources
+horizon-client game::remote::tick::tests::catch_up_ticks_finish_before_answering_a_new_ping lib daily resources

@@ -781,6 +781,54 @@ mod tests {
         }
     }
 
+    /// A ping arriving during Minecraft.runTick's tick loop waits for the
+    /// next frame's PacketProcessor.processQueuedPackets.
+    #[test]
+    #[ignore = "daily"]
+    fn catch_up_ticks_finish_before_answering_a_new_ping() {
+        use horizon_client::net::{Event, ingress::Producer};
+        use horizon_protocol::packets::{configuration::Ping, play::Clientbound};
+
+        struct PingAfterTick(Mutex<Option<Producer<Event>>>);
+
+        #[mod_api::__subscriptions]
+        impl Hooks for PingAfterTick {
+            fn client_tick_post(
+                &self,
+                _: &mut dyn ClientHost,
+                _: &mut mod_api::ClientTickPostEvent,
+            ) {
+                if let Some(send) = self.0.lock().unwrap().take() {
+                    send.send(Event::Packet(Box::new(Clientbound::Ping(Ping { id: 7 }))))
+                        .unwrap();
+                }
+            }
+        }
+
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            let send = game.remote.as_ref().unwrap().session.ingress_for_test();
+            let packets = Arc::new(Mutex::new(Vec::new()));
+            let mods = vec![
+                ModEntry::new("ping", Box::new(PingAfterTick(Mutex::new(Some(send))))),
+                ModEntry::new("packet_log", Box::new(PacketLog(packets.clone()))),
+            ];
+            mod_platform::testing::with_mods(mods.into(), || {
+                game.client_tick_steps(2, None).unwrap();
+                game.client_tick_steps(1, None).unwrap();
+            });
+            let packets = packets.lock().unwrap();
+            let tick = "minecraft:client_tick_end";
+            let pong = "minecraft:pong";
+            let sent: Vec<_> = packets
+                .iter()
+                .map(String::as_str)
+                .filter(|&id| id == tick || id == pong)
+                .collect();
+            assert_eq!(sent, [tick, tick, pong, tick]);
+        });
+    }
+
     struct ClearKeysOnDrop(u128);
     impl Drop for ClearKeysOnDrop {
         fn drop(&mut self) {
