@@ -559,9 +559,7 @@ impl Game<'_> {
                 Some(horizon_client::mobs::Who::Player),
                 None,
             );
-            let filled = ItemStack::new(filled, 1);
-            self.filled_result(filled.clone());
-            self.trigger_item("minecraft:filled_bucket", &filled);
+            self.bucket_filled(filled);
             return Ok(UseResult::Success { swing: true });
         }
         // BucketItem.use has its own ray, even when the crosshair hits an entity.

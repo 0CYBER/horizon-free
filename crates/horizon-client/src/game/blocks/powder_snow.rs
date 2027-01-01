@@ -102,11 +102,31 @@ impl Game<'_> {
             self.keep_guest_actor_sound("minecraft:item.bucket.fill_powder_snow");
         }
         self.post_block_game_event("minecraft:fluid_pickup", pos, Some(Who::Player), None);
-        let filled = ItemStack::new(filled, 1);
-        self.filled_result(filled.clone());
-        self.trigger_item("minecraft:filled_bucket", &filled);
+        self.bucket_filled(filled);
         self.swing_arm();
         Ok(())
+    }
+    /// The end of `BucketItem.use` with an empty bucket: `ItemUtils.createFilledResult`, then
+    /// `filled_bucket` with the stack that `Inventory.add` may have emptied. A `bucket` that
+    /// replaces the last empty one reaches the hand after the trigger
+    /// (`ServerPlayerGameMode.useItem`), over whatever a reward function put there.
+    pub(super) fn bucket_filled(&mut self, bucket: &str) {
+        let slot = self.held_slot();
+        let mut filled = ItemStack::new(bucket, 1);
+        let last = !self.creative
+            && self
+                .stack_in_mut(slot)
+                .as_ref()
+                .is_none_or(|s| s.count <= 1);
+        if last {
+            *self.stack_in_mut(slot) = None;
+        } else if self.filled_result_in(slot, filled.clone(), true) {
+            filled = ItemStack::new("minecraft:air", 0);
+        }
+        self.trigger_item("minecraft:filled_bucket", &filled);
+        if last {
+            *self.stack_in_mut(slot) = Some(filled);
+        }
     }
     /// `ItemUtils.createFilledResult(held, player, filled)` for the held stack.
     pub(super) fn filled_result(&mut self, filled: ItemStack) {

@@ -12,6 +12,7 @@ struct MobHand {
 
 impl Game<'_> {
     pub(super) fn interact_with_target_mob(&mut self, mut index: usize) -> Result<bool> {
+        self.clicked_mob = Some((self.mobs[index].id, None));
         // CamelHusk.interact: any click on it keeps it (`setPersistenceRequired`).
         horizon_client::mobs::camel::keep_on_interact(&mut self.mobs[index]);
         // PlayerInteractTrigger: the name tag as it was before it named the mob.

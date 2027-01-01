@@ -858,12 +858,17 @@ impl Game<'_> {
         Some(index)
     }
     /// PlayerInteractTrigger for a click that mob `id` took, whatever it did: with the hand's
-    /// stack as it was, empty or not, and the mob as the click left it.
+    /// stack as it was, empty or not, and the mob as the click left it. `handleInteract` still
+    /// holds a mob that a reward function took to another level.
     pub(super) fn mob_took_click(&mut self, id: u32, used: Option<&ItemStack>) {
-        let Some(mob) = self.mobs.iter().find(|m| m.id == id) else {
-            return;
+        let target = match self.clicked_mob.take() {
+            Some((clicked, Some(left))) if clicked == id => self.left_mob_entity(*left),
+            _ => match self.mobs.iter().find(|m| m.id == id) {
+                Some(mob) if mob.removed => self.removed_mob_entity(mob),
+                Some(mob) => self.mob_entity(mob),
+                None => return,
+            },
         };
-        let target = self.mob_entity(mob);
         self.trigger_taken_click(used, &target);
     }
     /// The end of `Bucketable.bucketMobPickup`: `bucket` holds the mob and takes the place of the

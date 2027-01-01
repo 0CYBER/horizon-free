@@ -690,6 +690,15 @@ impl Game<'_> {
             ..Default::default()
         }
     }
+    /// [`Self::mob_entity`] for a mob that has left its level: `Entity.setRemoved` takes its riders off.
+    pub(super) fn removed_mob_entity(&self, m: &horizon_client::mobs::Mob) -> EntityView {
+        let mut view = self.mob_entity(m);
+        view.passengers.clear();
+        if let Some(horizon_core::nbt::Tag::Compound(tag)) = &mut view.nbt {
+            tag.remove(&"Passengers".into());
+        }
+        view
+    }
     /// `Entity.get`: the mob's live custom-name component, type variants, colours
     /// and sound variant, alongside the other state the entity predicate asks for.
     pub(super) fn mob_entity(&self, m: &horizon_client::mobs::Mob) -> EntityView {
@@ -782,6 +791,7 @@ impl Game<'_> {
                 self.persist.uuid_of(other)
             });
             self.put_last_hurt_by_mob(m, &mut tag);
+            self.put_leash(m, &mut tag);
             let riders = passengers.iter().filter_map(|r| r.nbt.clone()).collect();
             super::persist::add_passengers(&mut tag, riders);
             tag

@@ -933,6 +933,18 @@ impl Game<'_> {
             |id| self.mob_uuid(id),
         );
     }
+    /// The lead of `m` in the compound an `nbt` condition reads: the lead it has now, not the one it
+    /// was loaded with.
+    pub(super) fn put_leash(&self, m: &horizon_client::mobs::Mob, tag: &mut Tag) {
+        write_mob_leash_tag(
+            tag,
+            m.extra.leash,
+            m.extra.leash_pending,
+            m.extra.leash_player,
+            self.level.player_uuid,
+            |id| self.persist.uuid_of(id).unwrap_or_default(),
+        );
+    }
     #[cfg(test)]
     pub(super) fn interact_leash(&mut self, index: usize, item: &str) -> bool {
         self.interact_leash_with_item_context(index, item).is_some()

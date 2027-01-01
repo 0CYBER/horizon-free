@@ -831,7 +831,9 @@ impl Game<'_> {
                 let Some(pos) = self.teleport_command_target(t, level, pos) else {
                     continue;
                 };
-                if !self.teleport_across(t, level, pos, rotation, true, TeleportMotion::Stop)? {
+                if self.teleport_across(t, level, pos, rotation, true, TeleportMotion::Stop)? {
+                    self.clicked_mob_lands(t);
+                } else {
                     // TeleportCommand.teleportToEntity: the destination's angles,
                     // which the riders turn to as well.
                     // TeleportCommand.performTeleport passes resetCamera=true.
@@ -948,6 +950,7 @@ impl Game<'_> {
                 turn_riders,
                 TeleportMotion::KeepAxes(relative),
             )? {
+                self.clicked_mob_lands(t);
                 continue;
             }
             // TeleportCommand.performTeleport passes resetCamera=true.
