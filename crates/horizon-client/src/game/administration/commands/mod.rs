@@ -590,26 +590,23 @@ impl Game<'_> {
                 Some(g) => self.player_text(&g.name, g.uuid),
                 None => Text::empty(),
             },
-            // ItemEntity.getName: its CustomName, else the stack's item name
-            // (`getItemName`: `minecraft:item_name`, else the item's own
-            // description). An authored `item_name` keeps its component; a
-            // default carries its translation key, with no baked-in literal
-            // in one language, so each reader's language resolves it.
+            // ItemEntity.getName: its CustomName, else the stack's
+            // `getItemName`: a part's `item_name`, else the name its contents
+            // give it (a potion), else `minecraft:item_name`. The stack's own
+            // `custom_name` is not read. Names keep their component, so each
+            // reader's language resolves them.
             Target::Item(id) => {
                 if let Some(c) = self.persist_raw(id).and_then(|r| r.get("CustomName")) {
                     return horizon_client::scoreboard::comp_text(
                         &horizon_client::scoreboard::tag_to_json(c),
                     );
                 }
-                let stack = self.dropped.iter().find(|i| i.id == id).map(|i| &i.stack);
-                match stack.and_then(|s| s.item_name_text()) {
-                    Some(name) => name,
-                    None => {
-                        // A missing stack is vanilla's `ItemStack.EMPTY`:
-                        // the air item's name.
-                        let item = stack.map_or("minecraft:air", |s| &*s.item);
-                        Text::translate(&self.item_description_key(item), &[])
-                    }
+                match self.dropped.iter().find(|i| i.id == id).map(|i| &i.stack) {
+                    Some(stack) => self.part_item_name(stack).unwrap_or_else(|| {
+                        horizon_client::stations::item_name_text(&self.pack.names, stack)
+                    }),
+                    // `ItemStack.EMPTY`: the air item's name.
+                    None => self.pack.names.default_item_text("minecraft:air"),
                 }
             }
             // FallingBlockEntity.getTypeName: `entity.minecraft.falling_block_type`

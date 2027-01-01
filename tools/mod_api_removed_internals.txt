@@ -104,6 +104,8 @@ horizon_client::game::commands::item_predicate::unsigned_byte_of  #27686
 horizon_client_core::potions::Category  #27686
 horizon_client_core::potions::EffectDef  #27686
 horizon_client_core::potions::EffectModifierDef  #27686
+# A dropped item's name comes from stations::item_name_text now.
+horizon_client::game::commands::Game<'_>::item_description_key  #32659
 horizon_client::game::dispenser::section_order  #19368
 horizon_client::game::dispenser::place_rotation  #22714
 horizon_client::game::native_replay::DEVICE_NAMES  #19310

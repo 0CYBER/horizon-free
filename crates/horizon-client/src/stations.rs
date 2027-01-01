@@ -332,17 +332,13 @@ fn written_name_text(component: &horizon_core::nbt::Tag) -> crate::text::Text {
 }
 /// `ItemStack.getHoverName` as a text component, in vanilla order:
 /// 1. `minecraft:custom_name` as written (no rarity colour or italics),
-/// 2. `WrittenBookItem.getName`: a non-blank written book title,
-/// 3. `Item.getName` overrides: potion/tipped-arrow contents, shield base colour,
-///    lodestone compass, player head owner,
-/// 4. `minecraft:item_name` (or empty when removed with `!minecraft:item_name`),
-/// 5. ominous banner's name,
-/// 6. the item's default `minecraft:item_name` / description key as a translatable.
+/// 2. a non-blank written book title, which `ItemStack.getCustomName` gives too,
+/// 3. the item's own name, [`item_name_text`].
 pub fn hover_name_text(names: &crate::creative::Names, stack: &ItemStack) -> crate::text::Text {
     if let Some(component) = stack.data().and_then(|d| d.custom_name.as_ref()) {
         return written_name_text(component);
     }
-    // `WrittenBookItem.getName`: a non-blank title beats `item_name`.
+    // `ItemStack.getCustomName`: a non-blank title beats `item_name`.
     if let Some(title) = stack
         .data()
         .and_then(|d| d.written.as_ref())
@@ -351,6 +347,16 @@ pub fn hover_name_text(names: &crate::creative::Names, stack: &ItemStack) -> cra
     {
         return crate::text::Text::literal(title);
     }
+    item_name_text(names, stack)
+}
+/// `ItemStack.getItemName` (`Item.getName`) as a text component, without the
+/// stack's custom name or book title, in vanilla order:
+/// 1. `Item.getName` overrides: potion/tipped-arrow contents, shield base colour,
+///    lodestone compass, player head owner,
+/// 2. `minecraft:item_name` (or empty when removed with `!minecraft:item_name`),
+/// 3. ominous banner's name,
+/// 4. the item's default `minecraft:item_name` / description key as a translatable.
+pub fn item_name_text(names: &crate::creative::Names, stack: &ItemStack) -> crate::text::Text {
     // `PotionItem.getName` / `TippedArrowItem.getName`: contents name beats `item_name`.
     if let Some(key) = crate::brewing::contents_name_key(stack) {
         return crate::text::Text::translate(&key, &[]);

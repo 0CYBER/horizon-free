@@ -1,23 +1,6 @@
 // Included in commands/mod.rs to preserve its existing module scope.
 
 impl Game<'_> {
-    /// `Item.getDescriptionId`: a block item's is the block's. With neither key
-    /// translated (a content mod item without a lang entry), the item is a block
-    /// item when a block shares its id; vanilla then shows the untranslated key.
-    pub(super) fn item_description_key(&self, item: &str) -> String {
-        let (namespace, path) = item.split_once(':').unwrap_or(("minecraft", item));
-        let item_key = format!("item.{namespace}.{path}");
-        let block_key = format!("block.{namespace}.{path}");
-        if self.pack.names.get(&item_key).is_some() {
-            item_key
-        } else if self.pack.names.get(&block_key).is_some()
-            || self.pack.assets.registry.default_state(item).is_some()
-        {
-            block_key
-        } else {
-            item_key
-        }
-    }
     /// `ItemStack.getHoverName` as `Text`: the custom name, a part's
     /// `item_name`, else vanilla's hover name (see
     /// `stations::hover_name_text` for the vanilla order).

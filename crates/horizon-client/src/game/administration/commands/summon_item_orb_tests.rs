@@ -108,7 +108,8 @@ fn a_summoned_orb_keeps_the_position_it_was_asked_for() {
 /// name is named by its description translation (`block.minecraft.stone`),
 /// with no literal fallback baked in for one language; an authored
 /// `minecraft:item_name` keeps its component, and the entity's `CustomName`
-/// wins over it, as vanilla's `getName` chooses.
+/// wins over it, as vanilla's `getName` chooses. A potion is named by its
+/// contents, and neither the stack's `custom_name` nor a book's title counts.
 #[test]
 #[ignore = "daily"]
 fn a_dropped_items_name_keeps_its_translation_key_and_authored_components() {
@@ -125,6 +126,14 @@ fn a_dropped_items_name_keeps_its_translation_key_and_authored_components() {
             (
                 r#"summon minecraft:item 4.5 200 4.5 {CustomName:{translate:"entity.minecraft.pig",fallback:"Pig"},Item:{id:"minecraft:stone",count:1,components:{"minecraft:item_name":{translate:"item.minecraft.diamond",fallback:"Gem"}}}}"#,
                 serde_json::json!({"translate": "entity.minecraft.pig", "fallback": "Pig"}),
+            ),
+            (
+                r#"summon minecraft:item 4.5 200 4.5 {Item:{id:"minecraft:potion",count:1,components:{"minecraft:custom_name":"Mine"}}}"#,
+                serde_json::json!({"translate": "item.minecraft.potion.effect.empty"}),
+            ),
+            (
+                r#"summon minecraft:item 4.5 200 4.5 {Item:{id:"minecraft:written_book",count:1,components:{"minecraft:written_book_content":{title:"Log",author:"A"}}}}"#,
+                serde_json::json!({"translate": "item.minecraft.written_book"}),
             ),
         ];
         for (command, expected) in cases {
