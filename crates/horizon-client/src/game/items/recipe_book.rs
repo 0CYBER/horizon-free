@@ -2178,21 +2178,34 @@ impl Game<'_> {
             None
         };
         self.narrate_recipe_book(batch, book_type, button);
-        tooltip
+        // A narrow window's open book covers the menu, and its button with it.
+        let covered = batch.width < NARROW && self.book_open(book_type);
+        tooltip.or_else(|| self.book_button_tooltip(button, covered || canceled))
     }
-    /// `AbstractRecipeBookScreen`'s narratables: the book button (an
-    /// `ImageButton` without a message) and the `RecipeBookComponent`, which
-    /// narrates its recipe buttons, search box, filter and tabs while open.
+    /// `RecipeBookToggleButton`'s tooltip, while the pointer is on its `button`.
+    fn book_button_tooltip(&self, [x, y, w, h]: [f32; 4], hidden: bool) -> Option<BookTooltip> {
+        let hovered = !hidden && inside(self.cursor.pixel(), x, y, w, h);
+        hovered.then(|| {
+            let name = Text::translate("gui.recipebook.tooltip", &[]);
+            (vec![(name, u32::MAX)], None)
+        })
+    }
+    /// `AbstractRecipeBookScreen`'s narratables: the book button and the
+    /// `RecipeBookComponent`, which narrates its recipe buttons, search box,
+    /// filter and tabs while open.
     fn narrate_recipe_book(&self, batch: &HudBatch, book_type: BookType, button: [f32; 4]) {
         use horizon_client::widgets::{self, Narratable, key_of};
         if !widgets::narrating() {
             return;
         }
         // The button moves with the book: it keeps the focus a click gave it.
-        widgets::narratable(|| {
-            Narratable::button("", button, true).key(key_of(&"recipe_book/button"))
-        });
         let open = self.book_open(book_type);
+        widgets::narratable(|| {
+            let tr = |key: &str| horizon_client::screen_narrator::translate(key, &[]);
+            Narratable::toggle(tr("narrator.button.recipe_book"), button, open)
+                .hint(tr("gui.recipebook.tooltip"))
+                .key(key_of(&"recipe_book/button"))
+        });
         let (xo, yo) = self.book_origin(batch);
         let group = key_of(&"recipe_book");
         widgets::narratable(|| Narratable::group(open, [xo, yo, WIDTH, HEIGHT]).key(group));

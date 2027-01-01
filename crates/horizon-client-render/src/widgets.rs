@@ -783,6 +783,9 @@ pub enum What {
     /// A button whose `createNarrationMessage` is its own (TITLE as is), with
     /// a button's usage.
     Named { title: String, active: bool },
+    /// A button that opens and closes a panel (`RecipeBookToggleButton`): its state after
+    /// its message, and what a press does to the panel.
+    Toggle { message: String, open: bool },
     /// `AbstractSliderButton`: "<message> slider".
     Slider { message: String, active: bool },
     /// `CycleButton`: "<message> button" and the value a click moves to.
@@ -915,6 +918,16 @@ impl Narratable {
             What::Named {
                 title: title.into(),
                 active,
+            },
+            rect,
+        )
+    }
+    /// A button that opens the panel it closes when `open`.
+    pub fn toggle(message: impl Into<String>, rect: [f32; 4], open: bool) -> Self {
+        Self::new(
+            What::Toggle {
+                message: message.into(),
+                open,
             },
             rect,
         )
@@ -1053,6 +1066,7 @@ impl Narratable {
             | What::List { .. }
             | What::ContainerList { .. }
             | What::Recipe { .. }
+            | What::Toggle { .. }
             | What::Group { .. } => true,
         }
     }

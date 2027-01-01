@@ -581,6 +581,36 @@ fn a_switch_narrates_its_own_message_and_next_value() {
     );
 }
 
+/// `RecipeBookToggleButton.updateWidgetNarration`.
+#[test]
+fn a_panels_button_narrates_whether_it_is_open_and_what_a_press_does() {
+    let mut h = Harness::new();
+    let screen = ScreenInfo::new("container", "Crafting");
+    let button = |open| {
+        [Narratable::toggle(
+            "Recipe Book",
+            [100.0, 100.0, 20.0, 18.0],
+            open,
+        )]
+    };
+    h.draw(0, &screen, &button(false));
+    h.cursor = (110.0, 110.0);
+    h.at(3000).mouse_moved();
+    assert_eq!(
+        h.draw(3751, &screen, &button(false)),
+        [
+            "gui.narrate.button(Recipe Book). narration.button.state.closed. narration.button.usage.hovered.open"
+        ]
+    );
+    h.at(5000).mouse_moved();
+    assert_eq!(
+        h.draw(5751, &screen, &button(true)),
+        [
+            "gui.narrate.button(Recipe Book). narration.button.state.open. narration.button.usage.hovered.close"
+        ]
+    );
+}
+
 #[test]
 fn the_recipe_book_narrates_its_hovered_widget_one_level_in() {
     let mut h = Harness::new();

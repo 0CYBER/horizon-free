@@ -300,6 +300,21 @@ fn narrate(
             out.add(ElementType::Title, title.clone());
             button_usage(out, *active);
         }
+        What::Toggle { message, open } => {
+            let (state, usage) = match (open, focused) {
+                (true, true) => ("open", "focused.close"),
+                (true, false) => ("open", "hovered.close"),
+                (false, true) => ("closed", "focused.open"),
+                (false, false) => ("closed", "hovered.open"),
+            };
+            let title = crate::widgets::join_for_narration(&[
+                &ctx.tr("gui.narrate.button", &[message]),
+                &ctx.tr(&format!("narration.button.state.{state}"), &[]),
+            ]);
+            out.add(ElementType::Title, title);
+            let usage = format!("narration.button.usage.{usage}");
+            out.add(ElementType::Usage, ctx.tr(&usage, &[]));
+        }
         What::Slider { message, active } => {
             out.add(ElementType::Title, ctx.tr("gui.narrate.slider", &[message]));
             if *active {
