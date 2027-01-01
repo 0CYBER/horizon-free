@@ -874,8 +874,8 @@ impl Entities {
                         let width = 2 * i64::from(reach) + 1;
                         // A hash lookup and sorting cost more than walking one
                         // slot in the contiguous chunk list.
-                        let indexed = !alias.is_some()
-                            && v.sources.is_none()
+                        let direct = !alias.is_some() && v.sources.is_none();
+                        let indexed = direct
                             && reach >= 0
                             && width
                                 .checked_mul(width)
@@ -891,6 +891,12 @@ impl Entities {
                             }
                             // Keep the same chunk order as the full sweep.
                             nearby.sort_unstable();
+                        }
+                        // Prune occupied cells once instead of looking up each distant chunk
+                        // in a sparse viewer's cache. Aliases need the per-cell transform.
+                        let prune =
+                            indexed || (direct && v.tracker.verified.len() < chunks.len() / 2);
+                        if prune {
                             v.tracker.verified.retain(|&(cx, cz), _| {
                                 ((cx - vx).abs() <= reach && (cz - vz).abs() <= reach)
                                     || !chunk_index.contains_key(&(cx, cz))
@@ -898,17 +904,23 @@ impl Entities {
                         }
                         let mut visit =
                             |&(cx, cz): &(i32, i32), members: &[u32], stat: &cells::Stat| {
-                                // The chunk's alias nearest the client.
-                                let (ax, az) = alias.nearest_block(
-                                    cx * 16 + 8,
-                                    cz * 16 + 8,
-                                    &[[v.position[0], v.position[2]]],
-                                );
-                                let (cx, cz) = (ax >> 4, az >> 4);
+                                let (cx, cz) = if direct {
+                                    (cx, cz)
+                                } else {
+                                    // The chunk's alias nearest the client.
+                                    let (ax, az) = alias.nearest_block(
+                                        cx * 16 + 8,
+                                        cz * 16 + 8,
+                                        &[[v.position[0], v.position[2]]],
+                                    );
+                                    (ax >> 4, az >> 4)
+                                };
                                 if v.sources.is_none()
                                     && ((cx - vx).abs() > reach || (cz - vz).abs() > reach)
                                 {
-                                    cells::drop_cell(v, (cx, cz));
+                                    if !prune {
+                                        cells::drop_cell(v, (cx, cz));
+                                    }
                                     return;
                                 }
                                 if cells_on
