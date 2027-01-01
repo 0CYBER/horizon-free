@@ -699,6 +699,16 @@ impl Game<'_> {
             };
             Some((d, kind.to_owned(), [p.x, p.y, p.z]))
         }));
+        // The other pickable entities: primed TNT, falling blocks, interactions, fireballs...
+        if let Some(remote) = &self.remote
+            && let Some(pick) = self.crosshair_entity(false)
+            && best.as_ref().is_none_or(|b| pick.distance < b.0)
+            && let Some(entity) = remote.entities.get(&pick.id)
+            && let Some((eye, dir)) = self.aim()
+        {
+            let at = |i: usize| eye[i] + dir[i] * pick.distance - pick.location[i];
+            return Some((entity.kind.clone(), std::array::from_fn(at)));
+        }
         best.map(|b| (b.1, b.2))
     }
 
