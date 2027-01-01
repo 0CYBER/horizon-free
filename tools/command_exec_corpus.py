@@ -1698,7 +1698,7 @@ def snbt_trailing_commas():
 
 def dragon_command_damage():
     """DamageCommand -> EnderDragon.hurtServer (the body: a quarter plus up to 1, health only
-    with a player behind it or #is_explosion, success either way) and EndCrystal.hurtServer
+    with a player behind it or #always_hurts_ender_dragons, success either way) and EndCrystal.hurtServer
     (removed unless invulnerable, fire or the dragon's; generic_kill bypasses Invulnerable)."""
     ops = setup('/forceload add 0 0 63 47', '/tick freeze')
     ops += [{'op': 'settle'}]
@@ -1740,15 +1740,25 @@ def dragon_command_damage():
             cmd(f'/data get entity {knock} Health', expect_result=196),
             cmd(f'/data get entity {knock} Motion[0] 1000'),
             cmd(f'/data get entity {knock} Motion[2] 1000')]
-    # AbstractDragonSittingPhase.onHurt: a perched dragon takes nothing from a direct arrow,
-    # so the hit is under 0.01 and refused.
+    # AbstractDragonSittingPhase.onHurt checks the damage type before its amount. The
+    # direct entity catches fire, even on refusal. A longer burn survives ignition.
     perch = '@e[tag=dmg_perch,limit=1]'
+    arrow = '@e[tag=dmg_arrow,limit=1]'
+    trident = '@e[tag=dmg_trident,limit=1]'
     ops += setup('/kill @e[tag=dmg_knock]',
                  '/summon ender_dragon 8.5 160 40.5 {Tags:["dmg_actor","dmg_perch"],NoAI:1b,DragonPhase:6}',
-                 '/summon arrow 8.5 170 40.5 {Tags:["dmg_actor","dmg_arrow"],NoGravity:1b}')
-    ops += [cmd(f'/damage {perch} 10 minecraft:arrow by @e[tag=dmg_arrow,limit=1] from @s'),
+                 '/summon arrow 8.5 170 40.5 {Tags:["dmg_actor","dmg_arrow"],NoGravity:1b,TicksFrozen:9}',
+                 '/summon trident 8.5 172 40.5 {Tags:["dmg_actor","dmg_trident"],NoGravity:1b,Fire:73s}')
+    ops += [cmd(f'/damage {perch} 10 minecraft:arrow by {arrow} from @s'),
+            cmd(f'/data get entity {arrow} Fire', expect_result=20),
+            cmd(f'/execute unless data entity {arrow} TicksFrozen', expect_result=1),
             cmd(f'/data get entity {perch} Health', expect_result=200),
+            cmd(f'/damage {perch} 0 minecraft:trident by {trident} from @s'),
+            cmd(f'/data get entity {trident} Fire', expect_result=73),
             cmd(f'/damage {perch} 10 minecraft:arrow by @s'),
+            cmd(f'/data get entity {perch} Health', expect_result=200),
+            # mob_projectile and thrown share a combat kind, only thrown is tagged.
+            cmd(f'/damage {perch} 10 minecraft:mob_projectile by @s'),
             cmd(f'/data get entity {perch} Health', expect_result=196)]  # 196.5
     return ops + setup('/kill @e[tag=dmg_actor]', '/tick unfreeze', '/forceload remove all')
 

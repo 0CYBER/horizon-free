@@ -1,0 +1,3 @@
+# A live dragon's part damage before and after replacing damage type tags.
+horizon-client game::dragon::tests::dragon_parts_follow_replaced_damage_tags_until_the_next_reload lib daily resources
+horizon-client game::dragon::tests::a_healing_crystal_pushes_the_dragon_when_the_pack_allows_knockback lib daily resources

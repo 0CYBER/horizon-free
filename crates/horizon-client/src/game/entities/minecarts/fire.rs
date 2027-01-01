@@ -69,7 +69,7 @@ impl Game<'_> {
     /// `Entity.igniteForTicks` for a cart: the saved `Fire` rises to
     /// `ticks`, and `clearFreeze` resets the ticks frozen powder snow
     /// built up.
-    pub(super) fn ignite_cart(&mut self, id: u32, slot: usize, ticks: i16) {
+    pub(in crate::game) fn ignite_cart(&mut self, id: u32, slot: usize, ticks: i16) {
         if let Some(i) = cart_at(&self.carts, id, slot) {
             self.carts.update(i, |c| c.ticks_frozen = 0);
         }

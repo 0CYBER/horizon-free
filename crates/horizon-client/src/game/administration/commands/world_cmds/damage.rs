@@ -436,14 +436,7 @@ impl Game<'_> {
                 self.fight.command_direct = previous;
                 hurt
             }
-            Target::Crystal(id) => self.command_damage_crystal(
-                id,
-                ty,
-                Self::damage_kind(&self.health_resources.damage, ty),
-                by,
-                cause.or(by),
-                from,
-            ),
+            Target::Crystal(id) => self.command_damage_crystal(id, ty, by, cause.or(by), from),
             Target::Stand(id) => self.command_damage_stand(id, ty, cause.or(by)),
             Target::Frame(id) => self.command_damage_frame(id, ty, cause.or(by)),
             Target::Painting(id) => self.command_damage_painting(id, ty, cause.or(by)),

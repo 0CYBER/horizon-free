@@ -903,6 +903,43 @@ fn a_hooks_push_comes_before_the_dragons_knockback() {
     }
 }
 
+/// Minimal registry for standalone part hits. Game tests below load the world's
+/// real damage definitions and exercise tag replacement on reload.
+pub(super) fn part_tags(kind: DamageKind) -> DamageTags {
+    use horizon_world::damage_source::Catalog;
+    use serde_json::json;
+    static CATALOG: std::sync::LazyLock<Catalog> = std::sync::LazyLock::new(|| {
+        let types: Vec<_> = [
+            "arrow",
+            "trident",
+            "thrown",
+            "wind_charge",
+            "fireball",
+            "on_fire",
+            "player_attack",
+            "wither_skull",
+            "magic",
+        ]
+        .into_iter()
+        .map(|name| {
+            json!({
+                "id": format!("minecraft:{name}"), "message_id": name, "exhaustion": "00000000",
+                "scaling": "never", "effects": "hurt", "death_message_type": "default",
+            })
+        })
+        .collect();
+        Catalog::from_json(
+            &json!({"data_version": horizon_world::DATA_VERSION, "types": types}),
+            &json!({
+                "minecraft:is_fire": r#"{"values":["minecraft:fireball","minecraft:on_fire"]}"#,
+                "minecraft:cannot_hurt_perching_ender_dragon":
+                    r#"{"values":["minecraft:arrow","minecraft:trident","minecraft:thrown","minecraft:wind_charge"]}"#,
+            }),
+        ).unwrap()
+    });
+    DamageTags::of(&CATALOG, horizon_client::health::damage_type(kind, true))
+}
+
 #[test]
 fn a_part_refuses_fire() {
     let mut test_level = horizon_client::health::TestLevel::new(0);
@@ -945,6 +982,98 @@ fn a_perched_dragon_shrugs_off_the_damage_types_of_the_tag() {
     let mut d = dragon(Phase::Scanning { time: 0 });
     let hurt = d.hurt_part(level, 0, 1.0, HIT, DamageKind::PlayerAttack);
     assert_eq!(hurt, Hurt::Landed { full: true });
+}
+
+/// Reload changes the very next part hit, including a pack that removes defaults.
+#[test]
+#[ignore = "daily"]
+fn dragon_parts_follow_replaced_damage_tags_until_the_next_reload() {
+    use horizon_client::motion::PlayerMotion;
+    use horizon_world::loot::PackOverlay;
+
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+        let mut perched = dragon_as(405);
+        perched.phase = Phase::Scanning { time: 0 };
+        game.dragon.replace(perched);
+
+        let files: Vec<_> = [
+            ("always_hurts_ender_dragons", "arrow"),
+            ("cannot_hurt_perching_ender_dragon", "spear"),
+            ("is_fire", "player_attack"),
+        ]
+        .into_iter()
+        .map(|(tag, value)| {
+            let json =
+                serde_json::json!({"replace": true, "values": [format!("minecraft:{value}")]});
+            (
+                format!("tags/minecraft:damage_type/{tag}"),
+                vec![json.to_string().into_bytes()],
+            )
+        })
+        .collect();
+        game.health_resources = game
+            .health_resources
+            .with_packs(&game.options.resources, &PackOverlay::new(&files), true)
+            .unwrap();
+
+        // A part refuses fire before the perching phase. An unaffiliated blast
+        // remains an explosion but no longer has permission to hurt the dragon.
+        let hit =
+            |game: &mut Game<'_>, player, kind| game.hit_special(SPECIAL, 8.0, player, kind, None);
+        assert_eq!(hit(game, true, DamageKind::PlayerAttack), Hurt::Refused);
+        assert_eq!(
+            hit(game, false, DamageKind::Explosion),
+            Hurt::Landed { full: false }
+        );
+        assert_eq!(game.dragon.as_ref().unwrap().health, 200.0);
+        assert_eq!(hit(game, true, DamageKind::Spear), Hurt::Shrugged);
+        assert_eq!(game.player.as_ref().unwrap().fire_ticks, 20);
+        assert_eq!(
+            hit(game, false, DamageKind::Arrow),
+            Hurt::Landed { full: true }
+        );
+        assert_eq!(game.dragon.as_ref().unwrap().health, 192.0);
+
+        game.health_resources = game
+            .health_resources
+            .with_packs(&game.options.resources, &PackOverlay::NONE, true)
+            .unwrap();
+        assert_eq!(hit(game, false, DamageKind::Arrow), Hurt::Shrugged);
+        assert_eq!(game.dragon.as_ref().unwrap().health, 192.0);
+    });
+}
+
+/// EnderDragon.onCrystalDestroyed hurts the head from the healing crystal.
+#[test]
+#[ignore = "daily"]
+fn a_healing_crystal_pushes_the_dragon_when_the_pack_allows_knockback() {
+    use horizon_world::loot::PackOverlay;
+
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.dim = super::super::Dim::End;
+        game.reset_entity_residency();
+        let files = [(
+            "tags/minecraft:damage_type/no_knockback".to_string(),
+            vec![br#"{"replace":true,"values":[]}"#.to_vec()],
+        )];
+        game.health_resources = game
+            .health_resources
+            .with_packs(&game.options.resources, &PackOverlay::new(&files), true)
+            .unwrap();
+
+        let crystal = Crystal::new(9000, Vec3::new(5.0, 70.0, 0.0), false, 0);
+        let mut dragon = dragon_as(15);
+        dragon.nearest_crystal = Some(crystal.join);
+        game.dragon.replace(dragon);
+        game.fight.dragon_uuid = Some(game.uuid_for(15));
+        game.crystal_destroyed(&crystal, Some(FightWho::Host), false);
+
+        let dragon = game.dragon.as_ref().unwrap();
+        assert_eq!(dragon.health, 190.0);
+        assert_eq!(dragon.velocity.x, -f64::from(0.4_f32));
+        assert_eq!(dragon.velocity.z, 0.0);
+    });
 }
 
 #[test]
@@ -1109,18 +1238,7 @@ fn a_hit_that_would_make_the_dragon_take_off_asks_mods_but_dying_is_never_offere
     mod_platform::testing::with_mods(mods, || {
         super::super::native_entity_refs::tests::with_game(|game| {
             let hit = |game: &mut Game<'_>, amount| {
-                game.hurt_dragon_part_at(
-                    0,
-                    amount,
-                    true,
-                    None,
-                    DamageKind::Generic,
-                    DragonHitOrigin {
-                        entity_id: None,
-                        from: None,
-                        invulnerability_checked: false,
-                    },
-                )
+                game.hurt_dragon(0, amount, Some(FightWho::Host), DamageKind::Generic)
             };
             // Perched and flaming: 60 damage is over a quarter of its health, so it
             // would take off (4); the listener keeps it on the fountain (5).
@@ -1193,19 +1311,8 @@ fn carry_dragon_dispatches_only_after_phase_and_source_guards() {
     mod_platform::testing::with_mods(mods, || {
         super::super::native_entity_refs::tests::with_game(|game| {
             game.dragon.replace(dragon(Phase::Scanning { time: 0 }));
-            let hit = |game: &mut Game<'_>, counts, kind| {
-                game.hurt_dragon_part_at(
-                    0,
-                    2.0,
-                    counts,
-                    None,
-                    kind,
-                    DragonHitOrigin {
-                        entity_id: None,
-                        from: None,
-                        invulnerability_checked: false,
-                    },
-                )
+            let hit = |game: &mut Game<'_>, player: bool, kind| {
+                game.hurt_dragon(0, 2.0, player.then_some(FightWho::Host), kind)
             };
             assert_eq!(hit(game, true, DamageKind::Trident), Hurt::Shrugged);
             assert_eq!(heard.load(Ordering::SeqCst), 0);
@@ -1386,7 +1493,7 @@ fn deferred_killing_blow_clamps_health_until_handle_killing_blow() {
             0,
             10.0,
             HIT,
-            DamageKind::PlayerAttack,
+            part_tags(DamageKind::PlayerAttack),
             None,
             true,
             false
@@ -1410,7 +1517,7 @@ fn deferred_killing_blow_clamps_health_until_handle_killing_blow() {
             0,
             10.0,
             HIT,
-            DamageKind::PlayerAttack,
+            part_tags(DamageKind::PlayerAttack),
             None,
             true,
             false,

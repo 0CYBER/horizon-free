@@ -652,7 +652,25 @@ impl Game<'_> {
                     .as_ref()
                     .is_some_and(|d| d.nearest_crystal == Some(c.join));
                 if healing {
-                    game.hurt_dragon(0, 10.0, true, player, DamageKind::Explosion);
+                    // EnderDragon.onCrystalDestroyed calls hurt(head, ...) directly.
+                    // A pack can remove this explosion from #no_knockback.
+                    let kind = DamageKind::Explosion;
+                    let source = HurtSource {
+                        direct: c.id as i32,
+                        position: Some(c.position.components()),
+                        ..hurt_source(kind, player.map(|who| game.fight_entity(who)), None)
+                    };
+                    game.hurt_dragon_part_at(
+                        0,
+                        10.0,
+                        player,
+                        kind,
+                        DragonHitOrigin {
+                            source,
+                            from: Some(c.position),
+                            through_part: false,
+                        },
+                    );
                 }
                 let target =
                     player.and_then(|who| game.fight_players().into_iter().find(|p| p.who == who));

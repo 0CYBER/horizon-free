@@ -124,13 +124,7 @@ fn dragon_killing_blow_fires_living_death_hooks_in_vanilla_order() {
             let attack = game.attack_of(player_id);
 
             game.with_attack(attack, |g| {
-                g.hurt_dragon(
-                    0,
-                    10.0,
-                    true,
-                    Some(FightWho::Host),
-                    DamageKind::PlayerAttack,
-                );
+                g.hurt_dragon(0, 10.0, Some(FightWho::Host), DamageKind::PlayerAttack);
             });
 
             {
@@ -178,13 +172,7 @@ fn dragon_killing_blow_fires_living_death_hooks_in_vanilla_order() {
 
             // A hit on an already-dying dragon does not fire the death hooks again.
             game.dragon.as_mut().unwrap().invulnerable = 0;
-            game.hurt_dragon(
-                0,
-                10.0,
-                true,
-                Some(FightWho::Host),
-                DamageKind::PlayerAttack,
-            );
+            game.hurt_dragon(0, 10.0, Some(FightWho::Host), DamageKind::PlayerAttack);
             assert_eq!(state.lock().unwrap().order.len(), 3);
 
             // A sitting dragon also fires both hooks and stays at 0 health for tickDeath.
@@ -198,13 +186,7 @@ fn dragon_killing_blow_fires_living_death_hooks_in_vanilla_order() {
                 d.phase = Phase::Flaming { ticks: 0 };
                 d.health = 5.0;
             }
-            game.hurt_dragon(
-                0,
-                10.0,
-                true,
-                Some(FightWho::Host),
-                DamageKind::PlayerAttack,
-            );
+            game.hurt_dragon(0, 10.0, Some(FightWho::Host), DamageKind::PlayerAttack);
             {
                 let s = state.lock().unwrap();
                 assert_eq!(s.order, ["living_death", "mob_died", "living_death_post"]);
@@ -240,13 +222,7 @@ fn cancelling_dragon_living_death_skips_credit_dying_flight_and_post() {
             let dragon_id = game.dragon.as_ref().unwrap().id;
             game.dragon.as_mut().unwrap().health = 5.0;
 
-            game.hurt_dragon(
-                0,
-                10.0,
-                true,
-                Some(FightWho::Host),
-                DamageKind::PlayerAttack,
-            );
+            game.hurt_dragon(0, 10.0, Some(FightWho::Host), DamageKind::PlayerAttack);
 
             {
                 let s = state.lock().unwrap();

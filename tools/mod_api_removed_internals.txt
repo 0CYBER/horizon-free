@@ -1163,6 +1163,14 @@ horizon_client::game::pad::hardware::steam_sdl::state_for  kind=fn  cfg=feature 
 horizon_client::game::pad::hardware::steam_sdl::with_sdl  kind=fn  cfg=all(feature = "controllers", target_os = "macos")  #30221
 horizon_client::game::server_travel::drop_hook  kind=fn  #30440
 horizon_client::game::boats::Game<'_>::vehicle_fall_reset  kind=method  #27679
+# Dragon hits carry the full source and read the current level's damage tags. The old adapter only serves tests.
+horizon_client::game::dragon::Dragon::hurt_from  kind=method  cfg=  #27679
+horizon_client::game::dragon::DragonHitOrigin::entity_id  kind=field  #27679
+horizon_client::game::dragon::DragonHitOrigin::invulnerability_checked  kind=field  #27679
+horizon_client::game::dragon::is_explosion_type  kind=fn  #27679
+horizon_client::game::dragon::is_fire  kind=fn  #27679
+horizon_client::game::dragon::is_no_knockback_type  kind=fn  #27679
+horizon_client::game::dragon::shrugs  kind=fn  #27679
 # `nobody_plays_yet` lends the core without a `/pregen` task too.
 horizon_client::game::commands::pregen::Game<'_>::pregenerates_unwatched  kind=method  #30957
 # Resident entities own the join checkpoint and the discard operation.

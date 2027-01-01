@@ -126,16 +126,8 @@ impl Game<'_> {
             })
         });
         let id = self.crystals[i].id;
-        let hurt = |game: &mut Self| {
-            game.command_damage_crystal(
-                id,
-                "minecraft:cactus",
-                DamageKind::Cactus,
-                None,
-                None,
-                None,
-            )
-        };
+        let hurt =
+            |game: &mut Self| game.command_damage_crystal(id, "minecraft:cactus", None, None, None);
         if self.remote.is_none() && (0..cacti).any(|_| hurt(self)) {
             return false;
         }
