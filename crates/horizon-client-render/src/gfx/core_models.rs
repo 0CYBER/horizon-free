@@ -4,6 +4,7 @@ use std::{collections::HashMap, ops::Range};
 use super::oit::Stage;
 use crate::block_entity_render::{END_GATEWAY_LAYER, END_PORTAL_LAYER};
 use crate::core_shader::{CoreProgram, FragmentGlue, Glue, other_binding, translate_core_mapped};
+use crate::hud::copy_sprites::SpriteCopies;
 use crate::hud::{HudAtlas, Rect, TextureFlags};
 use crate::resource_source::ResourceSource;
 use glam::{Mat4, Vec3};
@@ -376,10 +377,15 @@ pub(crate) fn material_sampler(device: &wgpu::Device, flags: TextureFlags) -> wg
     })
 }
 
-pub(crate) fn texture(
+pub(crate) fn texture(device: &wgpu::Device, label: &str, size: [u32; 2]) -> wgpu::Texture {
+    texture_with(device, label, size, wgpu::TextureUsages::empty())
+}
+
+fn texture_with(
     device: &wgpu::Device,
     label: &str,
     [width, height]: [u32; 2],
+    extra: wgpu::TextureUsages,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -392,7 +398,7 @@ pub(crate) fn texture(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | extra,
         view_formats: &[],
         texture_binding_view_dimension: None,
     })
@@ -400,10 +406,15 @@ pub(crate) fn texture(
 
 /// Creates a 2D RGBA8 texture while catching out-of-memory and validation failures
 /// before callers invoke `create_view` or copy into an invalid handle.
-fn try_texture(device: &wgpu::Device, label: &str, size: [u32; 2]) -> Option<wgpu::Texture> {
+fn try_texture(
+    device: &wgpu::Device,
+    label: &str,
+    size: [u32; 2],
+    extra: wgpu::TextureUsages,
+) -> Option<wgpu::Texture> {
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let tex = texture(device, label, size);
+    let tex = texture_with(device, label, size, extra);
     let oom_err = pollster::block_on(oom.pop());
     let validation_err = pollster::block_on(validation.pop());
     if oom_err.is_some() || validation_err.is_some() {
@@ -1011,7 +1022,8 @@ impl World {
             if w == 0 || h == 0 {
                 continue;
             }
-            let Some(t) = try_texture(device, "Core entity material", [w, h]) else {
+            let none = wgpu::TextureUsages::empty();
+            let Some(t) = try_texture(device, "Core entity material", [w, h], none) else {
                 let _ = pollster::block_on(oom.pop());
                 return None;
             };
@@ -1225,7 +1237,8 @@ fn portals(
         if size.0 == 0 || size.1 == 0 {
             return None;
         }
-        let texture = try_texture(device, "Core portal texture", [size.0, size.1])?;
+        let none = wgpu::TextureUsages::empty();
+        let texture = try_texture(device, "Core portal texture", [size.0, size.1], none)?;
         copy_sprite(&mut encoder, source, rect, &texture, [0, 0]);
         let flags = atlas.flags.get(name).copied().unwrap_or_default();
         Some((
@@ -1319,7 +1332,7 @@ pub(crate) struct Gui {
 struct Sheet {
     groups: [wgpu::BindGroup; 2],
     texture: wgpu::Texture,
-    animated: Vec<(Rect, [u32; 2])>,
+    animated: SpriteCopies,
 }
 
 impl Gui {
@@ -1390,11 +1403,18 @@ impl Gui {
         ))
     }
 
-    pub(crate) fn animate(&self, encoder: &mut wgpu::CommandEncoder, source: &wgpu::Texture) {
-        for sheet in std::iter::once(&self.items).chain(&self.blocks) {
-            for &(from, to) in &sheet.animated {
-                copy_sprite(encoder, source, from, &sheet.texture, to);
-            }
+    /// Copies the animated sprites flagged in `changed` from the shared atlas to the sheets.
+    pub(crate) fn animate(
+        &mut self,
+        uploads: &mut super::upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &wgpu::Texture,
+        changed: &[bool],
+    ) {
+        for sheet in std::iter::once(&mut self.items).chain(&mut self.blocks) {
+            sheet
+                .animated
+                .record(uploads, encoder, source, &sheet.texture, changed);
         }
     }
 
@@ -1427,7 +1447,9 @@ impl Sheet {
         if size.contains(&0) || size.into_iter().max()? > device.limits().max_texture_dimension_2d {
             return None;
         }
-        let sheet = try_texture(device, "Core item sheet", size)?;
+        // Where the atlas can be written by a compute pass, so can its animated sprites here.
+        let storage = source.usage() & wgpu::TextureUsages::STORAGE_BINDING;
+        let sheet = try_texture(device, "Core item sheet", size, storage)?;
         let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let sampler = material_sampler(
             device,
@@ -1452,6 +1474,11 @@ impl Sheet {
         });
         let mut accepted = HashMap::new();
         let mut animated = Vec::new();
+        let corner = |r: &Rect| [r.u0.to_bits(), r.v0.to_bits()];
+        let mut animations = HashMap::<_, crate::hud::copy_sprites::Sprites>::new();
+        for (i, (rect, _)) in atlas.sprite_animations.iter().enumerate() {
+            animations.entry(corner(rect)).or_default().push(i);
+        }
         let mut occupied = std::collections::HashSet::new();
         for (name, &to) in layout {
             let from = if name == "missingno" {
@@ -1473,12 +1500,8 @@ impl Sheet {
                 continue;
             }
             copy_sprite(&mut encoder, source, from, &sheet, dst);
-            if atlas
-                .sprite_animations
-                .iter()
-                .any(|(r, _)| r.u0 == from.u0 && r.v0 == from.v0)
-            {
-                animated.push((from, dst));
+            if let Some(sprites) = animations.get(&corner(&from)) {
+                animated.push((sprites.clone(), from, dst));
             }
             accepted.insert(name.clone(), to);
         }
@@ -1486,6 +1509,7 @@ impl Sheet {
         if pollster::block_on(oom.pop()).is_some() {
             return None;
         }
+        let animated = SpriteCopies::new(device, source, &sheet, animated);
         Some((
             Self {
                 groups,
@@ -1744,8 +1768,9 @@ mod tests {
         let Some((_adapter, device, _queue)) = crate::gfx::test_gpu::optional_device() else {
             return;
         };
+        let none = wgpu::TextureUsages::empty();
         let too_large = device.limits().max_texture_dimension_2d.saturating_add(1);
-        assert!(try_texture(&device, "Oversized core item sheet", [too_large, 16]).is_none());
-        assert!(try_texture(&device, "Zero core item sheet", [0, 16]).is_none());
+        assert!(try_texture(&device, "Oversized core item sheet", [too_large, 16], none).is_none());
+        assert!(try_texture(&device, "Zero core item sheet", [0, 16], none).is_none());
     }
 }

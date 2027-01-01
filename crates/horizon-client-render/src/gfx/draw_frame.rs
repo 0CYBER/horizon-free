@@ -51,8 +51,11 @@ impl Renderer {
                     frame.ticks,
                     &self.animations,
                 );
-                if let (Some(item), Some(source)) = (&self.hud.pack_item, &self.hud.atlas_texture) {
-                    item.animate(&mut encoder, source);
+                if let (Some(item), Some(source)) =
+                    (&mut self.hud.pack_item, &self.hud.atlas_texture)
+                {
+                    let changed = &self.hud.changed_sprites;
+                    item.animate(&mut self.uploads, &mut encoder, source, changed);
                 }
                 self.last_hud_animated_tick = Some(frame.ticks);
                 #[cfg(feature = "test-support")]

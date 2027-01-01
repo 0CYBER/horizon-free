@@ -336,6 +336,7 @@ impl HudRenderer {
             dynamic_missing_group: None,
             atlas_texture: None,
             sprite_animations: Vec::new(),
+            changed_sprites: Vec::new(),
             gpu_animator: None,
             animate_scratch: animate::AnimateScratch::default(),
             pipeline,

@@ -22,7 +22,7 @@ fn channels(rgba: u32) -> vec4<u32> {
 }
 
 @compute @workgroup_size(8, 8)
-fn animate(@builtin(global_invocation_id) id: vec3<u32>) {
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let job = jobs[id.z];
     if id.x >= job.width || id.y >= job.height {
         return;
