@@ -378,6 +378,41 @@ impl Game<'_> {
         self.release_held_arrivals();
     }
 
+    /// A rider who logs out during the trip: vanilla's teleport has ended by then, so the vehicle goes to where
+    /// they are saved and leaves with them, not back to waiting in the portal. Another rider's trip still takes it.
+    pub(in crate::game) fn finish_vehicle_trip(
+        &mut self,
+        guest: &horizon_client::lan::guest::Guest,
+        vehicle: u32,
+    ) {
+        let Some(&Trip { source, dim, .. }) =
+            (self.server_trips.iter()).find(|t| t.conn == guest.conn && t.vehicle == Some(vehicle))
+        else {
+            return;
+        };
+        let back = self.dim;
+        if let Err(e) = self.enter_level(dim) {
+            log::error!("could not open {}: {e}", dim.id());
+            return;
+        }
+        let root = self.parked_vehicle_root(source, vehicle);
+        let shared = self
+            .lan
+            .iter()
+            .flat_map(|host| host.hub.guests.iter())
+            .any(|g| {
+                g.vehicle
+                    .is_some_and(|mount| self.parked_vehicle_root(source, mount) == root)
+            });
+        if !shared {
+            let [x, y, z] = guest.position;
+            self.arrive_vehicle(source, vehicle, Vec3::new(x, y, z), guest.yaw);
+        }
+        if let Err(e) = self.enter_level(back) {
+            log::error!("could not reopen {}: {e}", back.id());
+        }
+    }
+
     /// Where a Nether portal's trip goes on whose exit is in the failed `chunk`: the next portal in
     /// reach, else where a new one is built. None when that cannot be loaded either, or for a
     /// spectator, who `builds` none.

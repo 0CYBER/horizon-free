@@ -556,6 +556,7 @@ impl Game<'_> {
         if !guest.placed {
             return;
         }
+        self.finish_vehicle_trip(guest, vehicle);
         let Some(host) = self.lan.as_ref() else {
             return;
         };

@@ -420,17 +420,24 @@ impl Game<'_> {
         self.server_trips.iter().any(|t| t.conn == conn)
     }
 
-    /// Whether a player riding in the tree `vehicle` heads is still on a trip. Vanilla's teleports end at once, so
-    /// its vehicles always take every passenger through a portal: here the vehicle waits for the trip to end.
-    pub(super) fn carries_guest_on_trip(&self, vehicle: u32) -> bool {
-        !self.server_trips.is_empty()
-            && self.lan.as_ref().is_some_and(|host| {
-                host.hub.guests.iter().any(|g| {
-                    self.on_server_trip(g.conn)
-                        && g.vehicle
-                            .is_some_and(|mount| self.vehicle_tree_contains_mount(vehicle, mount))
-                })
+    /// The root vehicles of the players still on a trip. Vanilla's teleports end at once, so its vehicles always
+    /// take every passenger through a portal: here they wait for the trip to end.
+    pub(super) fn vehicles_of_guests_on_trips(&self) -> Vec<u32> {
+        if self.server_trips.is_empty() {
+            return Vec::new();
+        }
+        let guests = self.lan.iter().flat_map(|host| host.hub.guests.iter());
+        guests
+            .filter(|g| self.on_server_trip(g.conn))
+            .filter_map(|g| g.vehicle)
+            .filter(|&mount| {
+                self.mob_object(mount).is_some_and(|mob| !mob.removed)
+                    || self.entity(mount).is_some()
             })
+            .filter_map(|mount| {
+                self.native_root_vehicle_id(mount, super::commands::Target::Mob(mount))
+            })
+            .collect()
     }
 
     /// Whether `conn` has an active trip that requires the server thread's level table.
@@ -1105,6 +1112,27 @@ mod tests {
                     .map(|conn| (conn, dim, Some(vehicle)))
                     .collect();
                 assert_eq!(trips(game), all, "{kind} leaves with its riders");
+                // They log out on the way: vanilla's teleport has ended by then, so the last one takes it along
+                // (`PlayerList.remove`), and none is left behind in the portal.
+                let source = game.dim;
+                for left in (0..riders).rev() {
+                    let mut guest = game.lan.as_mut().unwrap().hub.guests.remove(left);
+                    game.take_parent_vehicle(&mut guest);
+                    assert_eq!(game.dim, source);
+                    let here = game.entity(vehicle).is_some();
+                    let saved = guest
+                        .saved
+                        .as_ref()
+                        .and_then(|saved| saved.get("RootVehicle"));
+                    assert_eq!((here, saved.is_some()), (left > 0, left == 0), "{kind}");
+                    if let Some(saved) = saved {
+                        let at = horizon_client::entity_nbt::position(saved.get("Entity").unwrap());
+                        let [x, y, z] = guest.position;
+                        assert_eq!(at, Some(Vec3::new(x, y, z)), "{kind}");
+                    }
+                }
+                game.enter_level(dim).unwrap();
+                assert!(game.entity(vehicle).is_none(), "{kind}");
             });
         }
     }

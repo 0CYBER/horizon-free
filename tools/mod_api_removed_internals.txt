@@ -3651,3 +3651,5 @@ horizon_client_lib::lan::hub::Hub::pending_logouts  kind=field  #32537
 horizon_client_render::mesher::DISTANT_MERGING  #32531
 horizon_client_render::mesher::merges_faces  #32531
 horizon_client_render::mesher::set_distant_merging  #32531
+# A vehicle waits for the riders of every open trip at once: vehicles_of_guests_on_trips.
+horizon_client::game::server_travel::Game<'_>::carries_guest_on_trip  #32608
