@@ -181,12 +181,12 @@ class TunedBuildTests(unittest.TestCase):
                 tuned_build.check_renderer("", vulkan, {"renderer": renderer})
 
     def test_a_refused_shader_pack_stops(self):
-        tuned_build.check_pack("", "clear_view", "shader pack clear_view 1.0.0: Grade in 12 ms")
+        tuned_build.check_pack("", "golden_hour", "shader pack golden_hour 1.0.0: Colour grade in 12 ms")
         classic = "shader pack classic_passes: 5 programs (final composite) in 80 ms"
         tuned_build.check_pack("", "classic_passes", classic)
         loading = "shader pack classic_passes: mc_Entity for 3 of 9 block states in 2 ms"
-        for pack, log in (("clear_view", ""),
-                          ("clear_view", "shader pack clear_view 1.0.0: Grade in 12 ms\nshader pack clear_view refused: grade.wgsl: Validation Error"),
+        for pack, log in (("golden_hour", ""),
+                          ("golden_hour", "shader pack golden_hour 1.0.0: Colour grade in 12 ms\nshader pack golden_hour refused: post.wgsl: Validation Error"),
                           ("classic_passes", loading),
                           ("classic_passes", f"{classic}\nshader pack classic_passes: turned off: out of memory")):
             with self.subTest(log), self.assertRaisesRegex(SystemExit, pack):

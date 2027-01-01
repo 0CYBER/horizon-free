@@ -3,7 +3,6 @@
 //! a folder or a `.hshader`. This crate reads and checks packs; the game, the
 //! launcher and the registry all use it, so a pack is judged the same way
 //! everywhere.
-pub mod bundled;
 pub mod check;
 pub mod inputs;
 pub mod kept;

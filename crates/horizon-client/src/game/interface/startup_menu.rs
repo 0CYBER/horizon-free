@@ -829,7 +829,7 @@ impl Loading {
                         self.save_menu_settings();
                     }
                     self.settings.shader_packs =
-                        horizon_client::shader_pack_list::list(&Game::shader_packs_dir());
+                        horizon_client::shader_pack_list::scan(&Game::shader_packs_dir());
                 }
                 Event::ShaderPack => self.save_menu_settings(),
                 Event::OpenShaderOptions => {

@@ -747,7 +747,21 @@ mod tests {
             load.loading_packets_received();
             load.player_section_ready();
             // The build stays pending until polled, even on a fast driver.
-            game.settings.horizon.shader_pack = "horizon:clear_view".into();
+            let pack = tempfile::tempdir().unwrap();
+            for (file, text) in [
+                (
+                    "horizon-shaders.toml",
+                    "schema = 1\nid = \"slow\"\nname = \"Slow\"\nversion = \"1\"\napi = \"0.2\"\n\
+                     [[post]]\nfile = \"post.wgsl\"\n",
+                ),
+                (
+                    "post.wgsl",
+                    "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n",
+                ),
+            ] {
+                std::fs::write(pack.path().join(file), text).unwrap();
+            }
+            game.settings.horizon.shader_pack = pack.path().to_str().unwrap().into();
             game.tick_shader_pack_loading();
             game.tick_client_load_at(1);
             let overlay =
