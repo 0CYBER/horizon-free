@@ -96,6 +96,7 @@ To play, use [the launcher](../launcher/README.md); the project site is [playhor
 
 ## Launcher & Platforms
 
+- [Android, iOS and web roadmap](platform-roadmap.md) covers the shared launcher, port dependencies and preview checks.
 - [Launcher](../launcher/README.md): installing, updating, and starting builds, plus its CLI and MCP server.
 - [Launcher commands](launcher-commands.md): `horizon-launcher` subcommands, CLI flags, and `horizon-launcher mcp` tools.
 - [Moving launcher data](launcher-data-location.md): relocating launcher data, worlds, and build caches to another drive.
