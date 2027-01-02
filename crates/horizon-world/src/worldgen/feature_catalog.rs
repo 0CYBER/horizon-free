@@ -203,6 +203,18 @@ impl FeatureCatalog {
         )?;
         PlacedFeatureDefinition::from_catalog_json(&expanded, &self.empty_tags, blocks)
     }
+    /// A placed feature holder: an id, or an inline definition's JSON.
+    pub(super) fn placed_holder(
+        &self,
+        holder: &str,
+        blocks: &FeatureBlockBindings,
+    ) -> Result<PlacedFeatureDefinition, DecodeError> {
+        if holder.starts_with('{') {
+            self.placed_feature_with_blocks(holder, blocks)
+        } else {
+            self.placed_feature_with_blocks(&serde_json::Value::from(holder).to_string(), blocks)
+        }
+    }
     fn named(
         &self,
         name: &str,

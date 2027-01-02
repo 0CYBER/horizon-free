@@ -82,6 +82,8 @@ pub enum PoolElement {
         corner_constraint: Option<Arc<CornerConstraint>>,
     },
     Feature {
+        /// A placed feature's id, or an inline definition as JSON
+        /// (`FeatureCatalog::placed_holder`).
         feature: String,
         projection: Projection,
         corner_constraint: Option<Arc<CornerConstraint>>,
@@ -273,7 +275,10 @@ impl PoolElement {
                 }
             }
             "minecraft:feature_pool_element" => Self::Feature {
-                feature: pool_id(&value["feature"])?,
+                feature: match &value["feature"] {
+                    inline @ Value::Object(_) => inline.to_string(),
+                    id => pool_id(id)?,
+                },
                 projection: projection()?,
                 corner_constraint: corner_constraint()?,
             },
@@ -376,7 +381,13 @@ impl PoolElement {
             } => with_corners(
                 vec![
                     ("element_type", text("minecraft:feature_pool_element")),
-                    ("feature", text(feature)),
+                    (
+                        "feature",
+                        match serde_json::from_str::<Value>(feature) {
+                            Ok(inline @ Value::Object(_)) => super::processor::json_to_nbt(&inline),
+                            _ => text(feature),
+                        },
+                    ),
                     ("projection", text(projection.saved_name())),
                 ],
                 corner_constraint.as_deref(),
@@ -882,12 +893,13 @@ impl PoolPiece {
         resources: &StructureResources,
         bindings: &FeatureBlockBindings,
     ) -> Result<Self, DecodeError> {
-        Self::read_saved(
-            &crate::worldgen::generator_structures::tag_json(tag),
-            tag.get("pool_element"),
-            resources,
-            bindings,
-        )
+        let mut value = crate::worldgen::generator_structures::tag_json(tag);
+        if let (Some(element), Some(json)) =
+            (tag.get("pool_element"), value.get_mut("pool_element"))
+        {
+            restore_inline_booleans(element, json);
+        }
+        Self::read_saved(&value, tag.get("pool_element"), resources, bindings)
     }
 
     fn read_saved(
@@ -1141,6 +1153,37 @@ fn place_element<W: FeatureWorld + PlacementContext, R: RandomSource>(
                 Some(random),
                 18,
             )
+        }
+    }
+}
+
+/// NBT has no booleans, so an inline feature saved them as bytes: turns them
+/// back for the decoders that take only `true` and `false`.
+fn restore_inline_booleans(element: &Tag, json: &mut Value) {
+    fn restore(tag: &Tag, json: &mut Value) {
+        match (tag, json) {
+            (Tag::Byte(byte @ (0 | 1)), json) => *json = Value::Bool(*byte == 1),
+            (Tag::List(tags), Value::Array(values)) => {
+                tags.iter().zip(values).for_each(|(t, v)| restore(t, v));
+            }
+            (tag, Value::Object(map)) => {
+                for (key, v) in map {
+                    if let Some(t) = tag.get(key) {
+                        restore(t, v);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let (Some(tag), Some(feature)) = (element.get("feature"), json.get_mut("feature")) {
+        restore(tag, feature);
+    }
+    if let (Some(Tag::List(tags)), Some(Value::Array(values))) =
+        (element.get("elements"), json.get_mut("elements"))
+    {
+        for (tag, value) in tags.iter().zip(values) {
+            restore_inline_booleans(tag, value);
         }
     }
 }
@@ -1984,6 +2027,41 @@ mod tests {
         let most = get("t:most").unwrap();
         assert_eq!((most.templates.len(), most.raw[0].1), (150, 150));
         assert!(get("t:huge").is_none());
+    }
+
+    #[test]
+    fn a_feature_element_takes_an_inline_placed_feature() {
+        let (resources, bindings) = air_resources();
+        let value = json!({"element_type": "minecraft:feature_pool_element", "projection": "rigid",
+            "feature": {"feature": "test:tree", "placement": []}});
+        let element = PoolElement::decode(&value, &resources, &bindings, None).unwrap();
+        let saved = horizon_core::json_nbt::tag_to_json(&element.save()).unwrap();
+        assert_eq!(saved["feature"]["feature"], "test:tree");
+    }
+
+    #[test]
+    fn an_inline_features_booleans_survive_a_save() {
+        let (resources, bindings) = air_resources();
+        let inline = json!({"feature": "test:tree", "placement": [],
+            "exact": true, "off": [false], "count": 1});
+        let value = json!({"element_type": "minecraft:feature_pool_element",
+            "projection": "rigid", "feature": inline});
+        let element = PoolElement::decode(&value, &resources, &bindings, None).unwrap();
+        let piece = PoolPiece {
+            bounding_box: BoundingBox::new([0; 3], [0; 3]),
+            ground_level_delta: 1,
+            element: Arc::new(element),
+            position: [0; 3],
+            rotation: Rotation::None,
+            junctions: Vec::new(),
+            waterlogging: true,
+        };
+        let saved = Tag::Compound(piece.save());
+        let loaded = PoolPiece::from_saved_tag(&saved, &resources, &bindings).unwrap();
+        let PoolElement::Feature { feature, .. } = &*loaded.element else {
+            panic!("not a feature element");
+        };
+        assert_eq!(serde_json::from_str::<Value>(feature).unwrap(), inline);
     }
 
     /// A pool of empty elements, told apart by identity, with these limits.

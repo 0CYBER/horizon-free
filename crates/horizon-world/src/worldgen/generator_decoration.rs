@@ -334,7 +334,7 @@ impl Decoration {
             .entry(name.to_owned())
             .or_insert_with(|| {
                 self.catalog
-                    .placed_feature_with_blocks(&Value::from(name).to_string(), &self.bindings)
+                    .placed_holder(name, &self.bindings)
                     .ok()
                     .map(Arc::new)
             })

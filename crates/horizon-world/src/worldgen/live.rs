@@ -391,16 +391,11 @@ impl LiveFeatures {
         let mut cache = self.placed.lock().unwrap();
         cache
             .entry(name.to_owned())
-            .or_insert_with(|| {
-                match self
-                    .catalog
-                    .placed_feature_with_blocks(&Value::from(name).to_string(), &self.bindings)
-                {
-                    Ok(f) => Some(Arc::new(f)),
-                    Err(e) => {
-                        eprintln!("Horizon: placed feature {name} cannot be placed: {e}");
-                        None
-                    }
+            .or_insert_with(|| match self.catalog.placed_holder(name, &self.bindings) {
+                Ok(f) => Some(Arc::new(f)),
+                Err(e) => {
+                    eprintln!("Horizon: placed feature {name} cannot be placed: {e}");
+                    None
                 }
             })
             .clone()
