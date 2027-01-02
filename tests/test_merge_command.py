@@ -494,6 +494,92 @@ Path(calls).write_text('{"calls":[]}')
         with self.assertRaisesRegex(mc.Refused, "design approval revoked"):
             self.check(self.entry(self.commit(), bot_id=None))
 
+    def queue_of_two(self, path=INSIDE, labels=("feature",)):
+        """#4 and then #5, whose group GitHub builds on #4's squash."""
+        self.write(path, "a new feature")
+        first = self.entry(self.commit(), number=4, head="b" * 40, bot_id=None)
+        self.write(self.INSIDE.parent / "other.rs", f"unrelated to {first.squash}")
+        last = self.entry(self.commit(), parent=first.squash, bot_id=None)
+        self.api.queue_entries.return_value = (self.base, [first, last])
+        self.api.queue_labels.side_effect = lambda entries: {e.number: list(labels) for e in entries}
+        return first, last
+
+    def check_group(self, entry):
+        mc.verify_group(self.api, entry.base, entry.squash, APP_BOT_ID, {entry.squash: False})
+
+    def test_a_label_added_after_a_green_check_holds_every_group_the_entry_would_merge_with(self):
+        # #32922: its own group refused it, and the next green group merged it anyway.
+        labels = ["size: M"]
+        first, last = self.queue_of_two(labels=labels)
+        heads = {4: first.head, 5: last.head}
+
+        def get(path):
+            n = int(path.removeprefix("pulls/"))
+            return {"number": n, "user": {"id": 9}, "title": "Android touch input", "body": "", "changed_files": 1,
+                    "base": {"ref": "main"}, "head": {"sha": heads[n]},
+                    "labels": [{"name": name} for name in (labels if n == 4 else [])]}
+
+        self.api.check_design.side_effect = mc.Api("example/repo").check_design
+        self.api.main_oid.return_value = self.base
+        changed = [{"filename": str(self.INSIDE), "status": "modified", "patch": "+custom_button();", "additions": 1}]
+        with mock.patch.multiple("design_gate.Github", get=lambda _, path: get(path), pages=lambda *_: changed,
+                                 comments=lambda *_: []), redirect_stdout(io.StringIO()):
+            self.check_group(first)
+            self.check_group(last)
+            labels.append("feature")
+            with self.assertRaisesRegex(mc.Refused, "^#4 needs-design"):
+                self.check_group(first)
+            with self.assertRaisesRegex(mc.Refused, "#4 is ahead in the queue.*needs-design"):
+                self.check_group(last)
+            labels.remove("feature")
+            self.check_group(last)
+
+    def test_entries_ahead_that_need_no_design_get_no_live_check(self):
+        for path, labels in ((self.INSIDE, ["bug"]), (Path("launcher/src/page.rs"), ["feature"])):
+            with self.subTest(path=path):
+                _, last = self.queue_of_two(path, labels)
+                self.api.check_design.reset_mock()
+                self.check_group(last)
+                self.api.check_design.assert_called_once_with(5, HEAD, False)
+                self.base = last.squash
+
+    def test_an_unreadable_queue_fails_the_group_and_a_rerun_recovers(self):
+        _, last = self.queue_of_two()
+        read = self.api.queue_labels.side_effect
+        env = {"REPO": "horizon-rust/horizon", "BASE_SHA": last.base, "HEAD_SHA": last.squash, "MERGE_APP_BOT_ID": "",
+               "QUEUE_GROWTH": json.dumps({last.squash: False})}
+        with patched_environment(env), mock.patch.object(mc, "Api", return_value=self.api), \
+                redirect_stdout(io.StringIO()), mock.patch.object(mc.sys, "stderr", new_callable=io.StringIO) as err:
+            self.api.queue_labels.side_effect = RuntimeError("gh api graphql: HTTP 502")
+            self.assertEqual(mc.verify_merge_group(), 1)
+            self.assertRegex(err.getvalue(), "HTTP 502\n.*Re-running this job")
+            self.api.queue_labels.side_effect = read
+            self.assertEqual(mc.verify_merge_group(), 0)
+
+    def test_an_entry_that_lands_and_closes_its_design_during_the_check_holds_nobody(self):
+        first, last = self.queue_of_two(labels=["feature", "design-approved"])
+
+        def check_design(number, head, growth):
+            if number == first.number:
+                raise mc.Refused("#4 needs-design. Link an open design issue in this repository.")
+
+        self.api.check_design.side_effect = check_design
+        self.api.main_oid.return_value = first.squash
+        self.check_group(last)
+        self.api.main_oid.return_value = self.base
+        with self.assertRaisesRegex(mc.Refused, "#4 is ahead in the queue"):
+            self.check_group(last)
+
+    def test_an_entry_landing_during_the_read_is_no_gap_in_the_queue(self):
+        first, last = self.queue_of_two()
+        self.api.queue_entries.side_effect = [(self.base, [last]), (first.squash, [last])]
+        self.check_group(last)
+        self.api.check_design.assert_called_once_with(5, HEAD, False)
+        self.api.queue_entries.side_effect = None
+        self.api.queue_entries.return_value = (self.base, [last])
+        with self.assertRaisesRegex(mc.Refused, "didn't list every queue entry ahead"):
+            self.check_group(last)
+
     def test_another_bot_id_skips_delegation_with_the_app_configured(self):
         self.write(self.OUTSIDE, "ordinary bot edit\n")
         self.check(self.entry(self.commit(), bot_id=APP_BOT_ID + 1))

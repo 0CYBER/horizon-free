@@ -6,7 +6,8 @@ reviewers").
                                  changes, adds it to the merge queue, answers in the thread
     merge_command.py live        prints `live=true` when the comment's author has a live line, for the workflow:
                                  only then does it make the app's token
-    merge_command.py --verify-merge-group   rechecks delegation against the queue's actual squash commits
+    merge_command.py --verify-merge-group   rechecks designs, also of the entries ahead, and delegation against
+                                 the queue's actual squash commits
 
 A merge reviewer holds no repository role. A line of .github/merge-reviewers.txt names the account (by numeric ID,
 never by login), the day the line ends and the folders it covers. On the first line of a comment on a pull request:
@@ -56,6 +57,7 @@ WRITE_TIMEOUT = 10
 WRITE_ERRORS = (OSError, RuntimeError, subprocess.SubprocessError)
 # The enqueue and comment attempts have a 43 second timeout and backoff budget. Allow time for the read to catch up.
 RECEIPT_READ_DELAYS = (0, 2, 4, 8, 16, 30)
+QUEUE_READ_DELAYS = (0, 3, 10)
 MARK = re.compile(r"<!-- merge-by:([1-9][0-9]{0,11}) head:([0-9a-f]{40}) queue:([\w+/=-]+) -->\Z", re.ASCII)
 QUERY = """query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
   pullRequest(number: $n) {
@@ -588,6 +590,54 @@ def receipt_reviewers(api, entries: list[QueueEntry]) -> dict[int, int]:
     raise Refused(f"#{missing.number} has no `/merge` receipt for this queue entry and head.")
 
 
+def landed(commit: str | None, main: str) -> bool:
+    return bool(OID.fullmatch(commit or "") and OID.fullmatch(main)) and subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, main], capture_output=True).returncode == 0
+
+
+def may_need_design(entry: QueueEntry, labels: list[str]) -> bool:
+    """Whether an entry ahead gets the live check: it has a decision label, or a kind the bot may not have judged yet.
+    Checking every entry ahead in every group would use up the token's hourly API calls on a busy day."""
+    from design_gate import GAME_KINDS, LABELS, game_change
+    names = {name.lower() for name in labels}
+    if names & {*LABELS, "refactor"}:
+        return True
+    return bool(names & GAME_KINDS) and any(game_change(path, None) for pair in squash_files(entry.base, entry.squash)
+                                            for path in pair if path)
+
+
+def entries_ahead(api, base: str, main: str, entries: list[QueueEntry]) -> list[QueueEntry]:
+    """The queue entries between main and this group. One can land between GitHub's reads of main and of the queue."""
+    for delay in QUEUE_READ_DELAYS:
+        if delay:
+            sleep(delay)
+            main, entries = api.queue_entries()
+        waiting = {entry.squash: entry for entry in entries}
+        ahead, commit = [], base
+        while entry := waiting.pop(commit, None):
+            ahead.append(entry)
+            commit = entry.base
+        if landed(commit, main):
+            return ahead
+    raise Refused(f"GitHub didn't list every queue entry ahead of this group (stopped at {str(commit)[:12]}).")
+
+
+def check_ahead(api, base: str, main: str, entries: list[QueueEntry]) -> None:
+    """Check the design of the entries this group is built on. GitHub's event names only the last entry's own squash,
+    but the queue merges everything up to a green group, an entry whose own `verify` failed too (#32922)."""
+    ahead = entries_ahead(api, base, main, entries)
+    labels = api.queue_labels(ahead) if ahead else {}
+    for entry in ahead:
+        if may_need_design(entry, labels[entry.number]):
+            try:
+                api.check_design(entry.number, entry.head, False)
+            except Refused as e:
+                # It can land while this runs. Its merge may close the design issue, which then reads as not approved.
+                if landed(entry.squash, api.main_oid()):
+                    continue
+                raise Refused(f"#{entry.number} is ahead in the queue and would merge with this group. {e}") from None
+
+
 def verify_group(api, base: str, head: str, app_bot_id: int | None, growth: dict[str, bool]) -> None:
     """Verify each unmerged squash commit using GitHub's queue entry for that exact commit and parent."""
     if not OID.fullmatch(base) or not OID.fullmatch(head):
@@ -609,9 +659,7 @@ def verify_group(api, base: str, head: str, app_bot_id: int | None, growth: dict
         entry = by_squash.get(commit)
         if entry is None:
             # An earlier entry may already have landed while this group's other checks were running.
-            if not OID.fullmatch(main) or subprocess.run(
-                ["git", "merge-base", "--is-ancestor", commit, main], capture_output=True,
-            ).returncode:
+            if not landed(commit, main):
                 raise Refused(f"GitHub has no queue entry for squash commit {commit[:12]}.")
         elif entry.base != parent:
             raise Refused(f"GitHub's queue entry for #{entry.number} has a different squash parent.")
@@ -622,6 +670,7 @@ def verify_group(api, base: str, head: str, app_bot_id: int | None, growth: dict
             if app_bot_id is not None and entry.bot_id == app_bot_id:
                 delegated.append(entry)
         parent = commit
+    check_ahead(api, base, main, entries)
     if not delegated:
         return
     reviewers = receipt_reviewers(api, delegated)
@@ -656,6 +705,8 @@ def verify_merge_group() -> int:
         verify_group(Api(os.environ["REPO"]), os.environ["BASE_SHA"], os.environ["HEAD_SHA"], app_id, growth)
     except (Refused, RuntimeError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as e:
         print(f"Merge queue design and delegation check failed: {e}", file=sys.stderr)
+        print("Re-running this job reads the current labels and approvals again. If the queue dropped the pull "
+              "request, queue it again.", file=sys.stderr)
         return 1
     print("Merge queue design and delegation check passed.")
     return 0

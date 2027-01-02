@@ -162,7 +162,9 @@ The required `verify` check compares exported SDK IDs and host calls. In the mer
 squash with its parent, so only the PR that adds a contract needs approval for it. The bot and queue also inspect
 new declarations, wire handlers, platform entries in the layer map, built-in modules and game PRs marked
 `feature` or `extra`. They read GitHub data using the base branch's policy. The queue checks each PR head
-against live decisions again, including ordinary team merges. If an SDK addition surfaces only in CI, add
+against live decisions again, including ordinary team merges and labels added after a green `verify`. A group also
+fails while an entry ahead of it is blocked, because a green group merges everything ahead of it. The queue then
+drops the blocked PR and builds the others again. If an SDK addition surfaces only in CI, add
 the design link to get the review note. A reviewer still needs to read the diff for gameplay policy hidden
 inside an existing function.
 

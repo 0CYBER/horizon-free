@@ -105,7 +105,7 @@ the day the council gave them. Risky pull requests require the additional proof 
 
 **Design review.** For new platform capabilities, mod APIs and built-in gameplay, follow the
 [mod-first approval process](design/mod-first.md). The required `verify` check reads current approvals on
-the PR and again in the merge queue. A scope change needs another independent decision.
+the PR and again in the merge queue, there also for the entries ahead. A scope change needs another independent decision.
 
 **An ordinary pull request merges on CI.** A Team member:
 
