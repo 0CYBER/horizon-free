@@ -1353,6 +1353,9 @@ mod region_pearls;
 #[path = "region_teleport_tests/between_regions.rs"]
 mod between_regions;
 
+#[path = "region_teleport_tests/cures.rs"]
+mod cures;
+
 #[path = "region_teleport_tests/portals.rs"]
 mod portals;
 

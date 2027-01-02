@@ -1,0 +1,1 @@
+horizon-client game::region_teleport_tests::cures::a_cure_credits_who_started_it_from_another_region lib daily resources

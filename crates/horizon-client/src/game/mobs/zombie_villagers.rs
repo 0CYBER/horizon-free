@@ -197,14 +197,24 @@ impl Game<'_> {
             self.spawn_item_own(stack, [old.position.x, old.position.y, old.position.z], 10);
         }
         // `level.getPlayerByUUID(conversionStarter)`: the player who fed the
-        // apple, if still in this level (the host or a server's guest).
+        // apple, if still in this level (the host or a server's guest), also
+        // when another region of it holds them.
         let starter = zombie_villager::cure(&old).and_then(|c| c.starter);
-        let curer = starter.and_then(|uuid| Some((uuid, self.player_here(uuid)?)));
+        let here = starter.and_then(|uuid| self.player_here(uuid));
+        let far = |uuid| {
+            (self.lan.as_ref())
+                .and_then(|h| {
+                    h.hub
+                        .roster_other_place(None, Some(playerdata::ints_uuid(uuid)))
+                })
+                .is_some_and(|(_, _, place)| place.dimension == self.dim.id())
+        };
+        let curer = starter.filter(|&uuid| here.is_some() || far(uuid));
         // `Villager.onReputationEventFrom(ZOMBIE_VILLAGER_CURED)`.
         let Some(v) = self.mobs.iter_mut().find(|m| m.id == vid) else {
             return;
         };
-        if let Some((uuid, _)) = curer {
+        if let Some(uuid) = curer {
             let g = &mut villager::ext_mut(v).gossips;
             g.add(uuid, GossipType::MajorPositive, 20);
             g.add(uuid, GossipType::MinorPositive, 25);
@@ -212,10 +222,23 @@ impl Game<'_> {
         let cured = v.clone();
         let villager_view = self.mob_entity(&cured);
         let zombie_view = self.mob_entity(&old);
-        if let Some((_, who)) = curer {
+        if let Some(who) = here {
             self.for_player(who, |g| {
                 g.trigger_cured_zombie_villager(&zombie_view, &villager_view)
             });
+        } else if let Some(uuid) = curer {
+            self.regions.tasks.entity(
+                playerdata::ints_uuid(uuid),
+                move |g| {
+                    if let Some(who) = g.target_by_uuid(playerdata::ints_uuid(uuid)) {
+                        g.for_player(who, |g| {
+                            g.trigger_cured_zombie_villager(&zombie_view, &villager_view)
+                        });
+                    }
+                },
+                None,
+                self.regions.abandoned.as_deref(),
+            );
         }
         // The nausea comes after the advancement criterion (finishConversion).
         if let Some(v) = self.mobs.iter_mut().find(|m| m.id == vid) {
