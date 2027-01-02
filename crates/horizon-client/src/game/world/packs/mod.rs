@@ -678,9 +678,9 @@ impl Game<'_> {
         self.tick_scratch.dripleaf_sections.clear();
         self.end.gateway_sections.clear();
         self.forget_stand_rests();
-        // Each level keeps its own portal answers: the parked ones are stale too.
+        // Each level keeps its own section answers: the parked ones are stale too.
         for level in self.levels.parked.values_mut() {
-            level.portals.invalidate_sections();
+            level.invalidate_sections();
         }
         self.options.resources = root.clone();
         self.mods.root_feature_flags = root_feature_flags;

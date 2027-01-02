@@ -81,6 +81,9 @@ impl Game<'_> {
             level_events: Vec::new(),
             portals: Default::default(),
             gateways: Default::default(),
+            sensing_sections: Default::default(),
+            dripleaf_sections: Default::default(),
+            gateway_sections: Default::default(),
             falling: Default::default(),
             paintings: Default::default(),
             item_frames: Default::default(),
@@ -364,6 +367,15 @@ impl Game<'_> {
         swap(&mut self.level_events, &mut p.level_events);
         swap(&mut self.portals.level, &mut p.portals);
         swap(&mut self.end.travel, &mut p.gateways);
+        swap(
+            &mut self.tick_scratch.sensing_sections,
+            &mut p.sensing_sections,
+        );
+        swap(
+            &mut self.tick_scratch.dripleaf_sections,
+            &mut p.dripleaf_sections,
+        );
+        swap(&mut self.end.gateway_sections, &mut p.gateway_sections);
         swap(&mut self.falling, &mut p.falling);
         swap(&mut self.paintings, &mut p.paintings);
         swap(&mut self.item_frames, &mut p.item_frames);

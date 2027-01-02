@@ -176,6 +176,11 @@ pub(super) struct Parked {
     level_events: Vec<LevelEvent>,
     pub(super) portals: super::nether_portal::LevelPortals,
     gateways: super::end::GatewayTravel,
+    /// `TickScratch::sensing_sections`, `TickScratch::dripleaf_sections` and
+    /// `End::gateway_sections` of this level.
+    sensing_sections: horizon_client::portal_sections::PortalSections,
+    dripleaf_sections: horizon_client::portal_sections::PortalSections,
+    gateway_sections: horizon_client::portal_sections::PortalSections,
     falling: horizon_client::join_seq::JoinList<Box<FallingBlock>, false>,
     paintings: horizon_client::join_seq::JoinList<horizon_client::entities::Painting>,
     item_frames: horizon_client::join_seq::JoinList<horizon_client::entities::ItemFrame>,
@@ -236,6 +241,13 @@ pub(super) struct Parked {
 }
 
 impl Parked {
+    /// The section answers of a parked level are stale after a resource reload.
+    pub(super) fn invalidate_sections(&mut self) {
+        self.portals.invalidate_sections();
+        self.sensing_sections.clear();
+        self.dripleaf_sections.clear();
+        self.gateway_sections.clear();
+    }
     /// [`Game::trim_room`] for a level that is not in place.
     pub(super) fn trim_room(&mut self) {
         let level = self;
@@ -244,6 +256,9 @@ impl Parked {
         level.world.block_entities.trim();
         level.random_tick_sections.trim();
         level.portals.trim();
+        level.sensing_sections.trim();
+        level.dripleaf_sections.trim();
+        level.gateway_sections.trim();
     }
     resident_owners!(
         define_resident_access,

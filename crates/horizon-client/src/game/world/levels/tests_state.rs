@@ -436,6 +436,37 @@ fn a_reload_clears_the_rest_keys_of_stands_in_a_parked_level() {
     assert_eq!(rest(&game), [false]);
 }
 
+#[test]
+#[ignore = "daily"]
+fn section_answers_stay_with_their_level() {
+    use crate::game::native_guest_turn_tests::with_guests;
+
+    with_guests(|game| {
+        let chunk = Chunk::with_layout(0, 0, game.world.shape.column());
+        game.world.chunks.insert((0, 0), std::sync::Arc::new(chunk));
+        // How many palette entries the three caches read of the level in place.
+        let reads = |game: &mut Game<'_>| {
+            let mut reads = 0;
+            for cache in [
+                &mut game.tick_scratch.sensing_sections,
+                &mut game.tick_scratch.dripleaf_sections,
+                &mut game.end.gateway_sections,
+            ] {
+                cache.any(&game.world.chunks, |_| {
+                    reads += 1;
+                    false
+                });
+            }
+            reads
+        };
+        assert!(reads(game) > 0);
+        game.enter_level(Dim::Nether).unwrap();
+        reads(game);
+        game.enter_level(Dim::Overworld).unwrap();
+        assert_eq!(reads(game), 0, "another level's ask dropped these answers");
+    });
+}
+
 /// Opening a world replaces the process-wide `Dim::all()` extras. Run each
 /// fixture with its own table so a concurrent world load cannot remove its
 /// level between the idle save and the first tick back.

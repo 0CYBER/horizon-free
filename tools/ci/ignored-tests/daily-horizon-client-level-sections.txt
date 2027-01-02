@@ -1,0 +1,2 @@
+# A level keeps its own section palette answers; needs prepared resources.
+horizon-client game::levels::tests::section_answers_stay_with_their_level lib daily resources
