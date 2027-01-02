@@ -1521,6 +1521,7 @@ pub fn place_in_world<W: FeatureWorld + PlacementContext>(
         .registry
         .default_state("minecraft:barrier")
         .unwrap();
+    let air = resources.registry.default_state("minecraft:air").unwrap();
     let mut to_fill = Vec::new();
     let mut locked = Vec::new();
     let mut placed = Vec::new();
@@ -1551,7 +1552,11 @@ pub fn place_in_world<W: FeatureWorld + PlacementContext>(
             continue;
         }
         placed.push(info.pos);
-        if let Some(mut nbt) = info.nbt {
+        // Air, which an unknown id reads as, has no block entity to load the
+        // template's data.
+        if let Some(mut nbt) = info.nbt
+            && state != air
+        {
             if resources.transforms.loot_container(state) {
                 let seed = match loot_random.as_deref_mut() {
                     Some(random) => random.long(),
@@ -1861,9 +1866,96 @@ fn update_shape_at_edge<W: PlacementContext>(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{StateTransforms, StructureResources, StructureTemplate};
     use super::*;
+    use crate::{registry::BlockRegistry, worldgen::anchor::WorldGenerationContext};
     use serde_json::json;
     use std::collections::BTreeMap;
+
+    /// A world of air that records where block entity data is written.
+    struct Blocks(Vec<[i32; 3]>);
+    impl FeatureWorld for Blocks {
+        type Error = String;
+        fn block(&mut self, _: [i32; 3]) -> Result<BlockStateId, String> {
+            Ok(BlockStateId(0))
+        }
+        fn set_block(&mut self, _: [i32; 3], _: BlockStateId, _: i32) -> Result<bool, String> {
+            Ok(true)
+        }
+    }
+    impl PlacementContext for Blocks {
+        fn generation(&self) -> WorldGenerationContext {
+            WorldGenerationContext::new(-64, 384, 63)
+        }
+        fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+            Ok(-64)
+        }
+        fn max_y(&mut self) -> Result<i32, PlacementQueryError> {
+            Ok(319)
+        }
+        fn world_seed(&mut self) -> Result<i64, PlacementQueryError> {
+            Ok(0)
+        }
+        fn height(&mut self, _: HeightmapType, _: i32, _: i32) -> Result<i32, PlacementQueryError> {
+            Ok(64)
+        }
+        fn sea_level(&mut self) -> Result<i32, PlacementQueryError> {
+            Ok(63)
+        }
+        fn set_block_entity(
+            &mut self,
+            at: [i32; 3],
+            _: Compound,
+        ) -> Result<(), PlacementQueryError> {
+            self.0.push(at);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_unknown_blocks_data_is_not_written() {
+        let registry = Box::leak(Box::new(
+            BlockRegistry::from_facts_json(
+                br#"{"states":[["air",true,false,"","minecraft:air"],["block",false,false,"","minecraft:barrier"]],"defaults":{"minecraft:air":0,"minecraft:barrier":1}}"#
+                    .as_slice(),
+            )
+            .unwrap(),
+        ));
+        let transforms = StateTransforms::from_json(
+            r#"{"rotate":[[0,0,0],[1,1,1]],"mirror":[[0,0],[1,1]],"full_block":[false,true]}"#,
+            2,
+        )
+        .unwrap();
+        let (tag, _) = horizon_core::nbt::parse_snbt(
+            r#"{size:[1,1,1],palette:[{id:"mod:missing"}],
+            blocks:[{pos:[0,0,0],state:0,nbt:{id:"mod:box"}}]}"#,
+        )
+        .unwrap();
+        let template = StructureTemplate::from_nbt(&tag, registry, &transforms);
+        let resources = StructureResources::new(
+            registry,
+            transforms,
+            std::path::Path::new("unused"),
+            BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        let mut world = Blocks(Vec::new());
+        let mut settings = PlaceSettings::new(Rotation::None);
+        settings.known_shape = true;
+        settings.waterlogging = false;
+        let placed = place_in_world(
+            &mut world,
+            &resources,
+            &template,
+            [0; 3],
+            [0; 3],
+            &mut settings,
+            None,
+            2,
+        );
+        assert!(placed.unwrap());
+        assert!(world.0.is_empty());
+    }
 
     #[test]
     fn plain_block_lists_expand_tags_and_ignore_non_strings() {
