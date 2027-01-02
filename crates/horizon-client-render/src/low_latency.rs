@@ -51,7 +51,11 @@ pub fn mode(on: bool) -> Mode {
 
 /// How late a sleep may wake: Windows' high-resolution timer keeps to steps of half a
 /// millisecond, which made frames start unevenly.
+#[cfg(not(target_os = "linux"))]
 const SLEEP_LATE: Duration = Duration::from_micros(600);
+/// Linux wakes within microseconds, after its 50 µs timer slack at the most.
+#[cfg(target_os = "linux")]
+const SLEEP_LATE: Duration = Duration::from_micros(100);
 
 /// Waits `time`: asleep, then awake for the end a sleep would miss.
 pub fn hold(time: Duration) {
