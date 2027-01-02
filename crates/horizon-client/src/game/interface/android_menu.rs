@@ -666,6 +666,7 @@ impl Game<'_> {
                     if matches!(self.screen, Screen::Inventory | Screen::Creative) {
                         self.reset_inventory_clicks();
                     }
+                    self.touch_editor_cancel_press();
                     self.pad_pointer_button(event_loop, right, false);
                 }
                 Intent::Wheel(lines) => self.pad_wheel(event_loop, 0.0, lines),

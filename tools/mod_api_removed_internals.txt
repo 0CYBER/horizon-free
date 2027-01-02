@@ -168,6 +168,10 @@ horizon_client::game::dedicated::LEGACY_PRESET_NAMES  #19722
 horizon_client::game::dedicated::parse_identifier  #19722
 horizon_client_render::font::TrueType::ids  kind=field  #20187
 horizon_client_render::audio::Stream  #16268
+horizon_client_render::audio::StreamBudget  #30871
+horizon_client_render::audio::StreamPcm  #30871
+horizon_client_render::audio::StreamSamples  #30871
+horizon_client_render::audio::StreamState  #30871
 horizon_client::game::Game<'_>::hud  #20196
 horizon_client::game::Game<'_>::hud_layers  #20196
 horizon_client::game::reused_hud_vertices  #20196

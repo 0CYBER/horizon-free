@@ -287,6 +287,41 @@ impl Editor {
         settings.button_visibility = factory.button_visibility;
     }
 
+    /// Adds a player custom button, grid-placed and selected. Refuses at
+    /// the 32 cap, returning false so the canvas can say so visibly.
+    pub fn add_custom(&mut self, settings: &mut Settings) -> bool {
+        if settings.custom_buttons.len() >= 32 {
+            return false;
+        }
+        let index = settings.custom_buttons.len();
+        settings.custom_buttons.push(super::CustomButton::new(
+            crate::touch::UNASSIGNED.into(),
+            index,
+        ));
+        self.selected = Selection::Custom(index);
+        true
+    }
+
+    /// Sets the selected custom button's key token, validated first:
+    /// unassigned, a raw `key.keyboard.*` name, or `action:<mapping>`.
+    /// Mouse tokens are rejected, as `valid_token` rejects them on load.
+    pub fn set_custom_key(&mut self, settings: &mut Settings, token: &str) -> bool {
+        let Selection::Custom(i) = self.selected else {
+            return false;
+        };
+        if !super::CustomButton::valid_token(token) {
+            return false;
+        }
+        match settings.custom_buttons.get_mut(i) {
+            Some(button) => {
+                button.key = token.to_owned();
+                button.label = None;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The next of the four schemes; edits then apply to that row only.
     pub fn cycle_scheme(&mut self, settings: &mut Settings) {
         let at = Mode::SCHEMES
@@ -297,6 +332,37 @@ impl Editor {
         settings.mode = mode;
         settings.split_controls = split;
     }
+}
+
+/// The key picker's rows: unassigned first, then every mapping the action
+/// route can actually dispatch as an `action:` token grouped by category
+/// order (debug mappings are left out except the overlay, since the rest
+/// would fire their default key instead), then every raw key. Labels are
+/// display names; tokens are what `set_custom_key` validates.
+pub fn picker_entries() -> Vec<(String, String)> {
+    let mut rows = vec![(
+        crate::touch::UNASSIGNED.to_owned(),
+        crate::lang::get("horizon.touch.editor.unassigned"),
+    )];
+    for category in crate::keybinds::CATEGORIES {
+        for (name, _, cat) in crate::keybinds::all_mappings() {
+            if *cat == category
+                && crate::gamepad::route(name).is_some()
+                && (*cat != "debug" || *name == "key.debug.overlay")
+            {
+                rows.push((
+                    format!("action:{name}"),
+                    crate::text::Text::translate(name, &[]).plain(),
+                ));
+            }
+        }
+    }
+    for key in crate::keybinds::all_keys() {
+        if key != crate::touch::UNASSIGNED {
+            rows.push((key.to_owned(), crate::keybinds::display_name(key).plain()));
+        }
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -412,6 +478,57 @@ mod tests {
         assert!((s.custom_buttons[0].layouts[0].center[0] - 0.3).abs() < 0.001);
         assert!(e.delete_custom(&mut s));
         assert!(s.custom_buttons.is_empty());
+    }
+
+    #[test]
+    fn add_custom_caps_at_32_and_key_tokens_validate() {
+        let mut s = Settings::default();
+        let mut e = Editor::default();
+        assert!(e.add_custom(&mut s));
+        assert_eq!(e.selected, Selection::Custom(0));
+        assert_eq!(s.custom_buttons[0].key, crate::touch::UNASSIGNED);
+        assert!(e.set_custom_key(&mut s, "action:key.jump"));
+        assert!(e.set_custom_key(&mut s, "key.keyboard.z"));
+        assert!(
+            !e.set_custom_key(&mut s, "key.mouse.left"),
+            "mouse rejected"
+        );
+        assert!(!e.set_custom_key(&mut s, "action:no-such-action"));
+        assert_eq!(s.custom_buttons[0].key, "key.keyboard.z");
+        // Escape in capture means unassigned, which validates.
+        assert!(e.set_custom_key(&mut s, crate::touch::UNASSIGNED));
+        while e.add_custom(&mut s) {}
+        assert_eq!(s.custom_buttons.len(), 32, "cap refusal is visible");
+        // Every picker row validates, unassigned first.
+        let rows = picker_entries();
+        assert_eq!(rows[0].0, crate::touch::UNASSIGNED);
+        assert!(rows.iter().all(|(t, _)| CustomButton::valid_token(t)));
+        assert!(rows.iter().any(|(t, _)| t == "action:key.jump"));
+        assert!(rows.iter().any(|(t, _)| t == "key.keyboard.z"));
+    }
+
+    #[test]
+    fn picker_lists_only_dispatchable_mappings() {
+        let rows = picker_entries();
+        assert!(rows.iter().any(|(t, _)| t == "action:key.debug.overlay"));
+        for hidden in [
+            "action:key.debug.reloadChunk",
+            "action:key.debug.clearChat",
+            "action:key.debug.reloadResourcePacks",
+        ] {
+            assert!(
+                !rows.iter().any(|(t, _)| t == hidden),
+                "{hidden} must not be listed"
+            );
+        }
+        for (token, _) in &rows {
+            if let Some(name) = token.strip_prefix("action:") {
+                assert!(
+                    crate::gamepad::route(name).is_some(),
+                    "{name} has no gamepad route"
+                );
+            }
+        }
     }
 
     #[test]

@@ -222,7 +222,7 @@ impl Game<'_> {
             self.raw_physical_buttons.clear();
             self.drag_button = None;
             // No release is guaranteed after focus loss: end the drag here.
-            self.touch_editor_release();
+            self.touch_editor_release(true);
             if let Some(title) = &mut self.title {
                 title.release();
             }
@@ -255,6 +255,22 @@ impl Game<'_> {
         repeat: bool,
         logical_key: &winit::keyboard::Key,
     ) -> bool {
+        // An open key picker captures the raw key before the window
+        // shortcuts and menu focus, so F11, F2 and the navigation keys can
+        // be assigned; the interception ends with the picker.
+        if pressed && !repeat && self.screen == Screen::TouchEditor {
+            let token = if key == KeyCode::Escape {
+                Some(horizon_client_ui::touch::UNASSIGNED)
+            } else {
+                horizon_client::keybinds::key_name(key)
+            };
+            if let Some(token) = token
+                && self.touch_editor_capture(token)
+            {
+                self.last_input = Instant::now();
+                return true;
+            }
+        }
         if pressed
             && horizon_client::keybinds::key_name(key)
                 == Some(self.settings.keys.get("key.fullscreen"))

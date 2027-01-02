@@ -570,7 +570,7 @@ impl Game<'_> {
             {
                 self.touch_editor_press(button == MouseButton::Right)
             }
-            Screen::TouchEditor if button == MouseButton::Left => self.touch_editor_release(),
+            Screen::TouchEditor if button == MouseButton::Left => self.touch_editor_release(false),
             Screen::ConfirmLink if pressed && button == MouseButton::Left => {
                 self.confirm_link_click()
             }

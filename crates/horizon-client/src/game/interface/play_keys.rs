@@ -78,6 +78,18 @@ impl Game<'_> {
         {
             return Ok(false);
         }
+        if self.screen == Screen::TouchEditor {
+            let token = if raw == KeyCode::Escape {
+                Some(horizon_client_ui::touch::UNASSIGNED)
+            } else {
+                horizon_client::keybinds::key_name(raw)
+            };
+            if let Some(token) = token
+                && self.touch_editor_capture(token)
+            {
+                return Ok(false);
+            }
+        }
         if key == KeyCode::Escape && self.mod_browser_back() {
             return Ok(false);
         }

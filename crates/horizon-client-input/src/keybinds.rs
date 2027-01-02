@@ -295,6 +295,10 @@ const KEYS: &[(&str, KeyCode)] = &[
 pub fn key_code(name: &str) -> Option<KeyCode> {
     KEYS.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
 }
+/// Every raw key token a picker can offer, in table order.
+pub fn all_keys() -> impl Iterator<Item = &'static str> {
+    KEYS.iter().map(|(n, _)| *n)
+}
 pub fn key_name(code: KeyCode) -> Option<&'static str> {
     KEYS.iter().find(|(_, k)| *k == code).map(|(n, _)| *n)
 }

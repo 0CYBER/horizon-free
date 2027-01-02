@@ -1547,5 +1547,9 @@
   "horizon.touch.scheme.crosshair": "Joystick & aim crosshair",
   "horizon.touch.scheme.tap": "Joystick & tap to interact",
   "horizon.touch.scheme.dpad_tap": "D-Pad & tap to interact",
-  "horizon.touch.scheme.dpad_crosshair": "D-Pad & aim crosshair"
+  "horizon.touch.scheme.dpad_crosshair": "D-Pad & aim crosshair",
+  "horizon.touch.editor.add": "Add button",
+  "horizon.touch.editor.key": "Key",
+  "horizon.touch.editor.cap": "Button limit reached (32)",
+  "horizon.touch.editor.unassigned": "Unassigned"
 }

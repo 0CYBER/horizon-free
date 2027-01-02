@@ -20,7 +20,7 @@ pub use aim::{
     attack_indicator, camera_delta, hotbar_slot, item_places_entity_on_tap, item_uses_on_tap,
     projectile_crosshair, screen_direction,
 };
-pub use custom::CustomButton;
+pub use custom::{CustomButton, UNASSIGNED};
 pub use draw::label;
 pub use layout::{Control, Mode, Placement, Settings};
 
