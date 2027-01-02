@@ -3,7 +3,7 @@
 //! buttons, payment slots, the result slot's `onTake`, villager experience and
 //! level-ups with new offers from the next trade set.
 use super::{
-    Game,
+    Game, Hand,
     stations::{INPUT, Kind, RESULT, Station},
 };
 use horizon_client::mobs::{
@@ -372,11 +372,18 @@ impl Game<'_> {
                 .professions
                 .state_index(&m.extra.profession)
                 .is_none();
-        self.award_custom_stat("talked_to_villager", 1);
+        // Only the main hand's click counts as talking, or makes a villager without offers shake
+        // its head.
+        let main_hand = self.hand == Hand::Main;
+        if main_hand {
+            self.award_custom_stat("talked_to_villager", 1);
+        }
         if unresolved {
-            let mut events = Vec::new();
-            villager::set_unhappy(&mut self.mobs[index], &mut events);
-            self.handle_mob_events(events)?;
+            if main_hand {
+                let mut events = Vec::new();
+                villager::set_unhappy(&mut self.mobs[index], &mut events);
+                self.handle_mob_events(events)?;
+            }
             return Ok(true);
         }
         let Some(index) = (self.ensure_offers(index)).filter(|i| !self.mobs[*i].removed) else {
@@ -385,7 +392,7 @@ impl Game<'_> {
         let m = &self.mobs[index];
         let trade = m.extra.trade.as_deref().cloned().unwrap_or_default();
         if trade.offers.is_empty() {
-            if species == Species::Villager {
+            if main_hand && species == Species::Villager {
                 let mut events = Vec::new();
                 villager::set_unhappy(&mut self.mobs[index], &mut events);
                 self.handle_mob_events(events)?;
