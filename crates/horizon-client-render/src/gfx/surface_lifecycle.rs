@@ -636,6 +636,9 @@ impl Renderer {
             pack_sharpens: self
                 .executor
                 .is_some_and(|c| c.engine_resolve && c.engine_upscale),
+            pack_enlarges: (self.pack_post.as_ref())
+                .and_then(|(_, post)| post.as_ref())
+                .is_some_and(pack_post::PackPost::enlarges),
             no_gpu_timer: self.gpu_timer.is_none(),
             no_anisotropy: !self.anisotropic_filtering,
             msaa: self.msaa_offered(),

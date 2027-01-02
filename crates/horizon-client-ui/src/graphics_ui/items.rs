@@ -168,6 +168,13 @@ impl Item {
             Item::Horizon(H::TargetFps) if !s.horizon.dynamic_resolution => {
                 Some("Turn on Dynamic Resolution.")
             }
+            Item::Horizon(H::UpscalingSharpness) if out.pack_enlarges => {
+                // The pack draws the scale's share of the window, over TAA's Upscaling ratio.
+                let g = &s.horizon;
+                let ratio = if g.taa { g.upscaling.ratio() } else { 1.0 };
+                (g.resolution_scale as f32 >= 100.0 * ratio)
+                    .then_some("Set Resolution Scale below 100%.")
+            }
             Item::Horizon(H::UpscalingSharpness) if out.pack_lights && !out.pack_sharpens => {
                 Some("Turn off shaders or use a pack that allows sharpening.")
             }
@@ -469,12 +476,16 @@ pub(super) fn shown(item: Item, s: &Settings) -> bool {
 }
 /// Whether the setting `item` belongs to, the one over it, is on: `None` for one that belongs to
 /// none. While it is off its row is folded away, and the search still finds it.
-fn parent_on(item: Item, s: &Settings) -> Option<bool> {
+fn parent_on(item: Item, s: &Settings, out: &EffectiveOutput) -> Option<bool> {
     let g = &s.horizon;
     Some(match item {
         // Both are listed only while they apply (`shown`).
         Item::Vanilla(Opt::ExclusiveMode) | Item::Horizon(H::Upscaling) => true,
-        Item::Horizon(H::UpscalingSharpness) => g.taa && g.upscaling != Upscaling::Native,
+        // A `shaders/` pack's picture is sharpened at any scale below the window's too.
+        Item::Horizon(H::UpscalingSharpness) => {
+            g.taa && g.upscaling != Upscaling::Native
+                || out.pack_enlarges && g.resolution_scale < 100
+        }
         Item::Horizon(H::TargetFps) => g.dynamic_resolution,
         Item::Vanilla(Opt::CloudRange) => s.clouds != "false",
         Item::Vanilla(Opt::WeatherRadius) => g.weather,
@@ -541,7 +552,7 @@ pub(super) fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<
     } else {
         lang::get(description(item, s, out, setting.text))
     };
-    let parent = parent_on(item, s);
+    let parent = parent_on(item, s, out);
     let mut row = Row {
         sub: parent.is_some() && !hdr_brightness(item),
         folded: parent == Some(false),

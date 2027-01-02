@@ -636,6 +636,7 @@ impl PackPost {
         let blit = geometry.blit(device, &colors, &sizes, &passes);
         let copy = plan::screen_copy(device, "vs_uv", screen);
         let upscale = plan::screen_copy(device, "vs_screen", screen);
+        let enlarge = plan::screen_enlarge(device, screen);
         let mips = geometry.mipmaps(
             device,
             formats,
@@ -838,6 +839,14 @@ impl PackPost {
             blit: blit.blit,
             copy,
             upscale,
+            enlarge,
+            sharpness: 0.0,
+            sharpness_buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Shader pack upscaling sharpness"),
+                size: 16,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
             final_target: None,
             given_up: 0,
             unchecked: (0, false),

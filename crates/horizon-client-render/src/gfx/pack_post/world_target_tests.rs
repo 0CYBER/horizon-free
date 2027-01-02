@@ -111,6 +111,73 @@ fn a_scaled_picture_fills_the_whole_window() {
     );
 }
 
+/// The Upscaling Sharpness setting enlarges a smaller picture with crisper edges: flat parts keep
+/// their colour, and the contrast across an edge grows with it. A picture at the window's size
+/// stays as it is.
+#[test]
+fn upscaling_sharpness_raises_the_contrast_of_a_smaller_pictures_edges() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+        return;
+    };
+    let Some((device, queue)) = crate::gfx::test_gpu::request_device(
+        &adapter,
+        &wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        },
+    ) else {
+        return;
+    };
+    let window = [24, 12];
+    // The red channel of a window row, from a picture dark on its left half and light on its
+    // right, both inside 0..1 so that an overshoot shows.
+    let row = |picture: [u32; 2], sharpness: f32| -> Vec<i32> {
+        let colour = texture(&device, picture, T::Rgba8Unorm);
+        let depth = texture(&device, picture, T::Depth32Float);
+        clear(&device, &queue, &colour, &depth, [0, 0, 0, 255], 0.25);
+        let fsh = format!(
+            "#version 120\nvoid main(){{gl_FragColor=vec4(vec3(gl_FragCoord.x<{}.0?0.25:0.75),1.0);}}",
+            picture[0] / 2
+        );
+        let mut post = pack_with(
+            &device,
+            &queue,
+            &adapter,
+            &colour,
+            &[
+                (
+                    "final.vsh",
+                    "#version 120\nvoid main(){gl_Position=ftransform();}",
+                ),
+                ("final.fsh", &fsh),
+            ],
+        );
+        assert!(post.enlarges());
+        post.set_sharpness(&queue, sharpness);
+        let hud = HudBatch::scratch(window);
+        let frame = frame(&hud);
+        let pixels = render(
+            &device, &queue, &mut post, &colour, &depth, &frame, picture, window,
+        );
+        let start = (window[0] * window[1] / 2) as usize;
+        (pixels[start..start + window[0] as usize].iter())
+            .map(|p| i32::from(p[0]))
+            .collect()
+    };
+    let [smooth, half, full] = [0.0, 0.5, 1.0].map(|s| row([16, 8], s));
+    // The window pixels either side of the edge.
+    let contrast = |row: &[i32]| row[13] - row[10];
+    assert!(contrast(&smooth) < contrast(&half), "{smooth:?} {half:?}");
+    assert!(contrast(&half) < contrast(&full), "{half:?} {full:?}");
+    for (sharp, name) in [(&half, "half"), (&full, "full")] {
+        for x in [0, 1, 2, 21, 22, 23] {
+            assert!((sharp[x] - smooth[x]).abs() <= 1, "{name} {x}: {sharp:?}");
+        }
+    }
+    assert_eq!(row(window, 1.0), row(window, 0.0));
+}
+
 fn replacement(change: Change, final_shader: bool) {
     let Some(adapter) = crate::gfx::test_gpu::adapter() else {
         return;
@@ -130,6 +197,7 @@ fn replacement(change: Change, final_shader: bool) {
     let mut depth = texture(&device, size, T::Depth32Float);
     clear(&device, &queue, &colour, &depth, [32, 64, 16, 255], 0.25);
     let mut post = pack(&device, &queue, &adapter, &colour, final_shader);
+    assert_eq!(post.enlarges(), final_shader);
     let hud = HudBatch::scratch(size);
     let frame = frame(&hud);
     let initial = render(

@@ -615,6 +615,33 @@ pub(super) fn screen_copy(
     )
 }
 
+/// Enlarges a final target smaller than the window (`fs_enlarge`).
+pub(super) fn screen_enlarge(device: &wgpu::Device, screen: wgpu::TextureFormat) -> Helper {
+    let float = wgpu::TextureSampleType::Float { filterable: true };
+    helper(
+        device,
+        "vs_screen",
+        "fs_enlarge",
+        &[
+            texture_entry(0, float),
+            entry(
+                2,
+                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            ),
+            entry(
+                3,
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
+        ],
+        &[target(screen)],
+        None,
+    )
+}
+
 pub(super) fn shared_label(solid: Option<&Pass>, cutout: Option<&Pass>) -> Option<String> {
     match (solid, cutout) {
         (Some(solid), Some(cutout)) => Some(if solid.name == cutout.name {

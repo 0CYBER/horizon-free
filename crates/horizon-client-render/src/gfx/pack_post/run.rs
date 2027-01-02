@@ -815,20 +815,32 @@ impl PackPost {
             rp.set_bind_group(0, &group, &[]);
             rp.draw(0..3, 0..1);
         } else if let Some(picture) = &final_view {
-            // The picture at the world's size onto the window: one upscale, smoothly.
+            // The picture at the world's size onto the window: one pass, sharpened where it
+            // is enlarged.
+            let enlarges = size[0] < window[0] && size[1] < window[1] && self.sharpness > 0.0;
+            let (pipeline, layout) = if enlarges {
+                &self.enlarge
+            } else {
+                &self.upscale
+            };
+            let entries = [
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(picture),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.linear),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: self.sharpness_buffer.as_entire_binding(),
+                },
+            ];
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Shader pack final"),
-                layout: &self.upscale.1,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(picture),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&self.linear),
-                    },
-                ],
+                layout,
+                entries: if enlarges { &entries } else { &entries[..2] },
             });
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Shader pack final"),
@@ -836,7 +848,7 @@ impl PackPost {
                 timestamp_writes: self.timing.as_mut().and_then(|t| t.writes("final copy")),
                 ..Default::default()
             });
-            rp.set_pipeline(&self.upscale.0);
+            rp.set_pipeline(pipeline);
             rp.set_bind_group(0, &group, &[]);
             rp.draw(0..3, 0..1);
         }

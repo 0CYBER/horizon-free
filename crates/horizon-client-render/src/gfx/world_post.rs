@@ -889,6 +889,10 @@ impl Post {
         }
     }
 
+    pub(super) fn sharpness(&self) -> f32 {
+        self.sharpness
+    }
+
     /// The Upscaling Sharpness setting, 0..=1: rebuilds the sharpen pipeline when it changed.
     pub fn set_sharpness(&mut self, device: &wgpu::Device, sharpness: f32) {
         let sharpness = sharpness.clamp(0.0, 1.0);

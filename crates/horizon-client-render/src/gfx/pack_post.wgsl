@@ -72,6 +72,37 @@ fn fs_copy(v: Full) -> @location(0) vec4<f32> {
     return textureSample(source, linear, v.uv);
 }
 
+@group(0) @binding(3) var<uniform> sharpness: f32;
+
+// A picture smaller than the window, enlarged without `fs_copy`'s blur: each side's four
+// nearest texels, weighted from the bilinear filter (`sharpness` 0) to a cubic one (Keys's, with
+// a = -1.2) that gives a picture two thirds the window's size the edges of one drawn at it (1).
+// The middle two weigh in as one bilinear tap, so 9 taps read all 16 texels.
+@fragment
+fn fs_enlarge(v: Full) -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(source));
+    let at = v.uv * size - 0.5;
+    let f = fract(at);
+    let first = floor(at) + 0.5;
+    let a = 1.2 * sharpness;
+    let before = a * f * (f * (2.0 - f) - 1.0);
+    let after = a * f * f * (f - 1.0);
+    let middle = 1.0 - before - after;
+    let smooth_step = f * f * (3.0 - 2.0 * f);
+    let second = mix(f, smooth_step, sharpness) + a * f * (1.0 - f) * (1.0 - f);
+    let x = vec3<f32>(first.x - 1.0, first.x + second.x / middle.x, first.x + 2.0) / size.x;
+    let y = vec3<f32>(first.y - 1.0, first.y + second.y / middle.y, first.y + 2.0) / size.y;
+    let wx = vec3<f32>(before.x, middle.x, after.x);
+    let wy = vec3<f32>(before.y, middle.y, after.y);
+    var sum = vec4<f32>(0.0);
+    for (var j = 0; j < 3; j++) {
+        for (var i = 0; i < 3; i++) {
+            sum += wx[i] * wy[j] * textureSampleLevel(source, linear, vec2<f32>(x[i], y[j]), 0.0);
+        }
+    }
+    return max(sum, vec4<f32>(0.0));
+}
+
 // One level of a buffer's mip chain from the level above (6.1.7): a box filter, the average
 // of the texels under each destination texel (OpenGL 4.6, 8.14.4, recommends one). Along an
 // even side a texel covers two of the level above; along an odd side of 2d + 1 texels, texel i

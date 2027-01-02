@@ -505,6 +505,7 @@ impl Renderer {
             indices: self.indices.clone(),
             quads: cloud_quads,
         }));
+        post.set_sharpness(&self.queue, self.world_post.sharpness());
         let drawn = post.run_with_mod_geometry(
             (&self.device, &self.queue, encoder),
             (color, depth, view_target),
