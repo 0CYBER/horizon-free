@@ -99,6 +99,39 @@ fn effect_give_applies_to_a_stand_and_counts_it_beside_a_mob() {
     assert!(game.armor_stands[0].has_effect("minecraft:unluck"));
 }
 
+/// `WitherBoss.addEffect` returns false: `/effect give` fails on a wither alone and
+/// counts only the pig beside it.
+#[test]
+#[ignore = "daily"]
+fn effect_give_fails_on_a_wither() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    game.ui.difficulty = 2;
+    summon(&mut game);
+    let (ok, said) = run(
+        &mut game,
+        "summon wither 4.5 100 0.5 {UUID:[I;111,0,0,3],Tags:[\"sfx\"],NoAI:1b}",
+    );
+    assert!(ok, "summon wither: {said}");
+    let (ok, _) = run(
+        &mut game,
+        "effect give 0000006f-0000-0000-0000-000000000003 slowness 30 3",
+    );
+    assert!(!ok, "the wither takes no effect");
+    let (ok, said) = run(
+        &mut game,
+        "effect give @e[type=!armor_stand,tag=sfx] slowness 30 3",
+    );
+    assert!(ok && said.contains("Pig"), "the pig takes it: {said}");
+    let slowed: Vec<_> = game
+        .mobs
+        .iter()
+        .filter(|m| m.has_effect("minecraft:slowness"))
+        .map(|m| m.kind.id.as_str())
+        .collect();
+    assert_eq!(slowed, ["minecraft:pig"]);
+}
+
 /// The saved `burning_time` entry of the summoned stand, if its map has
 /// packed one (`LivingEntity.addAdditionalSaveData`'s `attributes`).
 fn saved_burning_time(game: &Game<'_>) -> Option<horizon_core::nbt::Tag> {

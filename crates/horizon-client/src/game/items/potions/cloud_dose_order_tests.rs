@@ -227,3 +227,35 @@ fn a_lethal_tail_dose_dies_in_the_same_tick() {
         );
     });
 }
+
+/// `WitherBoss.addEffect` refuses every effect, yet `AreaEffectCloud.serverTick` counts the boss
+/// as a victim: Speed never lands and the instant damage heals it, whichever of the two joined first.
+#[test]
+#[ignore = "daily"]
+fn a_cloud_gives_a_wither_only_its_instant_effects() {
+    with_game(|game| {
+        game.ui.difficulty = 2;
+        let wither = "summon minecraft:wither 2.5 100 8.5 {NoAI:1b,Silent:1b,Health:100f}";
+        let late = "summon minecraft:wither 12.5 100 8.5 {NoAI:1b,Silent:1b,Health:100f}";
+        for command in [
+            wither.to_owned(),
+            // Doses in the mob loop, before the wither that joined after it.
+            format!("summon minecraft:area_effect_cloud 12.5 100 8.5 {CLOUD}"),
+            late.to_owned(),
+            // Doses after the loop.
+            format!("summon minecraft:area_effect_cloud 2.5 100 8.5 {CLOUD}"),
+        ] {
+            assert!(game.run_command(&command), "{command}");
+        }
+        for _ in 0..5 {
+            game.tick_world(true).unwrap();
+        }
+        let got: Vec<_> = game
+            .mobs
+            .iter()
+            .map(|m| (m.extra.effects.len(), m.health))
+            .collect();
+        // `HealOrHarmMobEffect`: (int) (0.5 * 4 + 0.5) for an undead mob.
+        assert_eq!(got, [(0, 102.0), (0, 102.0)]);
+    });
+}

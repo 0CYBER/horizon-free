@@ -131,7 +131,9 @@ fn affect_mob(
         _ if horizon_client::brewing::effect(id).is_some_and(|d| d.instant) => (false, None),
         // `LivingEntity.addEffect` refuses what the mob cannot be affected by.
         _ => match mob_effect_id(id) {
-            Some(name) if mob_can_be_affected(tags, &m.kind.id, id) => {
+            Some(name)
+                if !m.refuses_every_effect() && mob_can_be_affected(tags, &m.kind.id, id) =>
+            {
                 let new = !m.has_effect(name);
                 let scaled = horizon_client::effects::scaled_duration(duration, duration_scale);
                 m.add_effect_with(

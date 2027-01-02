@@ -1,0 +1,2 @@
+horizon-client game::commands::world_cmds::stand_effect_tests::effect_give_fails_on_a_wither lib daily resources
+horizon-client game::potions::cloud_dose_order_tests::a_cloud_gives_a_wither_only_its_instant_effects lib daily resources

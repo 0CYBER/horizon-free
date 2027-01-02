@@ -80,7 +80,7 @@ impl EffectsHost for EffectsTargets<'_, '_> {
                     .game
                     .mobs
                     .iter()
-                    .find(|m| m.id == id && !m.removed)
+                    .find(|m| m.id == id && !m.removed && !m.refuses_every_effect())
                     .map(|m| m.kind.id.clone());
                 let name = namespaced(effect_id);
                 if kind.is_none()

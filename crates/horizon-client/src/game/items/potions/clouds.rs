@@ -701,7 +701,8 @@ impl Game<'_> {
                             // cannot be affected by: the borrow ends before
                             // the hook asks, and the mob is found again.
                             let kind = m.kind.id.clone();
-                            if self.can_be_affected(Some(mob as i32), &kind, id)
+                            if !m.refuses_every_effect()
+                                && self.can_be_affected(Some(mob as i32), &kind, id)
                                 && let Some(name) = mob_effect_id(id)
                             {
                                 let Some(m) = self.mobs.iter_mut().find(|m| m.id == mob) else {

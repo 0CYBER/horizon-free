@@ -359,6 +359,10 @@ impl Mob {
         };
         !refused
     }
+    /// `WitherBoss.addEffect` returns false for every effect, whatever `canBeAffected` answers.
+    pub fn refuses_every_effect(&self) -> bool {
+        self.species() == Species::Wither
+    }
     /// `LivingEntity.addEffect` of a whole `MobEffectInstance`, as a potion's contents give it
     /// (drunk, splashed or on a tipped arrow): refused where [`Mob::add_effect`] refuses, else
     /// added with the instance's own ambient, particle and icon flags.
@@ -368,7 +372,7 @@ impl Mob {
         instance: crate::effects::EffectInstance,
     ) -> bool {
         let effect = horizon_client_core::potions::namespaced(effect);
-        if self.species() == Species::Wither || !self.can_be_affected(effect) {
+        if self.refuses_every_effect() || !self.can_be_affected(effect) {
             return false;
         }
         self.add_effect_instance(effect, instance)
@@ -377,8 +381,7 @@ impl Mob {
         let effect = horizon_client_core::potions::namespaced(effect);
         // LivingEntity.addEffect: an effect the mob refuses is never added, so it
         // never joins the list the client draws or an effect tick reads.
-        // WitherBoss.addEffect returns false for every effect.
-        if self.species() == Species::Wither || !self.can_be_affected(effect) {
+        if self.refuses_every_effect() || !self.can_be_affected(effect) {
             return;
         }
         let had = self

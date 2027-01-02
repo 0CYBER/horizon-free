@@ -374,7 +374,7 @@ pub(super) fn apply_entity_write(
             // LivingEntity.addEffect: an effect the mob refuses is never added
             // (the effect ticks don't check the mob again).
             if let Some(id) = mod_api::__private::effect_key_id(effect)
-                && m.species() != Species::Wither
+                && !m.refuses_every_effect()
                 && m.can_be_affected(id)
             {
                 let mut incoming =
