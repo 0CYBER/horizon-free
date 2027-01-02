@@ -408,7 +408,10 @@ impl StructureResources {
                 let mut wet = state.clone();
                 wet.properties.insert("waterlogged".into(), "true".into());
                 // CandleBlock and CampfireBlock.placeLiquid put the flame out.
-                if state.name.ends_with("candle") || state.name.ends_with("campfire") {
+                // A mod's block of that name may have no flame.
+                if (state.name.ends_with("candle") || state.name.ends_with("campfire"))
+                    && wet.properties.contains_key("lit")
+                {
                     wet.properties.insert("lit".into(), "false".into());
                 }
                 if let Some(wet) = registry.id(&wet) {
@@ -535,8 +538,10 @@ mod tests {
             r#"{DataVersion:0,states:[
             {id:"minecraft:candle",properties:{lit:"true",waterlogged:"false"}},
             {id:"minecraft:candle",properties:{lit:"true",waterlogged:"true"}},
-            {id:"minecraft:candle",properties:{lit:"false",waterlogged:"true"}}],
-            defaults:{"minecraft:candle":0}}"#,
+            {id:"minecraft:candle",properties:{lit:"false",waterlogged:"true"}},
+            {id:"mod:candle",properties:{waterlogged:"false"}},
+            {id:"mod:candle",properties:{waterlogged:"true"}}],
+            defaults:{"minecraft:candle":0,"mod:candle":3}}"#,
         )
         .unwrap();
         *tag.get_mut("DataVersion").unwrap() = horizon_core::nbt::Tag::Int(crate::DATA_VERSION);
@@ -549,6 +554,7 @@ mod tests {
             &Default::default(),
         );
         assert_eq!(resources.waterlogged[&BlockStateId(0)], BlockStateId(2));
+        assert_eq!(resources.waterlogged[&BlockStateId(3)], BlockStateId(4));
     }
 
     #[test]
