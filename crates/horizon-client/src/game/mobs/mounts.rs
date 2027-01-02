@@ -241,29 +241,21 @@ impl Game<'_> {
         // attemptToShearEquipment: the first shearable slot in EquipmentSlot
         // order, so horse and nautilus armor (BODY) come off before the saddle.
         let armor = m.extra.body_stack().and_then(|b| {
-            let sound = if b.item.ends_with("_horse_armor") {
-                "minecraft:item.horse_armor.unequip"
-            } else if b.item.ends_with("_nautilus_armor") {
-                "minecraft:item.armor.unequip_nautilus"
-            } else {
-                return None;
-            };
+            let sound = horizon_client::item_sync::sheared_from(b, "body")?;
             (!self.kept_on(b)).then_some((horizon_items::equipment::BODY, sound))
         });
         let (slot, sound) = match armor {
             Some(found) => found,
             None => {
                 let saddle = m.saddle_item()?;
-                if &*saddle.item != "minecraft:saddle" || self.kept_on(&saddle) {
+                let sound = horizon_client::item_sync::sheared_from(&saddle, "saddle")?;
+                if self.kept_on(&saddle) {
                     return None;
                 }
-                (
-                    horizon_items::equipment::SADDLE,
-                    "minecraft:item.saddle.unequip",
-                )
+                (horizon_items::equipment::SADDLE, sound)
             }
         };
-        self.shear_equipment(index, slot, sound);
+        self.shear_equipment(index, slot, sound.as_deref());
         Some(true)
     }
     /// `EnchantmentHelper.has(stack, PREVENT_ARMOR_CHANGE)` for a survival
@@ -279,7 +271,7 @@ impl Game<'_> {
     /// the shears take a point of damage, the slot empties, `GameEvent.SHEAR`
     /// fires, the item drops at the mob's average passenger attachment
     /// (unturned) and `player_sheared_equipment` triggers.
-    pub(super) fn shear_equipment(&mut self, index: usize, slot: usize, sound: &str) {
+    pub(super) fn shear_equipment(&mut self, index: usize, slot: usize, sound: Option<&str>) {
         let m = &self.mobs[index];
         let (id, silent, at, source) = (m.id, m.silent, m.position, m.sound_source());
         let offset = horizon_client::mobs::riders::average_attachment(m);
@@ -316,7 +308,7 @@ impl Game<'_> {
             }
         }
         // Entity.playSound: on the mob's own source, nothing from a silent mob.
-        if !silent {
+        if !silent && let Some(sound) = sound {
             self.audio
                 .play_on(source.index(), sound, Some([at.x, at.y, at.z]), 1.0, 1.0);
         }

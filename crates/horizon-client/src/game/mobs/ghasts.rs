@@ -289,13 +289,10 @@ impl Game<'_> {
             && !sneaking
             && self.mount_passenger_count(m.id) == 0
             && let Some(harness) = m.extra.body_stack()
+            && let Some(sound) = horizon_client::item_sync::sheared_from(harness, "body")
             && !self.kept_on(harness)
         {
-            self.shear_equipment(
-                index,
-                horizon_items::equipment::BODY,
-                "minecraft:entity.happy_ghast.unequip",
-            );
+            self.shear_equipment(index, horizon_items::equipment::BODY, sound.as_deref());
             return true;
         }
         if harnessed && !sneaking {

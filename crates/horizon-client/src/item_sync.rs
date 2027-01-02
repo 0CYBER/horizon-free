@@ -407,6 +407,43 @@ pub fn equip_on_interact(stack: &ItemStack, items: &crate::items::Items) -> bool
     items.get(&stack.item).is_some_and(|i| i.equip_on_interact)
 }
 
+/// `Equippable.canBeSheared` of `stack` worn in `slot`, as `Mob.attemptToShearEquipment` asks it:
+/// its `shearingSound` when shears take it off, else `None`.
+pub fn sheared_from(stack: &ItemStack, slot: &str) -> Option<Option<String>> {
+    let data = stack.data();
+    if data.is_some_and(|d| d.other("!minecraft:equippable").is_some()) {
+        return None;
+    }
+    if let Some(tag) = data.and_then(|d| d.other("minecraft:equippable")) {
+        let on = tag
+            .get("can_be_sheared")
+            .and_then(crate::item_data::component_bool)
+            .unwrap_or(false);
+        let here = matches!(tag.get("slot"), Some(Tag::String(s)) if s.to_string_lossy() == slot);
+        let sound = tag.get("shearing_sound").and_then(|sound| {
+            match sound.get("sound_id").unwrap_or(sound) {
+                Tag::String(id) => Some(id.to_string_lossy()),
+                _ => None,
+            }
+        });
+        return (on && here).then_some(sound);
+    }
+    // shortcut: the items' own fields by name, until the item table carries them.
+    let item = &*stack.item;
+    let sound = match slot {
+        "saddle" if item == "minecraft:saddle" => "minecraft:item.saddle.unequip",
+        "body" if item.ends_with("_horse_armor") => "minecraft:item.horse_armor.unequip",
+        "body" if item.ends_with("_nautilus_armor") => "minecraft:item.armor.unequip_nautilus",
+        "body" if item == "minecraft:wolf_armor" => "minecraft:item.armor.unequip_wolf",
+        "body" if item.starts_with("minecraft:") && item.ends_with("_carpet") => {
+            "minecraft:item.llama_carpet.unequip"
+        }
+        "body" if item.ends_with("_harness") => "minecraft:entity.happy_ghast.unequip",
+        _ => return None,
+    };
+    Some(Some(sound.into()))
+}
+
 /// `Equippable.damageOnHurt`: a present component's field (default true),
 /// a removed component false, else the item's prototype.
 pub fn damage_on_hurt(stack: &ItemStack, default: bool) -> bool {

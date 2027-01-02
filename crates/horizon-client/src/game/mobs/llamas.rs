@@ -128,15 +128,10 @@ impl Game<'_> {
             && !vehicle
             && !sneaking
             && let Some(carpet) = m.extra.body_stack()
-            && carpet.item.starts_with("minecraft:")
-            && carpet.item.ends_with("_carpet")
+            && let Some(sound) = horizon_client::item_sync::sheared_from(carpet, "body")
             && !self.kept_on(carpet)
         {
-            self.shear_equipment(
-                index,
-                horizon_items::equipment::BODY,
-                "minecraft:item.llama_carpet.unequip",
-            );
+            self.shear_equipment(index, horizon_items::equipment::BODY, sound.as_deref());
             return true;
         }
         let open_inventory = !baby && tamed && sneaking;

@@ -279,6 +279,13 @@ impl Game<'_> {
         });
         let cookie_attack = (species == Species::Parrot && parrot_poisonous)
             .then(|| self.attack_of_who(Some(horizon_client::mobs::Who::Player)));
+        // Entity.interact, Mob.attemptToShearEquipment: whether shears take its body item off.
+        let body_shears_off = self.mobs[index]
+            .extra
+            .body_stack()
+            .filter(|_| remove_armor)
+            .filter(|b| !self.kept_on(b))
+            .and_then(|b| horizon_client::item_sync::sheared_from(b, "body"));
         let m = &mut self.mobs[index];
         if !m.alive() {
             return Ok(false);
@@ -409,16 +416,15 @@ impl Game<'_> {
             }
             // Entity.interact: shears take a tamed wolf's armor off for its owner.
             Species::Wolf
-                if remove_armor
-                    && m.extra.tame
+                if m.extra.tame
                     && m.extra.owner == Some(acting)
-                    && m.extra.body_id().is_some()
+                    && body_shears_off.is_some()
                     && !sneaking =>
             {
                 self.shear_equipment(
                     index,
                     horizon_items::equipment::BODY,
-                    "minecraft:item.armor.unequip_wolf",
+                    body_shears_off.as_ref().and_then(|s| s.as_deref()),
                 );
             }
             // Wolf.mobInteract: heal, dye the collar or sit/stand when tame;

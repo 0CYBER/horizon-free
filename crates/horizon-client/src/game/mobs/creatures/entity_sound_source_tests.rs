@@ -151,12 +151,67 @@ fn a_sheared_saddle_is_heard_on_the_mobs_source() {
         game.shear_equipment(
             index,
             horizon_items::equipment::SADDLE,
-            "minecraft:item.saddle.unequip",
+            Some("minecraft:item.saddle.unequip"),
         );
         assert_eq!(
             heard(game, "minecraft:item.saddle.unequip"),
             [(NEUTRAL, [2.5, 64.0, 2.5])]
         );
+    });
+}
+
+/// `Mob.attemptToShearEquipment`: shears take off what the worn stack's `equippable` says, and
+/// leave a saddle or wolf armor without the component on.
+#[test]
+#[ignore = "daily"]
+fn shears_take_off_what_the_component_says() {
+    use horizon_core::nbt::Tag;
+    fixture(|game| {
+        let mut id = 7;
+        for (kind, slot, plain) in [
+            ("minecraft:pig", "saddle", "minecraft:saddle"),
+            ("minecraft:llama", "body", "minecraft:white_carpet"),
+            ("minecraft:wolf", "body", "minecraft:wolf_armor"),
+            ("minecraft:happy_ghast", "body", "minecraft:white_harness"),
+        ] {
+            let mut bare = ItemStack::new(plain, 1);
+            bare.data_mut().set_other(
+                "!minecraft:equippable",
+                Some(Tag::compound(Vec::<(&str, Tag)>::new())),
+            );
+            let mut stick = ItemStack::new("minecraft:stick", 1);
+            stick.data_mut().set_other(
+                "minecraft:equippable",
+                Some(Tag::compound([
+                    ("slot", Tag::String(slot.into())),
+                    ("can_be_sheared", Tag::Byte(1)),
+                ])),
+            );
+            for (worn, comes_off) in [
+                (ItemStack::new(plain, 1), true),
+                (bare, false),
+                (stick, true),
+            ] {
+                id += 1;
+                let index = spawn(game, kind, id);
+                let owner = game.acting_player_uuid();
+                game.mobs[index].extra.tame = true;
+                game.mobs[index].extra.owner = Some(owner);
+                let name = worn.item.clone();
+                if slot == "saddle" {
+                    game.mobs[index].set_saddle(Some(worn));
+                } else {
+                    game.mobs[index].extra.set_body_stack(Some(worn));
+                }
+                game.inventory[0] = Some(ItemStack::new("minecraft:shears", 1));
+                let _ = game.interact_mob(target(id)).unwrap();
+                let m = &game.mobs[index];
+                let on = m.extra.saddled() || m.extra.body_id().is_some();
+                assert_eq!(!on, comes_off, "{kind} {name} by {slot}");
+                game.riding = None;
+                game.mobs.clear();
+            }
+        }
     });
 }
 
@@ -217,7 +272,7 @@ fn a_mod_may_take_the_mob_away_during_a_click() {
             game.shear_equipment(
                 index,
                 horizon_items::equipment::SADDLE,
-                "minecraft:item.saddle.unequip",
+                Some("minecraft:item.saddle.unequip"),
             );
             assert!(game.mobs.is_empty(), "the mod took the pig");
             assert_eq!(
