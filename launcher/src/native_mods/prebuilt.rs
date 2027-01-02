@@ -929,7 +929,7 @@ pub(super) fn compile(
     }
     // Every route's outputs are kept per SDK build (its files, the toolchain and the launcher's
     // settings): a library reused across builds was always compiled from the same SDK inputs.
-    let key = kept_build(rust, package)?;
+    let key = kept_build(rust, package, route)?;
     if route == Route::Api {
         let out = &builds.join(format!("api-{key}"));
         let built = super::api_route::compile(
@@ -1434,27 +1434,28 @@ pub fn compiling(id: &str) -> String {
 /// Play builds anew, and a mod those rules left out gets its chance.
 pub(crate) const RULES: u32 = 6;
 
-/// The folder a registry build's cargo output is kept in, under `native/prebuilt-build`: one per
-/// game build, Rust toolchain and launcher settings ([`RULES`]). Inside one, cargo's
-/// own fingerprints decide what to rebuild.
-fn kept_build(rust: &Toolchain, package: &Package) -> Result<String, String> {
+/// The key for a route's retained output under `native/prebuilt-build`: the game build, Rust
+/// toolchain, launcher settings ([`RULES`]) and the slices that route uses. Inside one, cargo
+/// or the direct library fingerprints decide what to rebuild.
+fn kept_build(rust: &Toolchain, package: &Package, route: Route) -> Result<String, String> {
     let sdk = identity(&package.runtime)?;
     let mut hasher = Sha256::new();
     hasher.update(RULES.to_le_bytes());
     hasher.update(rust_toolchain::VERSION.as_bytes());
     hasher.update(rust.host.target.as_bytes());
-    // The package's files reach rustc and the linker through the compiler plan, which cargo
-    // doesn't fingerprint: a package any of whose files differ is another key. Each file is known
+    // The selected slices reach rustc and the linker through the compiler plan, which cargo
+    // doesn't fingerprint: a change to any of their files is another key. Each file is known
     // by its slice, path, length and modified time, read from the slices themselves (the whole
     // game they are linked into is laid out again every build): a downloaded package was checked
     // against its release's sums when it was unpacked, and a rebuilt local SDK writes its files
-    // anew.
+    // anew. The API compiler only searches runtime and api; downloading engine for another
+    // instance must not invalidate its otherwise unchanged libraries.
     let mut files = Vec::new();
-    for (name, slice) in [
-        ("runtime", &package.runtime),
-        ("api", &package.api),
-        ("engine", &package.engine),
-    ] {
+    let engine = (route != Route::Api).then_some(("engine", &package.engine));
+    for (name, slice) in [("runtime", &package.runtime), ("api", &package.api)]
+        .into_iter()
+        .chain(engine)
+    {
         sdk_files(slice, Path::new(name), &mut files).map_err(|e| e.to_string())?;
     }
     files.sort();

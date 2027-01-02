@@ -1,4 +1,69 @@
 #[test]
+fn api_build_key_ignores_only_the_unused_engine_slice() {
+    let dir = tempfile::tempdir().unwrap();
+    let package = Package::at(dir.path());
+    for slice in [&package.runtime, &package.api] {
+        fs::create_dir_all(slice).unwrap();
+        fs::write(slice.join("fixture"), b"original").unwrap();
+    }
+    fs::write(
+        package.runtime.join(IDENTITY),
+        serde_json::json!({
+            "package_format": horizon_platform::mod_package::sdk::PACKAGE_FORMAT,
+            "commit": "abc123", "rustc": "", "target": "", "side": "client",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let rust = Toolchain {
+        dir: dir.path().to_owned(),
+        host: &rust_toolchain::hosts()[0],
+    };
+    let keys = || {
+        [Route::Api, Route::Engine, Route::Registry]
+            .map(|route| kept_build(&rust, &package, route).unwrap())
+    };
+    let before = keys();
+    // A different instance downloads the engine slice for the same SDK.
+    fs::create_dir(&package.engine).unwrap();
+    let engine = package.engine.join("fixture");
+    fs::write(&engine, b"original").unwrap();
+    let added = keys();
+    assert_eq!(added[0], before[0]);
+    assert_ne!(added[1], before[1]);
+    assert_ne!(added[2], before[2]);
+
+    // Refreshing the engine slice must keep invalidating the routes that actually use it.
+    fs::write(&engine, b"different length").unwrap();
+    let updated = keys();
+    assert_eq!(updated[0], added[0]);
+    assert_ne!(updated[1], added[1]);
+    assert_ne!(updated[2], added[2]);
+
+    // All three compilers depend on the runtime and api slices.
+    let mut previous = updated;
+    for slice in [&package.runtime, &package.api] {
+        fs::write(slice.join("fixture"), b"different length").unwrap();
+        let changed = keys();
+        for (old, new) in previous.iter().zip(&changed) {
+            assert_ne!(old, new);
+        }
+        previous = changed;
+    }
+
+    // An unreadable, unused engine slice must not prevent API-only builds. A regular file
+    // at the slice's path produces a read_dir error on all hosts, without relying on permissions.
+    fs::rename(&package.engine, dir.path().join("old-engine")).unwrap();
+    fs::write(&package.engine, b"not a directory").unwrap();
+    assert_eq!(
+        kept_build(&rust, &package, Route::Api).unwrap(),
+        previous[0]
+    );
+    assert!(kept_build(&rust, &package, Route::Engine).is_err());
+    assert!(kept_build(&rust, &package, Route::Registry).is_err());
+}
+
+#[test]
 fn a_warm_build_embeds_only_current_staged_files() {
     use crate::native_mods::{self, tests::write_bundle};
     use sha2::{Digest, Sha256};
