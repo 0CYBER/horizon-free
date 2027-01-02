@@ -250,13 +250,28 @@ impl DataStore {
             let mut seen = std::collections::BTreeSet::new();
             let builtin = pack.id == "vanilla";
             // `list_kinds` walks them in name order.
-            let mut load_kinds: Vec<&str> = CONTENT_KINDS
-                .iter()
-                .copied()
-                .chain(MOB_VARIANT_KINDS)
-                .chain(["function", "slot_source", "tags"])
-                .chain(WORLDGEN_KINDS)
-                .collect();
+            // When the built-in pack is loaded with no lower pack files to
+            // shadow (`s.files.is_empty()`), the content-id branch below is
+            // never entered, so only command/predicate/slot-source kinds are
+            // needed.
+            let mut load_kinds: Vec<&str> = if builtin && s.files.is_empty() {
+                vec![
+                    "function",
+                    "item_modifier",
+                    "predicate",
+                    "slot_source",
+                    "tags/function",
+                    "tags/slot_source",
+                ]
+            } else {
+                CONTENT_KINDS
+                    .iter()
+                    .copied()
+                    .chain(MOB_VARIANT_KINDS)
+                    .chain(["function", "slot_source", "tags"])
+                    .chain(WORLDGEN_KINDS)
+                    .collect()
+            };
             load_kinds.sort_unstable();
             for f in pack.list_kinds(&load_kinds) {
                 if !seen.insert(f.clone()) {

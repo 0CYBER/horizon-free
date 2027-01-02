@@ -112,7 +112,15 @@ pub(super) fn network_recipes(
         overlay.files.len(),
         overlay_is_inert(overlay)
     );
-    let built = network_recipes_built(resources, overlay, defaults, sources, damage)?;
+    let built = network_recipes_built(
+        resources,
+        overlay,
+        defaults,
+        sources,
+        damage,
+        memo_key
+            .filter(|_| mod_api::__private::parts_installation::recipe_serializers().is_empty()),
+    )?;
     if let Some(key) = memo_key {
         *MEMO.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, built.clone()));
     }
@@ -174,6 +182,7 @@ fn network_recipes_built(
     defaults: &ItemDefaults,
     sources: &ResolvedSources,
     damage: horizon_client_core::registries::RegistryIds,
+    precomputed_key: Option<[u8; 32]>,
 ) -> crate::Result<NetworkRecipes> {
     use crate::spans::startup;
     let build =
@@ -182,6 +191,9 @@ fn network_recipes_built(
         return build(damage);
     };
     let key_of = |damage: &horizon_client_core::registries::RegistryIds| {
+        if let Some(key) = precomputed_key {
+            return Some(key);
+        }
         startup::time("sync.network_recipes.key", || {
             key(resources, overlay, defaults, sources, damage)
         })
@@ -291,14 +303,15 @@ fn key_with(
         h.str(flag);
     }
     mark(&h, "features");
-    h.str("packs");
-    if in_memory {
+    // Both caches must key the same effective inputs before sharing a digest.
+    h.str("packs-v2");
+    {
         // Filters hide the resource root's files from the copy while `files` may be equal.
         let mut hidden = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hash::hash(overlay.hidden, &mut hidden);
         h.0.update(std::hash::Hasher::finish(&hidden).to_le_bytes());
     }
-    if in_memory && overlay_is_inert(overlay) {
+    if overlay_is_inert(overlay) {
         h.str("inert");
     } else {
         h.len(overlay.files.len());
@@ -608,6 +621,27 @@ mod tests {
         let quiet = vec![mod_api::ModEntry::new("quiet", Box::new(Quiet))];
         mod_platform::testing::with_mods(quiet.into(), || assert!(keyed()));
         mod_platform::testing::with_recipe_types(&["test:kind"], || assert!(!keyed()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn changing_only_the_pack_filter_invalidates_the_disk_snapshot() {
+        let root = std::env::temp_dir().join(format!("horizon-filter-key-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("items.json"), "{}").unwrap();
+        let defaults = horizon_world::item_defaults::read(&root).unwrap();
+        let sources = ResolvedSources::default();
+        let digest = |path: &str| {
+            let meta = serde_json::json!({"filter": {"block": [{"path": path}]}});
+            let filters =
+                [horizon_world::pack_filter::PackFilter::from_meta("demo", &meta).unwrap()];
+            let overlay = PackOverlay {
+                hidden: &filters,
+                ..PackOverlay::NONE
+            };
+            key(&root, &overlay, &defaults, &sources, &Default::default()).unwrap()
+        };
+        assert_ne!(digest("recipe/stick"), digest("recipe/torch"));
         let _ = fs::remove_dir_all(&root);
     }
 
