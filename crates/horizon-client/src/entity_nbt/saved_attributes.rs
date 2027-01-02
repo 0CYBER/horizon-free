@@ -1,7 +1,53 @@
 //! The saved permanent attribute modifiers a mob loads (`LivingEntity.readAdditionalSaveData`).
 
-use super::{Mob, Tag, float, text};
+use super::{Mob, Tag, float, string, text};
 use crate::mobs::finalize::Attr;
+use std::borrow::Cow;
+
+/// The id of an `attributes` entry or modifier in full, when it is not written that way.
+fn full_id(entry: &Tag) -> Option<Tag> {
+    let id = text(entry.get("id"))?;
+    let full = horizon_world::datafix::dynamic::namespaced(&id);
+    (full != id).then(|| string(&full))
+}
+
+fn name_id(entry: &mut Tag) {
+    if let Some(id) = full_id(entry)
+        && let Tag::Compound(fields) = entry
+    {
+        fields.insert("id".into(), id);
+    }
+}
+
+/// `Identifier.parse`: an attribute or modifier id without a namespace is a `minecraft` one.
+pub fn name_attribute_ids(tag: &mut Tag) {
+    let Some(Tag::List(entries)) = tag.get_mut("attributes") else {
+        return;
+    };
+    for entry in entries {
+        name_id(entry);
+        if let Some(Tag::List(modifiers)) = entry.get_mut("modifiers") {
+            modifiers.iter_mut().for_each(name_id);
+        }
+    }
+}
+
+/// `tag` as [`name_attribute_ids`] leaves it, copied only when an id needs its namespace.
+pub fn with_attribute_ids(tag: &Tag) -> Cow<'_, Tag> {
+    let short = |entry: &Tag| {
+        full_id(entry).is_some()
+            || matches!(entry.get("modifiers"), Some(Tag::List(modifiers))
+                if modifiers.iter().any(|modifier| full_id(modifier).is_some()))
+    };
+    match tag.get("attributes") {
+        Some(Tag::List(entries)) if entries.iter().any(short) => {
+            let mut tag = tag.clone();
+            name_attribute_ids(&mut tag);
+            Cow::Owned(tag)
+        }
+        _ => Cow::Borrowed(tag),
+    }
+}
 
 /// The save keeps the entry the mob was loaded with, so its modifier list is
 /// stale where the mob holds none now (a saved `minecraft:baby` that `setBaby`
@@ -54,12 +100,6 @@ pub(super) fn read_attribute_modifiers(m: &mut Mob, tag: &Tag) {
                 Some("add_multiplied_base") => Op::AddMultipliedBase,
                 Some("add_multiplied_total") => Op::AddMultipliedTotal,
                 _ => continue,
-            };
-            // An Identifier without a namespace is `minecraft:`.
-            let id = if id.contains(':') {
-                id
-            } else {
-                format!("minecraft:{id}")
             };
             apply_modifier(m, attr, id, amount, op);
         }
@@ -169,6 +209,28 @@ mod saved_attribute_modifier_tests {
         );
         let tag = horizon_core::nbt::parse_snbt(&snbt).unwrap().0;
         mob_from_nbt(&tag, &types(), 1, None).unwrap()
+    }
+    #[test]
+    fn attribute_ids_without_a_namespace_are_minecraft_ones() {
+        for namespace in ["", ":", "minecraft:"] {
+            let attributes = format!(
+                r#"[{{id:"{namespace}max_health",base:40d}},{{id:"{namespace}attack_damage",base:4d,
+                modifiers:[{{id:"{namespace}foo",amount:8d,operation:"add_value"}}]}}]"#
+            );
+            let m = load(&attributes, "Health:40f,");
+            assert_eq!(m.health, 40.0, "{namespace:?}");
+            assert_eq!(finalize::value(&m, Attr::AttackDamage), 12.0);
+            assert_eq!(
+                finalize::modifier_amount(&m, Attr::AttackDamage, "minecraft:foo"),
+                Some(8.0)
+            );
+            let stand = format!(
+                r#"{{Pos:[0.5d,64d,0.5d],attributes:[{{id:"{namespace}scale",base:2d}}]}}"#
+            );
+            let stand = horizon_core::nbt::parse_snbt(&stand).unwrap().0;
+            let stand = armor_stand_from_nbt(&stand, 1).unwrap();
+            assert!(stand.live.has_instance("minecraft:scale"), "{namespace:?}");
+        }
     }
     /// #13783: `LivingEntity.onEffectAdded` stores an effect's modifier, a loaded
     /// `active_effects` adds none, and the instance stays after the effect. The numbers

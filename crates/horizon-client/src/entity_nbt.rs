@@ -38,7 +38,10 @@ pub use record::{
 };
 pub use refs::who_by_uuid;
 pub(crate) use saved_attributes::mark_legacy_absorption;
-pub use saved_attributes::{EFFECTS_WITHOUT_MODIFIERS, mark_effects_without_modifiers};
+pub use saved_attributes::{
+    EFFECTS_WITHOUT_MODIFIERS, mark_effects_without_modifiers, name_attribute_ids,
+    with_attribute_ids,
+};
 
 use {
     horizon_core::nbt::{Compound, JavaString, Tag},

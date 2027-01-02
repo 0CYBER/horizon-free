@@ -239,7 +239,9 @@ fn apply_list<'a>(
     entries: impl Iterator<Item = (&'a Tag, BaseSource)>,
 ) -> Result<()> {
     for (entry, source) in entries {
-        let Some(key) = text(entry.get("id")).and_then(|id| attributes.key(&id)) else {
+        let Some(key) = text(entry.get("id"))
+            .and_then(|id| attributes.key(&horizon_core::identifier::full(&id)))
+        else {
             continue;
         };
         let modifiers = saved_modifiers(entry);
@@ -503,8 +505,12 @@ impl LivingAttributes {
     /// One saved instance per id, including when a load applied several
     /// entries for that attribute. The next lazy rebuild takes the merged one.
     pub(crate) fn remember_instance(&mut self, name: &str, value: &Instance) {
+        self.remember(name, packed_entry(name, value, true));
+    }
+
+    fn remember(&mut self, name: &str, entry: Entry) {
         let mut saved = self.saved.take().map(Vec::from).unwrap_or_default();
-        let mut replacement = Some(packed_entry(name, value, true));
+        let mut replacement = Some(entry);
         saved.retain_mut(|entry| {
             if text(entry.get("id")).as_deref() != Some(name) {
                 return true;
@@ -641,12 +647,7 @@ impl LivingAttributes {
         let out = map.edit(&handle, edit).ok()?;
         if persist {
             let entry = packed_entry(name, map.instance(&handle).ok()?, true);
-            let mut saved = self.saved.take().map(Vec::from).unwrap_or_default();
-            match saved.iter_mut().find(|e| e.named(name)) {
-                Some(t) => *t = entry,
-                None => saved.push(entry),
-            }
-            self.saved = Some(saved.into_boxed_slice());
+            self.remember(name, entry);
         }
         Some(out)
     }
@@ -912,10 +913,15 @@ impl LivingAttributes {
     pub fn save_into(&self, list: &mut Vec<Tag>) {
         let mut put = |entry: Tag| {
             let id = text(entry.get("id"));
-            match list.iter_mut().find(|t| text(t.get("id")) == id) {
-                Some(t) => *t = entry,
-                None => list.push(entry),
-            }
+            let mut entry = Some(entry);
+            // A load applies the last entry of an id, so a loaded duplicate cannot stay.
+            list.retain_mut(|t| {
+                if text(t.get("id")) != id {
+                    return true;
+                }
+                entry.take().map(|entry| *t = entry).is_some()
+            });
+            list.extend(entry);
         };
         for entry in self.saved.iter().flat_map(|s| s.iter()) {
             put(entry.tag.clone());
@@ -1031,6 +1037,19 @@ mod tests {
         assert_eq!(read(&live), Some(32.0));
         live.invalidate();
         assert_eq!(read(&live), Some(32.0));
+    }
+
+    #[test]
+    fn a_player_reads_attribute_ids_without_a_namespace() {
+        for id in ["scale", ":scale", "minecraft:scale"] {
+            let mut live = player("minecraft:scale", 100.0);
+            let saved = Tag::List(vec![Tag::compound([
+                ("id", string(id)),
+                ("base", Tag::Double(2f64.to_bits())),
+            ])]);
+            apply_saved(&mut live, Some(&saved)).unwrap();
+            assert_eq!(live.computed_value_of("minecraft:scale").unwrap(), 2.0);
+        }
     }
 
     /// arismoko/horizon#3728: with a mod's widened bounds, a base past vanilla's survives a

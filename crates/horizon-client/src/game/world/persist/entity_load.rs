@@ -414,7 +414,9 @@ impl Game<'_> {
 
     /// [`Self::normalize_loaded_mob_tags`] for every kind that keeps `Tags`, not
     /// only a mob: the same `Entity.load` set for a retained raw compound.
+    /// The compound's attribute ids are in full too, as the live attributes name them.
     pub(in crate::game) fn normalize_loaded_tags(tag: &mut Tag) {
+        entity_nbt::name_attribute_ids(tag);
         let Tag::Compound(raw) = tag else {
             return;
         };

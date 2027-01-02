@@ -21,7 +21,8 @@ ENTITIES = [
 FLAGS = '{type:"minecraft:entity_properties",entity:"this",predicate:{"minecraft:flags":{%s:true}}}'
 LIVING = ('cow', 'armor_stand', 'zombie', 'wolf')
 # Asked only of these: Horizon answers them differently for any other entity, one that did not leave included.
-LIVING_ASKS = ('baby', 'is_baby', 'hurt', 'health', 'health_lost', 'healed', 'small')
+LIVING_ASKS = ('baby', 'is_baby', 'hurt', 'health', 'health_lost', 'healed', 'small', 'scale', 'scaled', 'scale_listed', 'scale_bare',
+               'scale_set', 'scale_changed', 'scale_saved')
 # What runs as the entity after it left. Each result goes to a score of its own.
 AFTER = {
     'set': f'scoreboard players set @s {SPACE} 7',
@@ -109,6 +110,13 @@ AFTER = {
     'cleared': f'execute unless entity @s[tag={SPACE}_late]',
     'leave': 'team leave @s',
     'rejoin': f'team join {SPACE} @s',
+    'scale': 'data merge entity @s {attributes:[{id:"scale",base:2d}]}',
+    'scaled': 'attribute @s scale get 10',
+    'scale_listed': 'execute if data entity @s attributes[{id:"minecraft:scale",base:2d}]',
+    'scale_bare': 'execute if data entity @s attributes[{id:"scale"}]',
+    'scale_set': 'attribute @s scale base set 3',
+    'scale_changed': 'data merge entity @s {Glowing:0b}',
+    'scale_saved': 'execute if data entity @s attributes[{id:"minecraft:scale",base:3d}]',
     'kill': 'kill @s',
     'alive': f'execute if entity @e[tag={SPACE}]',
 }

@@ -512,6 +512,7 @@ pub(super) fn mob_from_nbt_at(
     load: mob_load::Load<'_>,
 ) -> Option<Mob> {
     let kind = types.get(&self::kind(tag)?)?.clone();
+    let tag = &*with_attribute_ids(tag);
     let [yaw, pitch] = loaded_rotation(tag);
     let mut m = if matches!(load, mob_load::Load::Remote) {
         Mob::remote_with_random(id, kind, position, yaw, random)

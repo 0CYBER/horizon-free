@@ -333,6 +333,7 @@ pub(super) fn normalize_pitch(pitch: f32) -> f32 {
 }
 
 pub fn armor_stand_from_nbt(tag: &Tag, id: u32) -> Option<ArmorStand> {
+    let tag = &*with_attribute_ids(tag);
     let rot = rotation(tag);
     let mut a = ArmorStand::new(id, position(tag)?, rot[0]);
     // Entity.load sets yaw/head yaw from Rotation without writing yBodyRot,
