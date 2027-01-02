@@ -239,19 +239,9 @@ impl Game<'_> {
         self.drink(slot, stack);
         true
     }
-    /// `Consumable.onConsume` of the potion or ominous bottle `stack` in `slot`.
-    pub(super) fn drink(&mut self, slot: usize, stack: &ItemStack) {
-        // Consumable.onConsume: the used statistic and the consume_item
-        // trigger, with the stack as drunk (before it shrinks).
-        self.award_stat("used", &stack.item, 1);
-        self.trigger_item("minecraft:consume_item", stack);
-        self.post_entity_event("minecraft:drink", horizon_client::mobs::Who::Player);
-        if &*stack.item == "minecraft:ominous_bottle" {
-            self.drink_ominous_bottle(slot, stack);
-            return;
-        }
-        // PotionContents.onConsume: the potion's and the custom effects, at the
-        // stack's POTION_DURATION_SCALE, each with its own flags.
+    /// `PotionContents.onConsume`: the potion's and the custom effects, at the
+    /// stack's POTION_DURATION_SCALE, each with its own flags.
+    pub(in crate::game) fn apply_potion_contents(&mut self, stack: &ItemStack) {
         let (lasting, now) = PlayerEffects::contents_effects(
             brewing::contents_instances(stack),
             stack.potion_duration_scale(),
@@ -262,6 +252,23 @@ impl Game<'_> {
         for a in now {
             self.apply_effect_action(a);
         }
+    }
+    /// `Consumable.onConsume` of the potion or ominous bottle `stack` in `slot`.
+    pub(super) fn drink(&mut self, slot: usize, stack: &ItemStack) {
+        // Consumable.onConsume: the used statistic and the consume_item
+        // trigger, with the stack as drunk (before it shrinks).
+        self.award_stat("used", &stack.item, 1);
+        self.trigger_item("minecraft:consume_item", stack);
+        self.post_entity_event("minecraft:drink", horizon_client::mobs::Who::Player);
+        self.apply_consumed_effects(stack);
+        // Consumable.onConsume: the stack's own effects, on the logical server.
+        if self.is_logical_server()
+            && let Some(consumable) = self.consumable(stack)
+        {
+            for effect in &consumable.effects {
+                self.apply_consume_effect(stack, effect, None);
+            }
+        }
         if !self.creative {
             if let Some(s) = self.stack_in_mut(slot).as_mut() {
                 s.count -= 1;
@@ -269,11 +276,15 @@ impl Game<'_> {
                     *self.stack_in_mut(slot) = None;
                 }
             }
-            let bottle = ItemStack::new("minecraft:glass_bottle", 1);
+            let bottle =
+                (&*stack.item == "minecraft:potion").then(|| "minecraft:glass_bottle".into());
+            let Some(left) = horizon_client::item_sync::use_remainder(stack, bottle) else {
+                return;
+            };
             if self.stack_in(slot).is_none() {
-                *self.stack_in_mut(slot) = Some(bottle);
+                *self.stack_in_mut(slot) = Some(left);
             } else {
-                self.add_or_drop(bottle);
+                self.add_or_drop(left);
             }
         }
     }

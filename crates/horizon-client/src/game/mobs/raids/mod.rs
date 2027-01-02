@@ -1695,40 +1695,6 @@ impl Game<'_> {
     ) -> Option<[f64; 3]> {
         horizon_gameplay::village_siege::find_spawn_pos(self, centers, spot)
     }
-    /// A raider's ominous banner (drop chance 2.0: always dropped) and a
-    /// patrol captain's ominous bottle (`entities/pillager`).
-    /// `OminousBottleAmplifier.onConsume`: Bad Omen for 100 minutes at the
-    /// bottle's amplifier, then the dispose sound; the bottle is used up.
-    pub(super) fn drink_ominous_bottle(
-        &mut self,
-        slot: usize,
-        stack: &horizon_client::items::ItemStack,
-    ) {
-        let amplifier = stack.data().and_then(|d| d.ominous_amplifier).unwrap_or(0);
-        let mut effect =
-            horizon_client::effects::EffectInstance::new("bad_omen", 120_000, i32::from(amplifier));
-        effect.visible = false;
-        let new = self.potions.effects.get("bad_omen").is_none();
-        self.potions.effects.add(effect);
-        let eye = self.eye_position().unwrap_or_default();
-        // MobEffect.onEffectAdded: Bad Omen's sound when it is new, at the
-        // player's feet.
-        if new && let Some(p) = self.player.as_ref() {
-            let at = [p.position.x, p.position.y, p.position.z];
-            self.audio
-                .play("minecraft:event.mob_effect.bad_omen", Some(at), 1.0, 1.0);
-        }
-        self.audio
-            .play("minecraft:item.ominous_bottle.dispose", Some(eye), 1.0, 1.0);
-        if !self.creative
-            && let Some(s) = self.stack_in_mut(slot).as_mut()
-        {
-            s.count -= 1;
-            if s.count == 0 {
-                *self.stack_in_mut(slot) = None;
-            }
-        }
-    }
 }
 
 /// Which part of `PatrolSpawner.tick` a pass runs.

@@ -1,0 +1,2 @@
+horizon-client game::potions::potion_contents_tests::any_consumed_item_gives_its_potion_and_bad_omen lib daily resources
+horizon-client game::potions::potion_contents_tests::a_drunk_potion_leaves_its_own_remainder lib daily resources
