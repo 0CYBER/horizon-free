@@ -385,9 +385,10 @@ fn resolve_pending_leash(
     }
 }
 
-/// Write a mob's `leash` NBT entry into `tag`.
+/// Write a mob's lead into `tag` under `key` ([`leash::saved_key`]).
 fn write_mob_leash_tag(
     tag: &mut Tag,
+    key: &str,
     holder: Option<Holder>,
     pending: Option<Pending>,
     leash_player: Option<[i32; 4]>,
@@ -395,7 +396,7 @@ fn write_mob_leash_tag(
     mob_uuid: impl FnOnce(u32) -> [i32; 4],
 ) {
     let Tag::Compound(map) = tag else { return };
-    map.remove(&"leash".into());
+    map.remove(&key.into());
     let value = horizon_gameplay::leads::saved_leash(
         holder,
         pending,
@@ -404,7 +405,7 @@ fn write_mob_leash_tag(
         mob_uuid,
     );
     if let Some(v) = value {
-        map.insert("leash".into(), v);
+        map.insert(key.into(), v);
     }
 }
 
@@ -1035,11 +1036,13 @@ impl Game<'_> {
         let Some(m) = self.mob_object(id) else {
             return;
         };
+        let key = leash::saved_key(m.species());
         let (holder, pending, leash_player) =
             (m.extra.leash, m.extra.leash_pending, m.extra.leash_player);
         let level_player_uuid = self.level.player_uuid;
         write_mob_leash_tag(
             tag,
+            key,
             holder,
             pending,
             leash_player,
@@ -1052,6 +1055,7 @@ impl Game<'_> {
     pub(super) fn put_leash(&self, m: &horizon_client::mobs::Mob, tag: &mut Tag) {
         write_mob_leash_tag(
             tag,
+            leash::saved_key(m.species()),
             m.extra.leash,
             m.extra.leash_pending,
             m.extra.leash_player,

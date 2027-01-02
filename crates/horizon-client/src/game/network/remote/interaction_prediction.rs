@@ -2,7 +2,7 @@ use super::*;
 use crate::game::item_abilities::ability;
 use crate::game::remote_vehicles::{EntityPick, PickKind};
 use horizon_client::mobs::leash::{
-    BoatClick, BoatLeashHolder, ClickAnswer, Holder, LeashClick, LeashItem,
+    BoatClick, BoatLeashHolder, ClickAnswer, Holder, LeashClick, LeashItem, is_leashable,
 };
 
 impl Game<'_> {
@@ -28,6 +28,10 @@ impl Game<'_> {
                 .is_some_and(|r| r.level_players.contains_key(&(id as i32)))
         };
         LeashClick {
+            leashable: match clicked {
+                Holder::Mob(id) => self.mob_by_id(id).is_none_or(|m| is_leashable(m.species())),
+                _ => true,
+            },
             item,
             holder: leash.map(|holder| match holder {
                 Holder::Player => BoatLeashHolder::Clicker,

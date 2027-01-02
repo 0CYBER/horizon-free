@@ -1,0 +1,3 @@
+# No lead goes on a mannequin, for the server's click and load and for the client's click: prepared mob and item data.
+horizon-client game::leads::attach_tests::no_lead_goes_on_a_mannequin lib daily resources
+horizon-client game::remote::cooldown_use_tests::a_lead_on_a_mannequin_goes_on_to_the_off_hand lib daily resources

@@ -27,6 +27,7 @@ fn player_leash_survives_save_and_reopen_for_owner_and_guest() {
         let mut tag = Tag::Compound(Default::default());
         write_mob_leash_tag(
             &mut tag,
+            "leash",
             Some(Holder::Player),
             None,
             Some(acting),

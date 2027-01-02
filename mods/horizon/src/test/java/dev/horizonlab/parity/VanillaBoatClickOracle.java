@@ -10,6 +10,7 @@ import net.minecraft.world.*;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.animal.nautilus.Nautilus;
+import net.minecraft.world.entity.decoration.Mannequin;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.boat.*;
 import net.minecraft.world.item.*;
@@ -18,7 +19,7 @@ import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** A client's `AbstractBoat.interact`, `AbstractChestBoat.interact` and, for a cow, `Mob.interact`; who holds the lead, what hangs on the entity and a boat's room are fixture boundaries. */
+/** A client's `AbstractBoat.interact`, `AbstractChestBoat.interact` and, for a cow and a mannequin, `Mob.interact` and `Entity.interact`; who holds the lead, what hangs on the entity and a boat's room are fixture boundaries. */
 public final class VanillaBoatClickOracle {
     static World world;
     static boolean sneaking, room, others;
@@ -51,6 +52,13 @@ public final class VanillaBoatClickOracle {
         @Override public boolean isLeashed() { return holder != null; }
         @Override public void dropLeash() {}
         @Override protected boolean canShearEquipment(Player player) { return false; }
+    }
+    /** No `Leashable`, so it has no lead of its own to answer for. */
+    static class Npc extends Mannequin {
+        Npc() { super(null, null); }
+        @Override public Level level() { return world; }
+        @Override public Vec3 position() { return Vec3.ZERO; }
+        @Override public boolean isAlive() { return true; }
     }
     /** Another boat, on a lead that the clicked one holds. */
     static class Tied extends Boat {
@@ -116,6 +124,15 @@ public final class VanillaBoatClickOracle {
                 actor.held = new ItemStack(item, 2);
                 var result = cow.interact(actor, InteractionHand.MAIN_HAND, Vec3.ZERO);
                 out.println("cow "+item+" holder="+held.getKey()+" holds="+holds+" sneaking="+shift+" => "+answer(result));
+            }
+            for (var item : items) for (boolean holds : flags) for (boolean shift : flags) {
+                var npc = (Npc) allocate.invoke(unsafe, Npc.class);
+                others = holds; sneaking = shift;
+                tied.to = npc;
+                npc.setBoundingBox(new AABB(0, 0, 0, 1, 1, 1));
+                actor.held = new ItemStack(item, 2);
+                var result = npc.interact(actor, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                out.println("mannequin "+item+" holder=none holds="+holds+" sneaking="+shift+" => "+answer(result));
             }
         }
         System.exit(0);

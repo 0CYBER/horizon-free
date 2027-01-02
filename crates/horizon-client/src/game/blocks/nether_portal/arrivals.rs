@@ -90,7 +90,7 @@ impl Game<'_> {
         if is_mob {
             // Entity.removeAfterChangingDimensions drops the leash.
             if let Tag::Compound(c) = &mut tag {
-                c.remove(&"leash".into());
+                horizon_client::mobs::leash::remove_saved(c);
             }
         } else if is_cart {
             // `PositionMoveRotation.of(this)` takes the cart's `getKnownMovement`.

@@ -187,7 +187,7 @@ impl Game<'_> {
                 _ => false,
             };
             if tied {
-                c.remove(&"leash".into());
+                horizon_client::mobs::leash::remove_saved(c);
             }
         }
         Some(LeftEntity {

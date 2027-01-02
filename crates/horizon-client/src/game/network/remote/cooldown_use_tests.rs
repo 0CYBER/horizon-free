@@ -328,6 +328,37 @@ fn untying_a_mob_does_not_use_the_held_item() {
     });
 }
 
+/// `Entity.interact` on a client's mannequin, which is no `Leashable`: a lead passes, so the off
+/// hand gets its turn, and shears still cut the lead of a cow that hangs on the mannequin.
+#[test]
+#[ignore = "daily"]
+fn a_lead_on_a_mannequin_goes_on_to_the_off_hand() {
+    use horizon_client::mobs::leash::Holder;
+    let main = ("Interact", 0, Some(42));
+    let passed = vec![main, ("UseItem", 0, None), ("Interact", 1, Some(42))];
+    with_client_game(|game| {
+        let (mut reader, _server) = scene(game);
+        game.pitch = 40.0;
+        let kind = game.res.mob_types().get("minecraft:mannequin").unwrap();
+        let mannequin = Mob::new(42, kind.clone(), Vec3::new(0.5, 64.0, 2.0), 0.0);
+        let mut led = cow(game, 44, Vec3::new(4.5, 64.0, 5.0));
+        led.extra.leash = Some(Holder::Mob(42));
+        game.mobs.clear();
+        game.mobs.push(mannequin);
+        game.mobs.push(led);
+        for (held, expected, swings) in [("lead", passed, 0), ("shears", vec![main], 1)] {
+            game.crosshair.mob = crate::game::client_targeting::Pick::Live;
+            game.forced_hit = None;
+            game.crosshair.invalidate_block();
+            game.inventory[game.selected] = Some(ItemStack::new(&format!("minecraft:{held}"), 1));
+            let asked = game.swings_asked;
+            game.remote_use(mod_api::InteractionAttempt::Press);
+            assert_eq!(clicks(&sent(&mut reader)), expected, "{held}");
+            assert_eq!(game.swings_asked - asked, swings, "{held}");
+        }
+    });
+}
+
 /// The player holding a foal's lead unties it with wheat in the hand: the foal is not fed, so the
 /// client draws no growth particle.
 #[test]

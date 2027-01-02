@@ -204,3 +204,59 @@ fn a_lead_attach_dismounts_a_passenger_mob() {
         "attach dismounts the passenger, as vanilla's setLeashedTo does"
     );
 }
+
+/// `Entity.interact` ties leads only to a `Leashable`, and a mannequin is none: a lead does not
+/// take it, a sneaking player's led cow stays in hand, and a saved `leash` is not read. One that a
+/// mod tied stays on it through a save.
+#[test]
+#[ignore = "daily"]
+fn no_lead_goes_on_a_mannequin() {
+    use horizon_client::entity_nbt::{mob_from_nbt, mob_to_nbt};
+    use horizon_client::mobs::{
+        Mob,
+        leash::{Holder, Pending, remove_saved},
+    };
+    use horizon_core::nbt::Tag;
+
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let types = game.res.mob_types();
+    let [mannequin, cow] =
+        ["mannequin", "cow"].map(|kind| types[&format!("minecraft:{kind}")].clone());
+    let mannequin = Mob::new(1, mannequin, Vec3::new(1.5, 64.0, 0.5), 0.0);
+    let mut tag = mob_to_nbt(&mannequin, [0, 0, 0, 1], None, None, |_| None);
+    let Tag::Compound(fields) = &mut tag else {
+        unreachable!()
+    };
+    fields.insert("leash".into(), Tag::IntArray(vec![3, 64, 0]));
+    let loaded = mob_from_nbt(&tag, types, 1, None).unwrap();
+    assert_eq!(loaded.extra.leash_pending, None);
+
+    game.mobs.push(loaded);
+    game.inventory[game.selected] = Some(super::ItemStack::new("minecraft:lead", 1));
+    assert!(!game.interact_leash(0, "minecraft:lead"));
+    assert_eq!(game.mobs[0].extra.leash, None);
+    assert!(game.inventory[game.selected].is_some(), "the lead is kept");
+
+    let mut cow = Mob::new(2, cow, Vec3::new(2.5, 64.0, 0.5), 0.0);
+    cow.extra.leash = Some(Holder::Player);
+    cow.extra.leash_player = Some(game.acting_player_uuid());
+    game.mobs.push(cow);
+    game.keys.insert(winit::keyboard::KeyCode::ShiftLeft);
+    assert!(!game.interact_leash(0, "minecraft:lead"));
+    assert_eq!(game.mobs[1].extra.leash, Some(Holder::Player));
+
+    let fence = [3, 64, 0];
+    game.mobs[0].extra.leash = Some(Holder::Knot(fence));
+    game.put_leash(&game.mobs[0], &mut tag);
+    let loaded = mob_from_nbt(&tag, game.res.mob_types(), 1, None).unwrap();
+    assert_eq!(loaded.extra.leash_pending, Some(Pending::Knot(fence)));
+
+    // `Entity.removeAfterChangingDimensions` leaves the lead behind.
+    let Tag::Compound(fields) = &mut tag else {
+        unreachable!()
+    };
+    remove_saved(fields);
+    let arrived = mob_from_nbt(&tag, game.res.mob_types(), 1, None).unwrap();
+    assert_eq!(arrived.extra.leash_pending, None);
+}

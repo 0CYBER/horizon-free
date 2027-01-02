@@ -1,7 +1,10 @@
-//! A client's answer to a right click on a boat, a chest boat or a cow, as far as leads go.
+//! A client's answer to a right click on a boat, a chest boat, a cow or a mannequin, as far as leads go.
 use horizon_client::{
     Result,
-    mobs::leash::{BoatClick, BoatLeashHolder, ClickAnswer, LeashClick, LeashItem},
+    mobs::{
+        Species,
+        leash::{BoatClick, BoatLeashHolder, ClickAnswer, LeashClick, LeashItem, is_leashable},
+    },
 };
 use std::io::Write;
 
@@ -53,20 +56,30 @@ pub fn main() -> Result<()> {
             }
         }
     }
-    for (item_name, item) in ITEMS {
-        for (holder_name, holder) in HOLDERS {
-            for holds_leads in flags {
-                let click = LeashClick {
-                    item,
-                    holder,
-                    holds_leads,
-                };
-                let answer = name(click.client_answer());
-                for sneaking in flags {
-                    writeln!(
-                        out,
-                        "cow minecraft:{item_name} holder={holder_name} holds={holds_leads} sneaking={sneaking} => {answer}"
-                    )?;
+    for (entity, species) in [("cow", Species::Cow), ("mannequin", Species::Mannequin)] {
+        let leashable = is_leashable(species);
+        // Nothing can hold the lead of an entity that takes none.
+        let holders = if leashable {
+            &HOLDERS[..]
+        } else {
+            &HOLDERS[..1]
+        };
+        for (item_name, item) in ITEMS {
+            for &(holder_name, holder) in holders {
+                for holds_leads in flags {
+                    let click = LeashClick {
+                        leashable,
+                        item,
+                        holder,
+                        holds_leads,
+                    };
+                    let answer = name(click.client_answer());
+                    for sneaking in flags {
+                        writeln!(
+                            out,
+                            "{entity} minecraft:{item_name} holder={holder_name} holds={holds_leads} sneaking={sneaking} => {answer}"
+                        )?;
+                    }
                 }
             }
         }

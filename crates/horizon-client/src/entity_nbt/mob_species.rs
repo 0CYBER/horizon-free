@@ -283,7 +283,8 @@ pub(super) fn read(
     // Entity.load: `input.getIntOr("Air", getMaxAirSupply())`, 4800 for a dolphin.
     m.air = number(tag.get("Air")).map_or(m.max_air_supply(), |air| air as i32);
     read_behavior(m, tag);
-    m.extra.leash_pending = crate::mobs::leash::pending_from_nbt(tag.get("leash"));
+    m.extra.leash_pending =
+        crate::mobs::leash::pending_from_nbt(tag.get(crate::mobs::leash::saved_key(m.species())));
     read_traits(m, tag, registry);
     read_age_and_conversion(m, tag);
 }
