@@ -106,7 +106,7 @@ pub struct ClientSession {
     /// client follows the accept with a `move_player_pos_rot` to the same place, which 26.3's accept
     /// (it carries the place) made redundant, and which counts as the tick's move on the server. Other
     /// packets (a keep-alive answer, a swing) may come between them.
-    accepted: Mutex<Option<Place>>,
+    accepted: Mutex<Option<(Place, i32)>>,
     /// A client through 1.21.4 is told an experience orb's value by its own packet (`add_experience_orb`): the
     /// orb's add waits here for the entity data that carries the value (the one state a packet leaves for the
     /// next).
@@ -163,7 +163,7 @@ struct Teleport {
     to: Place,
     relatives: i32,
     /// A 1.21.2/1.21.3 client's echo of it was dropped ([`ClientSession::echo_before_accept`]).
-    echoed: bool,
+    echoed: Option<(f32, f32)>,
 }
 
 impl Teleport {
@@ -185,14 +185,21 @@ impl Teleport {
                 v
             }
         };
+        // A dropped echo was the last word on the client's look.
+        let (yaw, pitch) = self.echoed.unwrap_or_else(|| {
+            (
+                angle(rel::Y_ROT, from.yaw, self.to.yaw),
+                angle(rel::X_ROT, from.pitch, self.to.pitch).clamp(-90.0, 90.0),
+            )
+        });
         Place {
             position: [
                 pick(rel::X, from.position[0], self.to.position[0]),
                 pick(rel::Y, from.position[1], self.to.position[1]),
                 pick(rel::Z, from.position[2], self.to.position[2]),
             ],
-            yaw: angle(rel::Y_ROT, from.yaw, self.to.yaw),
-            pitch: angle(rel::X_ROT, from.pitch, self.to.pitch).clamp(-90.0, 90.0),
+            yaw,
+            pitch,
         }
     }
 }
@@ -513,7 +520,7 @@ impl ClientSession {
                 .unwrap_or_else(|e| e.into_inner())
                 .take();
             if pinned == sb::MOVE_PLAYER_POS_ROT
-                && accepted.is_some_and(|at| same_place(&payload, at))
+                && accepted.is_some_and(|(at, relatives)| is_echo(&payload, at, relatives))
             {
                 return Ok(None);
             }
@@ -528,11 +535,13 @@ impl ClientSession {
             (State::Play, sb::ACCEPT_TELEPORTATION)
                 if self.version.at_most(ServerVersion::V26_2) =>
             {
-                let accept = self.accept_teleport(&payload)?;
+                let (accept, relatives) = self.accept_teleport(&payload)?;
                 // 1.21.2/1.21.3 sent the echo before the accept (echo_before_accept).
                 if self.version != ServerVersion::V1_21_3 {
-                    *self.accepted.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(*self.place.lock().unwrap_or_else(|e| e.into_inner()));
+                    *self.accepted.lock().unwrap_or_else(|e| e.into_inner()) = Some((
+                        *self.place.lock().unwrap_or_else(|e| e.into_inner()),
+                        relatives,
+                    ));
                 }
                 accept
             }
@@ -1188,7 +1197,7 @@ impl ClientSession {
             id,
             to,
             relatives,
-            echoed: false,
+            echoed: None,
         });
         Ok(())
     }
@@ -1201,8 +1210,8 @@ impl ClientSession {
         let place = *self.place.lock().unwrap_or_else(|e| e.into_inner());
         let mut teleports = self.teleports.lock().unwrap_or_else(|e| e.into_inner());
         match teleports.front_mut() {
-            Some(t) if !t.echoed && same_place(payload, t.applied(place)) => {
-                t.echoed = true;
+            Some(t) if t.echoed.is_none() && is_echo(payload, t.applied(place), t.relatives) => {
+                t.echoed = echo_look(payload);
                 true
             }
             _ => false,
@@ -1225,12 +1234,15 @@ impl ClientSession {
     }
 
     /// 26.2's `accept_teleportation` (the teleport's id) as 26.3's, which also states where the client
-    /// now is: the teleport it accepts, and any sent before it, applied in order to where it was.
-    fn accept_teleport(&self, payload: &[u8]) -> Result<Vec<u8>> {
+    /// now is: the teleport it accepts, and any sent before it, applied in order to where it was. Also the
+    /// relative flags of the teleport it answers.
+    fn accept_teleport(&self, payload: &[u8]) -> Result<(Vec<u8>, i32)> {
         let id = Reader::new(payload).varint()?;
         let mut place = self.place.lock().unwrap();
         let mut teleports = self.teleports.lock().unwrap();
+        let mut relatives = 0;
         if let Some(i) = teleports.iter().position(|t| t.id == id) {
+            relatives = teleports[i].relatives;
             for t in teleports.drain(..=i) {
                 *place = t.applied(*place);
             }
@@ -1242,12 +1254,14 @@ impl ClientSession {
         }
         w.f32(place.yaw);
         w.f32(place.pitch);
-        Ok(w.data)
+        Ok((w.data, relatives))
     }
 }
 
 /// Whether a `move_player_pos_rot` payload names `at` (the place an accepted teleport put the client).
-fn same_place(payload: &[u8], at: Place) -> bool {
+/// A look the teleport left relative is the client's own, which may have turned since it was last reported:
+/// it is not compared.
+fn is_echo(payload: &[u8], at: Place, relatives: i32) -> bool {
     let mut r = Reader::new(payload);
     let (Ok(x), Ok(y), Ok(z), Ok(yaw), Ok(pitch)) = (r.f64(), r.f64(), r.f64(), r.f32(), r.f32())
     else {
@@ -1257,8 +1271,14 @@ fn same_place(payload: &[u8], at: Place) -> bool {
     close(x, at.position[0])
         && close(y, at.position[1])
         && close(z, at.position[2])
-        && (yaw - at.yaw).abs() < 1e-3
-        && (pitch - at.pitch).abs() < 1e-3
+        && (relatives & play::relative::Y_ROT != 0 || (yaw - at.yaw).abs() < 1e-3)
+        && (relatives & play::relative::X_ROT != 0 || (pitch - at.pitch).abs() < 1e-3)
+}
+
+/// The yaw and pitch of a `move_player_pos_rot` payload, after its three coordinates.
+fn echo_look(payload: &[u8]) -> Option<(f32, f32)> {
+    let mut r = Reader::new(payload.get(24..)?);
+    Some((r.f32().ok()?, r.f32().ok()?))
 }
 
 /// What becomes of a clientbound payload on its way to an older client.

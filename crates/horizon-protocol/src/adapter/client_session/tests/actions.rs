@@ -582,6 +582,61 @@ fn the_move_an_older_client_sends_after_accepting_a_teleport_is_not_passed_on() 
     assert!(s.serverbound(31, pos_rot(101.0)).unwrap().is_some());
 }
 
+/// A pearl's teleport leaves the look relative: the echo carries wherever the player looks by then.
+#[test]
+fn the_echo_of_a_teleport_with_a_relative_look_is_dropped_however_the_player_turned() {
+    use play::relative::{X_ROT, Y_ROT};
+    for version in [ServerVersion::V1_21_3, ServerVersion::V26_2] {
+        let s = ClientSession::in_play(version);
+        send_teleport(&s, 1, [100.5, 46.0, 100.5], 0.0, 0.0, Y_ROT | X_ROT);
+        // The client's yaw is 180 and pitch 0, which it never reported.
+        let moved = if version == ServerVersion::V1_21_3 {
+            29
+        } else {
+            s.serverbound(0, vec![1]).unwrap().unwrap();
+            31
+        };
+        assert!(s.serverbound(moved, pos_rot(100.5)).unwrap().is_none());
+        if version == ServerVersion::V1_21_3 {
+            s.serverbound(0, vec![1]).unwrap().unwrap();
+        }
+        assert!(s.serverbound(moved, pos_rot(100.5)).unwrap().is_some());
+    }
+}
+
+/// Only the axis the teleport left relative may differ; the other one still tells a real move apart.
+#[test]
+fn the_echo_compares_the_rotation_axis_the_teleport_set() {
+    use play::relative::{X_ROT, Y_ROT};
+    // `pos_rot` looks at yaw 180, pitch 0.
+    for (relatives, relative_differs, absolute_differs) in [
+        (Y_ROT, [0.0, 0.0], [180.0, 30.0]),
+        (X_ROT, [180.0, 30.0], [0.0, 0.0]),
+    ] {
+        for (look, dropped) in [(relative_differs, true), (absolute_differs, false)] {
+            let s = ClientSession::in_play(ServerVersion::V26_2);
+            let [yaw, pitch] = look;
+            send_teleport(&s, 1, [100.5, 46.0, 100.5], yaw, pitch, relatives);
+            s.serverbound(0, vec![1]).unwrap().unwrap();
+            let echo = s.serverbound(31, pos_rot(100.5)).unwrap();
+            assert_eq!(echo.is_none(), dropped, "flags {relatives:#x}, {look:?}");
+        }
+    }
+}
+
+/// 1.21.3's echo comes before its accept: the accept states the look the dropped echo carried.
+#[test]
+fn a_1_21_3_accept_keeps_the_look_of_the_echo_it_followed() {
+    use play::relative::{X_ROT, Y_ROT};
+    let s = ClientSession::in_play(ServerVersion::V1_21_3);
+    send_teleport(&s, 1, [100.5, 46.0, 100.5], 0.0, 0.0, Y_ROT | X_ROT);
+    assert!(s.serverbound(29, pos_rot(100.5)).unwrap().is_none());
+    let (_, accept) = s.serverbound(0, vec![1]).unwrap().unwrap();
+    // The id, three coordinates, then yaw and pitch.
+    let look = &accept[1 + 24..];
+    assert_eq!(look, [180f32.to_be_bytes(), 0f32.to_be_bytes()].concat());
+}
+
 fn send_teleport(
     s: &ClientSession,
     id: i32,
