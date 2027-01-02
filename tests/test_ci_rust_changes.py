@@ -438,6 +438,9 @@ class ModApiSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertTrue(needs_mod_api(["README.md", path]))
 
+    def test_the_vocabulary_state_selects_it(self):
+        self.assertTrue(needs_mod_api(["tools/layering/mod_vocab_state.json"]))
+
     def test_the_modding_examples_select_it(self):
         for path in ["docs/modding/examples/src/lib.rs", "docs/modding/examples/Cargo.toml",
                      "docs/modding/examples/build.rs", "docs/modding/examples/wasm-hello/src/lib.rs",
