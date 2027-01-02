@@ -736,6 +736,7 @@ pub(super) fn preflight(options: &mut Options) -> Result<bool> {
     }
     let level_name = world.unwrap_or_else(|| props.level_name.clone());
     let force_upgrade = ForceUpgrade::requested(force, erase_cache, recreate_region_files);
+    horizon_threads::keep_pages_briefly();
     SETUP
         .get_or_init(|| Mutex::new(None))
         .lock()
