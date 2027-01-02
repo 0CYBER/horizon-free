@@ -8,7 +8,6 @@ horizon-client-render chunk::tests::motion_blocking_follows_writes lib daily slo
 horizon-client-render chunk::tests::world_surface_follows_writes lib daily slow
 horizon-client-render core_shader::glsl_fixups::tests::thousands_of_calls_are_left_as_they_were lib daily slow
 horizon-client-render gfx::inter_stage_tests::no_pipeline_exceeds_the_weakest_gpus_inter_stage_limit lib daily slow
-horizon-client-render gfx::occlusion::tests::same_sections_as_vanilla lib daily slow
 horizon-client-render gfx::occlusion::tests::vertical_clamping_only_adds_overdraw lib daily slow
 horizon-client-render gfx::pack_timing::tests::stages_split_a_render_pass_in_a_plain_frame_and_kept_frames_hold_them lib daily slow
 horizon-client-render gfx::pack_timing::tests::the_heavy_part_of_a_pass_has_the_largest_time lib daily slow

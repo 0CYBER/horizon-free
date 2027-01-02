@@ -17,13 +17,13 @@ ScreenEffectRenderer.buildQuad	inline	crates/horizon-client-render/src/screen_ef
 SectionBufferBuilderPool.allocate	skip:java		heap-sized pool of section builders; Horizon's mesher uses its own worker threads
 SectionOcclusionGraph.waitAndReset	port	crates/horizon-client-render/src/gfx/occlusion.rs::Occlusion::clear	gap: minor: clear discards a running search instead of waiting for it
 SectionOcclusionGraph.expectedChunks	missing		unsure: Horizon's occlusion graph keeps no list of sections waiting on chunk loads (streaming.rs has its own waiting set)
-SectionOcclusionGraph.invalidateIfNeeded	port	crates/horizon-client-render/src/gfx/occlusion.rs::Occlusion::update	gap: minor: the search is keyed on camera section and radius only; fov and smart-cull changes do not restart it
+SectionOcclusionGraph.invalidateIfNeeded	port	crates/horizon-client-render/src/gfx/occlusion.rs::Occlusion::update	gap: minor: the search is keyed on the camera's 2-block cell and radius only; fov and smart-cull changes do not restart it
 SectionOcclusionGraph.addSectionsInFrustum	port	crates/horizon-client-render/src/gfx/occlusion.rs::Occlusion::contains	gap: minor: the frustum test is not here; the caller builds the visible list
 SectionOcclusionGraph.schedulePropagationFrom	port	crates/horizon-client-render/src/gfx/occlusion.rs::Occlusion::changed	queues the changed section; propagation runs in propagate_changes
 SectionOcclusionGraph.scheduleFullUpdate	port	crates/horizon-client-render/src/gfx/occlusion.rs::Occlusion::start	gap: minor: the full search goes to a worker and is collected later (collect), not to a background executor
 SectionOcclusionGraph.runPartialUpdate	port	crates/horizon-client-render/src/gfx/occlusion.rs::Occlusion::propagate_changes	gap: minor: chunk-load waiting is not handled here (see expectedChunks)
-SectionOcclusionGraph.initializeQueueForFullUpdate	port	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::seed_outside	gap: minor: seeds the sections around a camera outside the world; the camera-inside seed is in Graph::search
-SectionOcclusionGraph.runUpdates	port	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::propagate	gap: minor: BFS over face directions; vanilla's distant-section ray check for smart cull is not checked here
+SectionOcclusionGraph.initializeQueueForFullUpdate	port	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::search	gap: minor: covers its whole box, not only columns in view distance
+SectionOcclusionGraph.runUpdates	port	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::propagate	gap: minor: deliberate, the full search (Graph::search_octant) keeps the range of lines that reach each face instead of vanilla's distant-section ray check, which hides sections in sight (#21432)
 SectionOcclusionGraph.getRelativeFrom	inline	crates/horizon-client-render/src/gfx/occlusion.rs::Graph::propagate	neighbour lookup inside the BFS
 SectionOcclusionGraph.updateEmptySections	port	crates/horizon-client-render/src/gfx/occlusion.rs::Occlusion::set	gap: minor: empty sections are not kept in a separate set; their visibility arrives through set
 SectionOcclusionGraph.updateLoadedChunks	missing		unsure: no loaded-chunk set for the occlusion graph found in gfx/occlusion.rs

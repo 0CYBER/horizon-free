@@ -11,23 +11,6 @@ fn at(key: SectionKey) -> DVec3 {
 }
 
 #[test]
-fn constants_are_vanillas() {
-    assert_eq!(SECTION_DIAGONAL, (3f64.sqrt() * 16.0).ceil());
-    assert_eq!(DISTANT_SECTIONS, 3);
-}
-
-#[test]
-fn floor_is_std_floor() {
-    let mut x = -40_000.0_f64;
-    while x < 40_000.0 {
-        for v in [x, x + 0.5, x - 1e-9, x + 1e-9, -x] {
-            assert_eq!(floor(v), v.floor() as i32, "{v}");
-        }
-        x += 0.37;
-    }
-}
-
-#[test]
 fn open_space_reaches_the_whole_box() {
     let mut o = Occlusion::new(0, 4);
     o.settle(at((0, 1, 0)), 2);
@@ -177,6 +160,47 @@ fn frames_never_wait_and_partial_updates_open_at_once() {
     assert!(!o.contains((2, 1, 0)));
 }
 
+/// An opening leads on through a section the graph already has.
+#[test]
+fn an_opening_shows_what_is_behind_a_section_already_reached() {
+    let mut o = Occlusion::new(0, 4);
+    for x in -6..=6 {
+        for z in -6..=6 {
+            for y in [0, 2, 3] {
+                o.set((x, y, z), 0);
+            }
+        }
+    }
+    o.set((1, 1, -1), 0);
+    o.set((1, 1, -2), 0);
+    let camera = DVec3::new(1.0, 24.0, 1.0);
+    o.settle(camera, 6);
+    assert!(o.contains((2, 1, -1)) && !o.contains((2, 1, -2)));
+    // The line to (47, 24, -17) now gets there.
+    o.set((1, 1, -1), ALL_VISIBLE);
+    o.propagate_changes();
+    assert!(o.contains((2, 1, -2)));
+}
+
+/// A teleport within the section leaves the old graph's sight behind.
+#[test]
+fn a_jump_within_the_section_hides_nothing_in_sight() {
+    let mut o = Occlusion::new(0, 4);
+    for y in 0..4 {
+        o.set((1, y, 0), 0);
+    }
+    o.settle(DVec3::new(1.0, 24.0, 1.0), 6);
+    assert!(!o.contains((3, 1, 1)), "behind the wall");
+    // From here the line to (56, 24, 24) passes around it.
+    o.update(DVec3::new(15.0, 24.0, 15.9), 6);
+    assert!(o.contains((3, 1, 1)));
+    // A step beyond the margin keeps the graph until the next one.
+    o.settle(DVec3::new(1.0, 24.0, 1.0), 6);
+    o.settle(DVec3::new(1.0, 24.0, 1.0), 6);
+    o.update(DVec3::new(5.0, 24.0, 1.0), 6);
+    assert!(o.graph.is_some());
+}
+
 /// Sections that only closed leave a search due for later; anything that
 /// opened, or a step to another section, starts one at once.
 #[test]
@@ -278,10 +302,11 @@ fn a_closed_top_layer_hides_the_world_from_above() {
     assert!(!o.contains((0, -1, 0)), "seeds don't step back down");
 }
 
-/// Vanilla's `runUpdates` as written (a map of nodes, a FIFO queue,
-/// `Vector3d` maths), over the same box: whether each cell is reached.
-/// `rays: false` leaves out the distant step test.
-fn reference(columns: &Columns, camera: DVec3, radius: i32, rays: bool) -> Vec<bool> {
+/// Vanilla's `runUpdates` as written (a map of nodes and a FIFO queue) without
+/// its distant step test, over the same box: whether each cell is reached. A
+/// section entered through another face later leads on again: vanilla's order
+/// misses some with the camera outside the world.
+fn reference(columns: &Columns, camera: DVec3, radius: i32) -> Vec<bool> {
     struct Node {
         directions: u8,
         sources: u8,
@@ -296,9 +321,6 @@ fn reference(columns: &Columns, camera: DVec3, radius: i32, rays: bool) -> Vec<b
             .then(|| (((dz + radius) * side + dx + radius) * height + dy) as usize)
     };
     let block = |k: SectionKey| [k.0 * 16, k.1 * 16 + columns.min_y, k.2 * 16];
-    // Direction.getAxis in x, y, z order.
-    let axis = |d: usize| [1, 2, 0][d / 2];
-    let centre = block(from).map(|c| c + 8);
     let mut nodes: HashMap<SectionKey, Node> = HashMap::new();
     let mut queue = VecDeque::new();
     if (0..columns.sections).contains(&from.1) {
@@ -356,8 +378,6 @@ fn reference(columns: &Columns, camera: DVec3, radius: i32, rays: bool) -> Vec<b
         let node = &nodes[&key];
         let (directions, sources) = (node.directions, node.sources);
         let vis = columns.get(key);
-        let distant =
-            (key.0 - from.0).abs() > 3 || (key.1 - from.1).abs() > 3 || (key.2 - from.2).abs() > 3;
         for (d, step) in STEPS.iter().enumerate() {
             let next = (key.0 + step.0, key.1 + step.1, key.2 + step.2);
             if next.1 < -1 || next.1 > columns.sections || index(next).is_none() {
@@ -372,42 +392,13 @@ fn reference(columns: &Columns, camera: DVec3, radius: i32, rays: bool) -> Vec<b
             {
                 continue;
             }
-            if rays && distant {
-                let origin = block(key);
-                let max = |c: usize| {
-                    if c == axis(d) {
-                        centre[c] > origin[c]
-                    } else {
-                        centre[c] < origin[c]
-                    }
-                };
-                let mut check = DVec3::new(
-                    f64::from(origin[0] + if max(0) { 16 } else { 0 }),
-                    f64::from(origin[1] + if max(1) { 16 } else { 0 }),
-                    f64::from(origin[2] + if max(2) { 16 } else { 0 }),
-                );
-                let length = |v: DVec3| (v.x * v.x + (v.y * v.y + v.z * v.z)).sqrt();
-                let to = camera - check;
-                let step = to * (1.0 / length(to)) * 28.0;
-                let mut visible = true;
-                while length(check - camera).powi(2) > 3600.0 {
-                    check += step;
-                    let max_y = columns.min_y + columns.sections * 16 - 1;
-                    if check.y > f64::from(max_y) || check.y < f64::from(columns.min_y) {
-                        break;
-                    }
-                    let section = columns.section_of(check);
-                    if !nodes.contains_key(&section) {
-                        visible = false;
-                        break;
-                    }
-                }
-                if !visible {
-                    continue;
-                }
-            }
             match nodes.get_mut(&next) {
-                Some(existing) => existing.sources |= 1 << d,
+                Some(existing) => {
+                    if existing.sources & (1 << d) == 0 {
+                        existing.sources |= 1 << d;
+                        queue.push_back(next);
+                    }
+                }
                 None => {
                     nodes.insert(
                         next,
@@ -462,42 +453,101 @@ fn reached(o: &Occlusion) -> Vec<bool> {
     graph.directions.iter().map(|&d| d & REACHED != 0).collect()
 }
 
-/// The graph is vanilla's, cell for cell, near the camera and beyond the
-/// distant step test's 60 blocks.
+/// `count` straight lines from random points of `eye`'s cell, as far as they get
+/// through open sections: every section of the world one enters, in the box.
+/// Written against the sections alone, not the search.
+fn lines(
+    columns: &Columns,
+    eye: Eye,
+    radius: i32,
+    count: usize,
+    mut enters: impl FnMut(SectionKey),
+) {
+    let from = eye.section;
+    let cells = f64::from(CELLS);
+    let mut next = xorshift(0x5851_f42d_4c95_7f2d);
+    let mut unit = || (next() >> 11) as f64 / (1u64 << 53) as f64;
+    for _ in 0..count {
+        // Nearly along an axis or a diagonal too, where a line stays in sight longest.
+        let flat = [1.0, 0.3, 0.02][(unit() * 3.0) as usize];
+        let way = [0, 1, 2].map(|_| (unit() * 2.0 - 1.0) * if unit() < 0.5 { flat } else { 1.0 });
+        let mut at = [from.0, from.1, from.2];
+        let forward = way.map(|w| w > 0.0);
+        let mut left = [0, 1, 2].map(|a: usize| {
+            let inside = (f64::from(eye.cell[a]) + unit()) / cells;
+            (if forward[a] { 1.0 - inside } else { inside }) / way[a].abs()
+        });
+        let mut entered = None;
+        loop {
+            let a = (0..3).min_by(|&a, &b| left[a].total_cmp(&left[b])).unwrap();
+            // down, up, north, south, west, east
+            let out = [4, 0, 2][a] + usize::from(forward[a]);
+            let was_inside = (0..columns.sections).contains(&at[1]);
+            if let (Some(face), true) = (entered, was_inside) {
+                let key = (at[0], at[1], at[2]);
+                if columns.get(key) >> (face * 6 + out) & 1 == 0 {
+                    break;
+                }
+            }
+            at[a] += if forward[a] { 1 } else { -1 };
+            left[a] += 1.0 / way[a].abs();
+            entered = Some(out ^ 1);
+            let away = (at[0] - from.0).abs().max((at[2] - from.2).abs());
+            let inside = (0..columns.sections).contains(&at[1]);
+            if away > radius || (!inside && (was_inside || (at[1] < 0) != forward[1])) {
+                break;
+            }
+            if inside {
+                enters((at[0], at[1], at[2]));
+            }
+        }
+    }
+}
+
+/// `o` keeps every section a line from the camera's section enters, and no
+/// cell a walk that only leads away from the camera does not reach. How many
+/// cells it culls that such a walk does reach.
+fn check_sight(o: &Occlusion, camera: DVec3, radius: i32) -> usize {
+    let from = o.columns.section_of(camera);
+    lines(&o.columns, o.columns.eye(camera), radius, 20_000, |key| {
+        assert!(o.contains(key), "hid {key:?}, in sight of {from:?}");
+    });
+    let walk = reference(&o.columns, camera, radius);
+    let (side, height) = (2 * radius + 1, o.columns.sections + 2);
+    let graph = o.graph.as_ref().expect("searched");
+    let mut culled = 0;
+    for (i, &walked) in walk.iter().enumerate() {
+        let (column, y) = (i as i32 / height, i as i32 % height - 1);
+        let (x, z) = (column % side - radius, column / side - radius);
+        let key = (from.0 + x, y, from.2 + z);
+        let kept = o.contains(key);
+        assert!(
+            walked || !kept || y >= graph.y0 + graph.height,
+            "kept {key:?}, which nothing leads to from {from:?}"
+        );
+        culled += usize::from(walked && !kept);
+    }
+    culled
+}
+
+/// #21432: what is in sight from anywhere in the camera's section is never
+/// culled, near or far, and much of what only a bent path leads to is.
 #[test]
-#[ignore = "daily"]
-fn same_sections_as_vanilla() {
-    let (mut hidden, mut rayed) = (0, 0);
+fn nothing_in_sight_is_culled() {
+    let mut culled = 0;
     for seed in [0x9e37_79b9, 7, 0xdead_beef] {
         for (spread, count, radius) in [(6, 900, 6), (12, 2600, 12)] {
             let mut o = Occlusion::new(0, 6);
             random_world(&mut o, seed, count, spread);
             for from in [(0, 2, 0), (3, 0, -2), (-5, 5, 4), (1, -1, 1), (0, 7, 0)] {
-                // Off-centre, so the rays are not axis-aligned.
                 let camera = at(from) + DVec3::new(3.3, -5.7, 1.9);
                 o.settle(camera, radius);
                 o.settle(camera, radius);
-                let reached = reached(&o);
-                assert_eq!(
-                    reached,
-                    reference(&o.columns, camera, radius, true),
-                    "{seed} {from:?} {radius}"
-                );
-                let no_rays = reference(&o.columns, camera, radius, false);
-                rayed += no_rays
-                    .iter()
-                    .zip(&reached)
-                    .filter(|(a, b)| **a && !**b)
-                    .count();
-                hidden += reached.iter().filter(|&&r| !r).count();
+                culled += check_sight(&o, camera, radius);
             }
         }
     }
-    assert!(hidden > 1000, "the worlds hide sections ({hidden})");
-    assert!(
-        rayed > 100,
-        "the distant step test culls sections ({rayed})"
-    );
+    assert!(culled > 1000, "sections out of sight are culled ({culled})");
 }
 
 /// A clamped search may conservatively show sections above its searched
@@ -516,22 +566,20 @@ fn vertical_clamping_only_adds_overdraw() {
             o.settle(camera, radius);
             let graph = o.graph.as_ref().expect("searched");
             clamped += usize::from(graph.height < o.columns.sections + 2);
-            let full = reference(&o.columns, camera, radius, true);
             let from = o.columns.section_of(camera);
-            let side = 2 * radius + 1;
-            let height = o.columns.sections + 2;
-            let full_contains = |key: SectionKey| {
-                let (dx, dz, dy) = (key.0 - from.0, key.2 - from.2, key.1 + 1);
-                if dx.abs() > radius || dz.abs() > radius || !(0..height).contains(&dy) {
-                    return false;
-                }
-                full[(((dz + radius) * side + dx + radius) * height + dy) as usize]
-            };
+            // The same world with a top section that only does not lead back
+            // through the face it is entered by, which nothing asks: its
+            // search covers the full height.
+            let mut full = Occlusion::new(0, 24);
+            random_world(&mut full, seed, count, spread);
+            full.set((0, 23, 0), ALL_VISIBLE & !1);
+            full.settle(camera, radius);
+            assert_eq!(full.graph.as_ref().expect("searched").height, 26);
             for x in from.0 - radius..=from.0 + radius {
                 for z in from.2 - radius..=from.2 + radius {
                     for y in -1..=o.columns.sections {
                         let key = (x, y, z);
-                        let expected = full_contains(key);
+                        let expected = full.contains(key);
                         let actual = o.contains(key);
                         compared += 1;
                         assert!(
@@ -559,63 +607,8 @@ fn vertical_clamping_only_adds_overdraw() {
     assert!(overdraw > 0, "the conservative top-cell rule was exercised");
 }
 
-/// A line checked again from the sample it failed at, after more
-/// sections were reached, ends where checking it from its corner does.
-#[test]
-fn a_line_checked_again_resumes_where_it_failed() {
-    let mut next = xorshift(0x2545_f491_u64);
-    let columns = Columns::new(-64, 24);
-    let mut graph = Graph::default();
-    let mut scratch = SearchScratch::default();
-    let (mut resumed, mut seen) = (0, 0);
-    for _ in 0..40 {
-        let camera = DVec3::new(
-            (next() % 3000) as f64 / 100.0 - 15.0,
-            (next() % 30000) as f64 / 100.0 - 60.0,
-            (next() % 3000) as f64 / 100.0 - 15.0,
-        );
-        // Open air: every section reached; then holes along the lines.
-        graph.search(&columns, camera, 12, &mut scratch);
-        for (i, cell) in graph.directions.iter_mut().enumerate() {
-            if next().is_multiple_of(4) {
-                *cell = 0;
-                graph.bits[i >> 5] &= !(1 << (i & 31));
-            }
-        }
-        let from = graph.from;
-        for _ in 0..25 {
-            let corner = (
-                from.0 + (next() % 25) as i32 - 12,
-                graph.y0 + (next() % graph.height as u64) as i32,
-                from.2 + (next() % 25) as i32 - 12,
-            );
-            let mut known = 0;
-            while let Some(failed) = graph.walk(corner, camera, known) {
-                for earlier in 0..=failed {
-                    assert_eq!(graph.walk(corner, camera, earlier), Some(failed));
-                }
-                known = failed;
-                resumed += 1;
-                // More sections reached, as the search goes on.
-                for (i, cell) in graph.directions.iter_mut().enumerate() {
-                    if next().is_multiple_of(3) {
-                        *cell |= REACHED;
-                        graph.bits[i >> 5] |= 1 << (i & 31);
-                    }
-                }
-                assert_eq!(
-                    graph.walk(corner, camera, known),
-                    graph.walk(corner, camera, 0)
-                );
-            }
-            seen += usize::from(known > 1);
-        }
-    }
-    assert!(resumed > 200 && seen > 50, "{resumed} {seen}");
-}
-
-/// #782 rule 2: behind a wall, a section the search reaches around its
-/// edge is culled when the line to the camera crosses the wall's shadow.
+/// #782 rule 2: behind a wall, a section a walk reaches around its edge is
+/// culled when it lies in the wall's shadow.
 #[test]
 fn distant_sections_behind_a_wall_are_culled() {
     let mut o = Occlusion::new(0, 4);
@@ -627,15 +620,12 @@ fn distant_sections_behind_a_wall_are_culled() {
     }
     let camera = at((0, 1, 0));
     o.settle(camera, 12);
-    let no_rays = reference(&o.columns, camera, 12, false);
+    let walk = reference(&o.columns, camera, 12);
     let graph = o.graph.as_ref().expect("searched");
     let behind = graph.index((9, 1, 3)).unwrap();
-    assert!(no_rays[behind], "reached around the wall's edge");
-    assert!(
-        !o.contains((9, 1, 3)),
-        "but its line to the camera is hidden"
-    );
-    assert!(o.contains((9, 1, 9)), "a section off to the side is seen");
+    assert!(walk[behind], "reached around the wall's edge");
+    assert!(!o.contains((9, 1, 3)), "but every line to it is hidden");
+    assert!(o.contains((5, 1, 9)), "a section off to the side is seen");
 }
 
 /// `cargo test --profile fast -p horizon-client --lib occlusion::tests::search_cost -- --ignored --nocapture`:
@@ -660,13 +650,13 @@ fn search_cost() {
             }
         }
     }
-    let camera = DVec3::new(3.3, 70.2, -5.6);
+    let eye = o.columns.eye(DVec3::new(3.3, 70.2, -5.6));
     let mut scratch = SearchScratch::default();
     let mut graph = Graph::default();
     let mut best = f64::MAX;
     for _ in 0..12 {
         let started = std::time::Instant::now();
-        graph.search(&o.columns, camera, 34, &mut scratch);
+        graph.search(&o.columns, eye, 34, &mut scratch);
         best = best.min(started.elapsed().as_secs_f64() * 1000.0);
     }
     let reached = graph
@@ -727,7 +717,12 @@ fn the_worker_matches_a_search_on_the_render_thread() {
         o.settle(camera, 6);
         o.settle(camera, 6);
         let mut local = Graph::default();
-        local.search(&o.columns, camera, 6, &mut SearchScratch::default());
+        local.search(
+            &o.columns,
+            o.columns.eye(camera),
+            6,
+            &mut SearchScratch::default(),
+        );
         let graph = o.graph.as_ref().expect("searched");
         assert_eq!(graph.directions, local.directions);
         assert_eq!(graph.entered, local.entered);
@@ -1152,7 +1147,7 @@ fn differential_search_negative_coords_sparse_and_dense() {
     let mut scratch = SearchScratch::default();
     let mut graph = Graph::default();
 
-    // Unclamped (sections = 6) exact cell-for-cell differential across
+    // A search of a fresh graph against the worker's, and its answers, across
     // negative coordinates, sparse and dense layouts, and colliding keys.
     for &(origin_x, origin_z, sparse) in &[
         (-1024, -2048, true),
@@ -1189,9 +1184,9 @@ fn differential_search_negative_coords_sparse_and_dense() {
             (2, DVec3::new(3.3, -5.7, 1.9)),
             (0, DVec3::new(11.2, 2.4, 14.8)),
             (5, DVec3::new(0.5, 15.1, 0.2)),
-            // Above the world -> exercises `seed_outside` (top layer).
+            // Above the world.
             (9, DVec3::new(7.4, 4.0, 12.1)),
-            // Below the world -> exercises `seed_outside` (bottom layer).
+            // Below the world.
             (-3, DVec3::new(2.1, -1.5, 9.6)),
         ] {
             let cam_sec = (origin_x, dy, origin_z);
@@ -1205,46 +1200,17 @@ fn differential_search_negative_coords_sparse_and_dense() {
             o.settle(camera, radius);
             assert!(o.reach_is_exact());
             let g = o.graph.as_ref().expect("searched");
-            graph.search(&o.columns, camera, radius, &mut scratch);
+            graph.search(&o.columns, o.columns.eye(camera), radius, &mut scratch);
             assert_eq!(g.directions, graph.directions);
             assert_eq!(g.entered, graph.entered);
             assert_eq!(g.bits, graph.bits);
             assert_eq!(g.sky_reached, graph.sky_reached);
 
-            let full = reference(&o.columns, camera, radius, true);
-            let from = o.columns.section_of(camera);
-            let side = 2 * radius + 1;
-            let full_h = o.columns.sections + 2;
-            for x in from.0 - radius..=from.0 + radius {
-                for z in from.2 - radius..=from.2 + radius {
-                    for y in -1..=o.columns.sections {
-                        let expected = full[(((z - from.2 + radius) * side + x - from.0 + radius)
-                            * full_h
-                            + y
-                            + 1) as usize];
-                        let actual = o.contains((x, y, z));
-                        if g.height == full_h {
-                            assert_eq!(
-                                actual, expected,
-                                "origin=({origin_x},{origin_z}) sparse={sparse} dy={dy} key=({x},{y},{z})"
-                            );
-                        } else {
-                            assert!(
-                                !expected || actual,
-                                "clamped search hid reachable ({x},{y},{z})"
-                            );
-                            if actual && !expected {
-                                assert!(y >= g.y0 + g.height);
-                            }
-                        }
-                    }
-                }
-            }
+            check_sight(&o, camera, radius);
         }
     }
 
-    // Clamped 24-section world at negative coords: verify max_non_air clamp
-    // matches full reference conservatively only in the sky band.
+    // Clamped 24-section world at negative coords.
     let mut o = Occlusion::new(-64, 24);
     for x in -206..=-194 {
         for z in -106..=-94 {
@@ -1268,28 +1234,19 @@ fn differential_search_negative_coords_sparse_and_dense() {
     let g = o.graph.as_ref().expect("searched");
     assert!(g.height < o.columns.sections + 2, "expected vertical clamp");
     assert!(o.reach_is_exact());
-    let full = reference(&o.columns, camera, 6, true);
-    let from = o.columns.section_of(camera);
-    let side = 13;
-    let full_h = 26;
-    for x in from.0 - 6..=from.0 + 6 {
-        for z in from.2 - 6..=from.2 + 6 {
+    check_sight(&o, camera, 6);
+    for x in -206..=-194 {
+        for z in -106..=-94 {
             for y in -1..=24 {
-                let expected =
-                    full[(((z - from.2 + 6) * side + x - from.0 + 6) * full_h + y + 1) as usize];
-                let actual = o.contains((x, y, z));
-                assert!(!expected || actual, "hid ({x},{y},{z})");
-                if actual && !expected {
-                    assert!(y >= g.y0 + g.height);
-                }
-                assert_eq!(o.reach().unwrap().contains((x, y, z)), actual);
+                let key = (x, y, z);
+                assert_eq!(o.reach().unwrap().contains(key), o.contains(key));
             }
         }
     }
 }
 
 /// Differential verification of render-thread `propagate_changes` (partial
-/// updates) at negative coordinates, near and distant (>60 blocks) rays,
+/// updates) at negative coordinates, near and distant sections,
 /// toroidal collisions, and column removals against an independent
 /// `HashMap`-based partial BFS.
 #[test]
@@ -1305,8 +1262,6 @@ fn differential_propagate_changes_matches_reference_partial_update() {
         radius: i32,
         y0: i32,
         height: i32,
-        min_y: i32,
-        sections: i32,
     }
 
     fn set_both(o: &mut Occlusion, vis_map: &mut HashMap<SectionKey, u64>, k: SectionKey, v: u64) {
@@ -1323,7 +1278,6 @@ fn differential_propagate_changes_matches_reference_partial_update() {
         sky_reached: &mut bool,
         vis_map: &HashMap<SectionKey, u64>,
         b: RefBox,
-        camera: DVec3,
         seeds: &[SectionKey],
     ) -> bool {
         let in_box = |k: SectionKey| {
@@ -1331,13 +1285,6 @@ fn differential_propagate_changes_matches_reference_partial_update() {
                 && (k.2 - b.from.2).abs() <= b.radius
                 && (b.y0..b.y0 + b.height).contains(&k.1)
         };
-        let eye = (
-            (camera.x.floor() as i32) >> 4,
-            (camera.y.floor() as i32 - b.min_y) >> 4,
-            (camera.z.floor() as i32) >> 4,
-        );
-        let centre = [eye.0 * 16 + 8, eye.1 * 16 + b.min_y + 8, eye.2 * 16 + 8];
-        let axis = |d: usize| [1, 2, 0][d / 2];
         let mut queue = VecDeque::new();
         for &k in seeds {
             if in_box(k) && nodes.contains_key(&k) {
@@ -1362,9 +1309,6 @@ fn differential_propagate_changes_matches_reference_partial_update() {
                 }
                 out & 0x3f
             };
-            let distant = (key.0 - eye.0).abs() > DISTANT_SECTIONS
-                || (key.1 - eye.1).abs() > DISTANT_SECTIONS
-                || (key.2 - eye.2).abs() > DISTANT_SECTIONS;
             for (d, step) in STEPS.iter().enumerate() {
                 if exits & (1 << d) == 0 || node.directions & (1 << (d ^ 1)) != 0 {
                     continue;
@@ -1373,59 +1317,11 @@ fn differential_propagate_changes_matches_reference_partial_update() {
                 if !in_box(next) {
                     continue;
                 }
-                if distant {
-                    let origin = [key.0 * 16, key.1 * 16 + b.min_y, key.2 * 16];
-                    let far = |c: usize| {
-                        if c == axis(d) {
-                            centre[c] > origin[c]
-                        } else {
-                            centre[c] < origin[c]
-                        }
-                    };
-                    let mut check = DVec3::new(
-                        f64::from(origin[0] + if far(0) { 16 } else { 0 }),
-                        f64::from(origin[1] + if far(1) { 16 } else { 0 }),
-                        f64::from(origin[2] + if far(2) { 16 } else { 0 }),
-                    );
-                    let len = |v: DVec3| (v.x * v.x + (v.y * v.y + v.z * v.z)).sqrt();
-                    let to = camera - check;
-                    let step_v = to * (1.0 / len(to)) * SECTION_DIAGONAL;
-                    let mut visible = true;
-                    let max_y = f64::from(b.min_y + b.sections * 16 - 1);
-                    let min_yf = f64::from(b.min_y);
-                    while {
-                        let d = check - camera;
-                        d.x * d.x + (d.y * d.y + d.z * d.z) > DISTANT_SQR
-                    } {
-                        check += step_v;
-                        if check.y > max_y || check.y < min_yf {
-                            break;
-                        }
-                        let sec = (
-                            floor(check.x) >> 4,
-                            (floor(check.y) - b.min_y) >> 4,
-                            floor(check.z) >> 4,
-                        );
-                        let hit = if in_box(sec) {
-                            nodes.contains_key(&sec)
-                        } else {
-                            *sky_reached
-                                && (sec.0 - b.from.0).abs() <= b.radius
-                                && (sec.2 - b.from.2).abs() <= b.radius
-                                && sec.1 >= b.y0 + b.height
-                                && (0..=b.sections).contains(&sec.1)
-                        };
-                        if !hit {
-                            visible = false;
-                            break;
-                        }
-                    }
-                    if !visible {
-                        continue;
-                    }
-                }
                 if let Some(existing) = nodes.get_mut(&next) {
-                    existing.entered |= 1 << (d ^ 1);
+                    if existing.entered & (1 << (d ^ 1)) == 0 {
+                        existing.entered |= 1 << (d ^ 1);
+                        queue.push_back(next);
+                    }
                 } else {
                     nodes.insert(
                         next,
@@ -1498,14 +1394,12 @@ fn differential_propagate_changes_matches_reference_partial_update() {
                 radius: g.radius,
                 y0: g.y0,
                 height: g.height,
-                min_y: g.min_y,
-                sections: g.sections,
             },
         )
     };
 
     // Phase 1: punch a doorway in the near wall (dx = 1) -> propagates up to distant wall.
-    // Phase 2: punch a doorway in the distant wall (dx = 4) -> exercises distant ray walk.
+    // Phase 2: punch a doorway in the distant wall (dx = 4) -> a distant section opens.
     // Phase 3: remove a whole column on dz = -2 -> exercises remove_column + partial update.
     // Phase 4: unreachable edit behind walls -> generation must NOT move.
     let phases: [&[(SectionKey, Option<u64>)]; 4] = [
@@ -1525,7 +1419,7 @@ fn differential_propagate_changes_matches_reference_partial_update() {
                 Some(v) => {
                     let before = vis_map.get(&k).copied().unwrap_or(ALL_VISIBLE);
                     set_both(&mut o, &mut vis_map, k, v);
-                    if before != v {
+                    if v & !before != 0 {
                         seeds.push(k);
                     }
                 }
@@ -1540,15 +1434,8 @@ fn differential_propagate_changes_matches_reference_partial_update() {
             }
         }
         let gen_before = o.generation();
-        o.propagate_changes(camera);
-        let expected_grew = ref_partial(
-            &mut ref_nodes,
-            &mut ref_sky,
-            &vis_map,
-            graph_box,
-            camera,
-            &seeds,
-        );
+        o.propagate_changes();
+        let expected_grew = ref_partial(&mut ref_nodes, &mut ref_sky, &vis_map, graph_box, &seeds);
         assert_eq!(o.generation() != gen_before, expected_grew);
         grew_count += usize::from(expected_grew);
         assert!(o.reach_is_exact());
@@ -1577,17 +1464,16 @@ fn differential_propagate_changes_matches_reference_partial_update() {
     }
     assert!(grew_count >= 2, "expected multiple growing partial updates");
 
-    // Follow-up full search must match vanilla reference bit-for-bit.
     o.settle(camera, radius);
     o.settle(camera, radius);
-    assert_eq!(reached(&o), reference(&o.columns, camera, radius, true));
+    check_sight(&o, camera, radius);
 }
 
 /// Exercises full RD 32 column count (4,761 columns -> 128x128 toroidal grid
 /// with 0 collisions), +140-chunk east & south flight wraparound across
 /// toroidal boundaries, differential search at the wrapped coordinates, and
 /// zero-allocation steady-state `SearchScratch` / `Graph` buffer reuse for
-/// both inside-world and above-world (`seed_outside`) RD 32 searches.
+/// both inside-world and above-world RD 32 searches.
 #[test]
 fn rd32_toroidal_wraparound_and_zero_alloc_scratch_reuse() {
     let mut o = Occlusion::new(-64, 24);
@@ -1620,48 +1506,38 @@ fn rd32_toroidal_wraparound_and_zero_alloc_scratch_reuse() {
     }
     let mut graph = Graph::default();
     let mut scratch = SearchScratch::default();
-    let inside_cam = |cx: i32, cz: i32| {
-        DVec3::new(
-            f64::from(cx * 16) + 8.0,
-            f64::from(2 * 16 - 64) + 8.0,
-            f64::from(cz * 16) + 8.0,
-        )
+    let inside_cam = |cx: i32, cz: i32| Eye {
+        section: (cx, 2, cz),
+        cell: [0, 1, 0],
     };
-    let above_cam = |cx: i32, cz: i32| {
-        DVec3::new(
-            f64::from(cx * 16) + 5.3,
-            f64::from(26 * 16 - 64) + 4.0,
-            f64::from(cz * 16) + 11.7,
-        )
+    let above_cam = |cx: i32, cz: i32| Eye {
+        section: (cx, 26, cz),
+        cell: [1, 0, 1],
     };
 
     // Warm up buffers at RD 32 (radius = 32, side = 65, 4,225 columns) for
-    // both inside-world and above-world (`seed_outside`) searches.
+    // both inside-world and above-world searches.
     graph.search(&o.columns, inside_cam(0, 0), 32, &mut scratch);
     graph.search(&o.columns, above_cam(0, 0), 32, &mut scratch);
     assert_eq!(scratch.col_slots.len(), 65 * 65);
-    assert_eq!(scratch.seeds.len(), 65 * 65);
 
     let col_slots_buf = (scratch.col_slots.as_ptr(), scratch.col_slots.capacity());
-    let seeds_buf = (scratch.seeds.as_ptr(), scratch.seeds.capacity());
-    let queue_cap = scratch.queue.capacity();
+    let along_x_buf = (scratch.along_x.as_ptr(), scratch.along_x.capacity());
     let dir_buf = (graph.directions.as_ptr(), graph.directions.capacity());
     let bits_buf = (graph.bits.as_ptr(), graph.bits.capacity());
     let entered_buf = (graph.entered.as_ptr(), graph.entered.capacity());
-    let rays_buf = (graph.rays.as_ptr(), graph.rays.capacity());
 
     for &(cx, cz) in &[(1, -1), (-2, 2), (2, 1), (-1, -2)] {
-        for camera in [inside_cam(cx, cz), above_cam(cx, cz)] {
-            graph.search(&o.columns, camera, 32, &mut scratch);
+        for eye in [inside_cam(cx, cz), above_cam(cx, cz)] {
+            graph.search(&o.columns, eye, 32, &mut scratch);
             assert_eq!(
                 (scratch.col_slots.as_ptr(), scratch.col_slots.capacity()),
                 col_slots_buf
             );
             assert_eq!(
-                (scratch.seeds.as_ptr(), scratch.seeds.capacity()),
-                seeds_buf
+                (scratch.along_x.as_ptr(), scratch.along_x.capacity()),
+                along_x_buf
             );
-            assert_eq!(scratch.queue.capacity(), queue_cap);
             assert_eq!(
                 (graph.directions.as_ptr(), graph.directions.capacity()),
                 dir_buf
@@ -1671,7 +1547,6 @@ fn rd32_toroidal_wraparound_and_zero_alloc_scratch_reuse() {
                 (graph.entered.as_ptr(), graph.entered.capacity()),
                 entered_buf
             );
-            assert_eq!((graph.rays.as_ptr(), graph.rays.capacity()), rays_buf);
         }
     }
 
@@ -1724,24 +1599,7 @@ fn rd32_toroidal_wraparound_and_zero_alloc_scratch_reuse() {
     o.settle(wrapped_cam, 6);
     o.settle(wrapped_cam, 6);
     assert!(o.reach_is_exact());
-    let g = o.graph.as_ref().expect("searched");
-    let full = reference(&o.columns, wrapped_cam, 6, true);
-    let from = o.columns.section_of(wrapped_cam);
-    let side = 13;
-    let full_h = o.columns.sections + 2;
-    for x in from.0 - 6..=from.0 + 6 {
-        for z in from.2 - 6..=from.2 + 6 {
-            for y in -1..=o.columns.sections {
-                let expected =
-                    full[(((z - from.2 + 6) * side + x - from.0 + 6) * full_h + y + 1) as usize];
-                let actual = o.contains((x, y, z));
-                assert!(!expected || actual, "wrapped search hid ({x},{y},{z})");
-                if actual && !expected {
-                    assert!(y >= g.y0 + g.height);
-                }
-            }
-        }
-    }
+    check_sight(&o, wrapped_cam, 6);
 }
 
 /// Verifies that the render-thread fallback (`worker = None`) reuses
@@ -1756,7 +1614,7 @@ fn render_thread_fallback_reuses_spare_and_matches_worker() {
     random_world(&mut fallback, 0x1234_5678, 700, 6);
 
     // Warm up both `graph` and `spare` at full height (above-world searches
-    // always allocate `sections + 2` and populate `scratch.seeds`).
+    // always allocate `sections + 2` and the largest `scratch.along_x`).
     let warmup = [
         at((0, 9, 0)) + DVec3::new(1.2, 0.0, 3.4),
         at((2, 9, -2)) + DVec3::new(1.5, 0.0, -2.3),
@@ -1776,7 +1634,7 @@ fn render_thread_fallback_reuses_spare_and_matches_worker() {
     let buf_a = fallback.graph.as_ref().unwrap().directions.as_ptr();
     let buf_b = fallback.spare.directions.as_ptr();
     let col_slots_ptr = fallback.scratch.col_slots.as_ptr();
-    let seeds_ptr = fallback.scratch.seeds.as_ptr();
+    let along_x_ptr = fallback.scratch.along_x.as_ptr();
 
     let cameras = [
         at((0, 2, 0)) + DVec3::new(2.1, -3.4, 4.7),
@@ -1802,49 +1660,6 @@ fn render_thread_fallback_reuses_spare_and_matches_worker() {
             "fallback must ping-pong warm graph/spare buffers without reallocating"
         );
         assert_eq!(fallback.scratch.col_slots.as_ptr(), col_slots_ptr);
-        assert_eq!(fallback.scratch.seeds.as_ptr(), seeds_ptr);
+        assert_eq!(fallback.scratch.along_x.as_ptr(), along_x_ptr);
     }
-}
-
-/// Verifies `walk()` using L1-resident `contains_bit()` matches `reference`
-/// bit-for-bit on distant (> 60 block) rays across walls, pinholes, and
-/// overhangs at negative coordinates.
-#[test]
-fn walk_contains_bit_matches_directions_in_distant_rays() {
-    let mut o = Occlusion::new(-64, 6);
-    let (ox, oz) = (-300, -150);
-    // Wall at dx = +2 with a pinhole at (y=2, dz=0) and overhang at y=4.
-    for dz in -4..=4 {
-        for y in 0..6 {
-            if !(dz == 0 && y == 2) {
-                o.set((ox + 2, y, oz + dz), 0);
-            }
-        }
-    }
-    for dx in 3..=7 {
-        for dz in -3..=3 {
-            o.set((ox + dx, 4, oz + dz), 0);
-        }
-    }
-    let camera = DVec3::new(
-        f64::from(ox * 16) + 11.3,
-        f64::from(2 * 16 - 64) + 5.7,
-        f64::from(oz * 16) + 3.9,
-    );
-    o.settle(camera, 12);
-    o.settle(camera, 12);
-    assert!(o.reach_is_exact());
-    let actual = reached(&o);
-    let with_rays = reference(&o.columns, camera, 12, true);
-    let without_rays = reference(&o.columns, camera, 12, false);
-    assert_eq!(actual, with_rays);
-    let culled_by_rays = without_rays
-        .iter()
-        .zip(&actual)
-        .filter(|(a, b)| **a && !**b)
-        .count();
-    assert!(
-        culled_by_rays >= 10,
-        "distant rays must actively cull behind wall ({culled_by_rays})"
-    );
 }
