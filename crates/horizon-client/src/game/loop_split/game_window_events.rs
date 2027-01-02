@@ -813,10 +813,11 @@ impl Game<'_> {
             .profiler
             .frame(self.debug, now.elapsed(), &frame_spans);
         let mut perf_times = None;
+        let loading = self.terrain_loading();
         let (settled, playing) = frame_autotune::frame_activity(
             context,
             self.screen,
-            || self.streaming.terrain_loading(),
+            || loading,
             self.screen_over_playing()
                 || self.remote_screen_up()
                 || self.integrated_starting.is_some()
@@ -843,7 +844,7 @@ impl Game<'_> {
                 if !exporting && let Some(presented) = presented_elapsed {
                     frame_autotune::observe(
                         &self.settings.horizon,
-                        settled,
+                        (settled, loading),
                         (&mut self.gpu_culling_auto, &mut self.dynamic_resolution),
                         &mut self.frame_graph,
                         r,

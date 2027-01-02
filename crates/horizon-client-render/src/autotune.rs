@@ -13,7 +13,9 @@
 //! few times, not every half minute.
 //!
 //! A verdict is the medians of a window of frames (`WINDOW`), which a few slow frames (a chunk
-//! load, say) don't move. Nothing here reads the GPU or draws anything: the caller feeds it the
+//! load, say) don't move. Loading itself is not a few frames, and its last work drains after it,
+//! so the seconds after a load aren't measured either: compared with them, a trial on a loaded
+//! world looks faster whatever it did. Nothing here reads the GPU or draws anything: the caller feeds it the
 //! frames and applies what it answers.
 
 /// Frames in one verdict.
@@ -33,6 +35,13 @@ const KEEP_BELOW: f32 = 0.97;
 const FRAME_HOLDS: f32 = 1.02;
 /// Windows of CPU-bound frames in a row before a trial.
 const STREAK: u8 = 2;
+/// Loading this long, in milliseconds, is a load whose tail is left out: a world joined or a
+/// teleport, not the few columns a walking player brings in.
+const LOAD_MS: f32 = 2_000.0;
+
+/// How long after such a load, in milliseconds of frames, before frames count.
+const LOAD_TAIL_MS: f32 = 5_000.0;
+
 /// Windows left out after a switch, while its effects settle.
 const SETTLE: u8 = 1;
 /// How long, in milliseconds of frames watched, after the first and the second trial that didn't
@@ -66,6 +75,10 @@ pub struct GpuCullingAuto {
     before_frame: f32,
     /// Windows still left out after a switch.
     settling: u8,
+    /// How long the loading now going on has lasted, and what is left of the tail to leave out
+    /// after a long one, in milliseconds.
+    loading_ms: f32,
+    tail_ms: f32,
     /// The frames watched so far, in milliseconds of their own time.
     clock_ms: f64,
     /// When the next trial may start, on that clock.
@@ -98,6 +111,8 @@ impl GpuCullingAuto {
             before: 0.0,
             before_frame: 0.0,
             settling: 0,
+            loading_ms: 0.0,
+            tail_ms: 0.0,
             clock_ms: 0.0,
             retry_at_ms: 0.0,
             rejected: 0,
@@ -129,19 +144,44 @@ impl GpuCullingAuto {
         *self = Self::with_integrated(integrated);
     }
 
-    /// Only compare eligible CPU frames with frames that actually ran GPU culling.
+    /// Only compare eligible CPU frames with frames that actually ran GPU culling. `settled`:
+    /// the frame counts; `loading`: terrain is loading, which a menu that leaves it unsettled
+    /// is not.
     pub fn observe_frame(
         &mut self,
         sample: Option<bool>,
         settled: bool,
+        loading: bool,
         cpu_ms: f32,
         gpu_ms: Option<f32>,
         frame_ms: f32,
     ) -> Option<bool> {
+        if !loading {
+            self.loading_ms = 0.0;
+        } else {
+            self.loading_ms += frame_ms;
+            if self.loading_ms >= LOAD_MS {
+                // The windows begun before the load are of another scene.
+                self.tail_ms = LOAD_TAIL_MS;
+                self.cpu.clear();
+                self.gpu.clear();
+                self.frame.clear();
+                self.streak = 0;
+                // A trial's baseline is of that scene too: try again, with no rejection.
+                if self.state == State::Trial {
+                    return self.abandon_trial();
+                }
+            }
+        }
         if sample == Some(self.on) {
-            return settled
-                .then(|| self.observe(cpu_ms, gpu_ms, frame_ms))
-                .flatten();
+            if !settled {
+                return None;
+            }
+            if self.tail_ms > 0.0 {
+                self.tail_ms -= frame_ms;
+                return None;
+            }
+            return self.observe(cpu_ms, gpu_ms, frame_ms);
         }
         // Restart without charging a rejection or losing retry history.
         self.cpu.clear();
@@ -149,12 +189,17 @@ impl GpuCullingAuto {
         self.frame.clear();
         self.streak = 0;
         if self.state == State::Trial {
-            self.state = State::Watching;
-            self.settling = 0;
-            self.on = false;
-            return Some(false);
+            return self.abandon_trial();
         }
         None
+    }
+
+    /// Switches a trial off without a verdict.
+    fn abandon_trial(&mut self) -> Option<bool> {
+        self.state = State::Watching;
+        self.settling = 0;
+        self.on = false;
+        Some(false)
     }
 
     /// One frame's CPU time, a GPU time where its timestamps have arrived, and its whole time,
@@ -434,27 +479,76 @@ mod tests {
     #[test]
     fn bypassed_frames_restart_the_comparison_without_a_rejection() {
         let mut auto = GpuCullingAuto::new();
-        let baseline =
-            |auto: &mut GpuCullingAuto| auto.observe_frame(Some(false), true, 5.0, Some(2.0), 5.0);
+        let baseline = |auto: &mut GpuCullingAuto| {
+            auto.observe_frame(Some(false), true, false, 5.0, Some(2.0), 5.0)
+        };
         for _ in 0..2 * WINDOW - 1 {
             assert_eq!(baseline(&mut auto), None);
         }
-        assert_eq!(auto.observe_frame(None, true, 3.0, Some(2.0), 3.0), None);
+        assert_eq!(
+            auto.observe_frame(None, true, false, 3.0, Some(2.0), 3.0),
+            None
+        );
         for _ in 0..2 * WINDOW - 1 {
             assert_eq!(baseline(&mut auto), None);
         }
         assert_eq!(baseline(&mut auto), Some(true));
         window(&mut auto, 5.0, 2.0);
         assert_eq!(
-            auto.observe_frame(None, true, 3.0, Some(2.0), 3.0),
+            auto.observe_frame(None, true, false, 3.0, Some(2.0), 3.0),
             Some(false)
         );
         assert_eq!(window(&mut auto, 5.0, 2.0), None);
         assert_eq!(window(&mut auto, 5.0, 2.0), Some(true));
         window(&mut auto, 5.0, 2.0);
         window(&mut auto, 3.0, 2.0);
-        assert_eq!(auto.observe_frame(None, true, 3.0, Some(2.0), 3.0), None);
+        assert_eq!(
+            auto.observe_frame(None, true, false, 3.0, Some(2.0), 3.0),
+            None
+        );
         assert_eq!(auto.state(), "kept");
+    }
+
+    /// A join's frames, and the ones still draining its work, are CPU-bound on a machine whose
+    /// loaded world is not: they start no trial.
+    #[test]
+    fn the_seconds_after_a_load_are_not_measured() {
+        let mut auto = GpuCullingAuto::new();
+        let frame = |auto: &mut GpuCullingAuto, loading: bool, cpu: f32| {
+            auto.observe_frame(Some(false), !loading, loading, cpu, Some(1.0), cpu)
+        };
+        for _ in 0..1000 {
+            assert_eq!(frame(&mut auto, true, 5.0), None);
+        }
+        // 4.9 s of the tail.
+        for _ in 0..980 {
+            assert_eq!(frame(&mut auto, false, 5.0), None);
+        }
+        // Loaded, the GPU limits the frame.
+        for _ in 0..WINDOW * 4 {
+            assert_eq!(frame(&mut auto, false, 0.8), None);
+        }
+        assert!(!auto.on());
+    }
+
+    /// A teleport's load during a trial ends it, as the scene it was compared with is gone; a
+    /// long stay in a menu neither ends one nor holds the frames after it back.
+    #[test]
+    fn a_long_load_ends_a_trial_and_a_menu_does_not() {
+        let mut auto = GpuCullingAuto::new();
+        window(&mut auto, 5.0, 2.0);
+        assert_eq!(window(&mut auto, 5.0, 2.0), Some(true));
+        for _ in 0..1000 {
+            let menu = auto.observe_frame(Some(true), false, false, 5.0, Some(2.0), 5.0);
+            assert_eq!(menu, None);
+        }
+        assert_eq!(auto.state(), "trial");
+        let ended: Vec<_> = (0..1000)
+            .filter_map(|_| auto.observe_frame(Some(true), false, true, 5.0, Some(2.0), 5.0))
+            .collect();
+        assert_eq!(ended, [false]);
+        assert_eq!(auto.state(), "watching");
+        assert!(!auto.on());
     }
 
     #[test]

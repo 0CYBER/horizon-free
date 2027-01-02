@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 /// would read as a slow scene).
 pub fn observe(
     g: &Graphics,
-    settled: bool,
+    (settled, loading): (bool, bool),
     (culling, dynamic): (&mut GpuCullingAuto, &mut DynamicResolution),
     graph: &mut FrameGraph,
     r: &mut Renderer,
@@ -27,8 +27,14 @@ pub fn observe(
         .then(|| dynamic.scale(g.resolution_scale));
     let gpu_ms = r.gpu_times.last().copied();
     if g.gpu_culling == GpuCullingMode::Auto
-        && let Some(on) =
-            culling.observe_frame(r.gpu_culling_sample(), settled, cpu_ms, gpu_ms, frame_ms)
+        && let Some(on) = culling.observe_frame(
+            r.gpu_culling_sample(),
+            settled,
+            loading,
+            cpu_ms,
+            gpu_ms,
+            frame_ms,
+        )
     {
         log::info!(
             "Horizon: GPU Culling Auto turns it {} ({})",
