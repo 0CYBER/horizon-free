@@ -232,6 +232,8 @@ Native shader packs without displacement (Daybreak among them) work with it. Cla
 
 Upscaling (`upscaling` in `horizon-graphics.txt`) renders the world smaller than the resolution scale's size and lets TAA rebuild it at that size: Native 1×, Quality 1.5×, Balanced 1.7×, Performance 2× and Ultra Performance 3× fewer pixels along each axis (FSR's and DLSS's ratios). The jitter then runs over 8 frames per output pixel, and each frame counts in an output pixel by how near its sample lands. The button shows only while Anti-aliasing is TAA; leaving TAA goes back to Native. Textures keep the mipmap level of the smaller frame, so far blocks are softer than at Native.
 
+Upscaling Sharpness (`upscalingSharpness` in `horizon-graphics.txt`, 0 to 100, 85 by default) sharpens that rebuilt picture. It also works under a `shaders/` pack with a `final` program, where TAA is off: when the pack draws fewer pixels than the window has, `final`'s picture is enlarged with a cubic filter as strong as the setting, and at 0 with a plain bilinear one. A pack without a `final` keeps the plain copy.
+
 Upscalers come in two kinds. AMD FSR is MIT-licensed, so it lives in this repository (Frame Generation below). NVIDIA
 DLSS and other NVIDIA-licensed technology never do: the project decided on 2026-11-09 that they go in an optional
 [native mod](native-mods.md) that downloads NVIDIA's libraries itself on the player's machine, so the repository and
