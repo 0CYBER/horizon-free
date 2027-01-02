@@ -671,7 +671,8 @@ impl Game<'_> {
                     source,
                     original: amount,
                     actual: outcome.dealt,
-                    blocked: outcome.blocked > 0.0,
+                    // A blocked snowball stops 0 damage.
+                    blocked: outcome.blocked > 0.0 || outcome.fully_blocked,
                 },
                 // The player's effects at the hurt, before any the hit
                 // applies afterwards (a shulker bullet's levitation): the

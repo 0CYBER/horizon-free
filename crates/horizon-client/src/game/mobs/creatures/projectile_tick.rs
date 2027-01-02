@@ -965,14 +965,7 @@ impl Game<'_> {
                 }
                 Some(conn)
                     if p.owner == Some(Who::Player)
-                        && matches!(
-                            p.kind,
-                            ProjectileKind::Arrow { .. }
-                                | ProjectileKind::Snowball
-                                | ProjectileKind::IceBall
-                                | ProjectileKind::Thrown(_)
-                                | ProjectileKind::WindCharge
-                        )
+                        && super::lan_pvp::asks_to_hurt_players(&p.kind)
                         && !self.projectile_hit_on_host_allowed(conn) =>
                 {
                     // Refuse damage but still let the projectile bounce, break or burst.

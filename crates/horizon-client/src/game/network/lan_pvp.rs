@@ -21,6 +21,19 @@ use horizon_client::{
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_protocol::packets::play::{self, Clientbound as C};
 
+/// The player projectiles whose hit on another player mods may refuse (`AttackEntity`), the same
+/// for a host and a guest: those that hurt or push. A pearl asks in `pearl_player_contact`.
+pub(super) fn asks_to_hurt_players(kind: &ProjectileKind) -> bool {
+    matches!(
+        kind,
+        ProjectileKind::Arrow { .. }
+            | ProjectileKind::Snowball
+            | ProjectileKind::IceBall
+            | ProjectileKind::Thrown(_)
+            | ProjectileKind::WindCharge
+    )
+}
+
 /// The player projectiles that meet other players: arrows (their hurt), and
 /// snowballs, eggs and mods' thrown types, which break on them
 /// (`Player.hurtServer` takes no 0 damage), and splash and lingering potions
@@ -499,8 +512,7 @@ impl Game<'_> {
         };
         let Victim::Guest(conn) = victim;
         let refused = !self.player_may_harm(target.as_ref(), attacker.as_ref())
-            || (matches!(p.kind, ProjectileKind::Arrow { .. })
-                && !self.player_projectile_allowed(p.guest, conn));
+            || (asks_to_hurt_players(&p.kind) && !self.player_projectile_allowed(p.guest, conn));
         let on_player = Hit::Entity {
             who: Who::Player,
             at,

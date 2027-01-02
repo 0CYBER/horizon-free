@@ -129,6 +129,29 @@ fn death_weapon_refused_crossbow_cannot_replace_accepted_longbow() {
     });
 }
 
+/// `ThrowableBallProjectile.getWeaponItem`: the thrown stack, components and all.
+#[test]
+#[ignore = "daily"]
+fn death_weapon_snowball_is_the_thrown_stack() {
+    crate::game::native_entity_refs::tests::run_on_guest_stack(|| {
+        if isolated() {
+            return;
+        }
+        let mut ball = ItemStack::new("minecraft:snowball", 1);
+        ball.data_mut()
+            .set_loot_name("minecraft:custom_name", &serde_json::json!("Ice"));
+        fixture(Some(ball.clone()), |game| {
+            game.mobs.push(victim(game));
+            let mut shot = Projectile::new(ProjectileKind::Snowball, Vec3::ZERO, None);
+            shot.id = 912;
+            shot.set_thrown_item(&ball);
+            assert!(hit(game, &shot, 100.0));
+            let dead = game.mobs.iter().find(|mob| mob.id == 70).unwrap().clone();
+            game.mob_died(&dead);
+        });
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn death_weapon_dispenser_arrow_without_recorded_weapon_is_none() {

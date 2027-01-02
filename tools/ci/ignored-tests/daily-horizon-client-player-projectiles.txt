@@ -1,4 +1,6 @@
+horizon-client game::creatures::death_weapon::review_tests::death_weapon_snowball_is_the_thrown_stack lib daily resources
 horizon-client game::lan_pvp::player_projectile_tests::a_guest_pearl_landing_on_a_teammate_takes_only_its_thrower lib daily resources
+horizon-client game::lan_pvp::player_projectile_tests::a_mod_can_refuse_a_snowball_on_a_guest lib daily resources
 horizon-client game::lan_pvp::player_projectile_tests::a_projectile_pushes_a_player_along_its_flight lib daily resources
 horizon-client game::lan_pvp::player_projectile_tests::a_shield_blocks_by_where_the_arrow_hit lib daily resources
 horizon-client game::lan_pvp::player_projectile_tests::a_shield_stops_a_snowball_from_the_front_only lib daily resources

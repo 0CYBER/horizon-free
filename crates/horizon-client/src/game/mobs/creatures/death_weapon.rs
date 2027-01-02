@@ -50,20 +50,22 @@ impl Game<'_> {
             shot.kind,
             ProjectileKind::Arrow { .. } | ProjectileKind::Trident { .. }
         );
-        let weapon = shot.arrow.as_ref().and_then(|arrow| {
+        // `ThrowableBallProjectile.getWeaponItem`: the ball itself. Eggs and pearls have none.
+        let ball = matches!(
+            shot.kind,
+            ProjectileKind::Snowball | ProjectileKind::IceBall | ProjectileKind::Thrown(_)
+        )
+        .then(|| shot.thrown_stack())
+        .flatten();
+        let weapon = ball.as_ref().or_else(|| {
+            let arrow = shot.arrow.as_ref()?;
             if matches!(shot.kind, ProjectileKind::Trident { .. }) {
                 Some(&arrow.pickup_item)
             } else {
                 arrow.fired_from_weapon.as_ref()
             }
         });
-        // `ThrowableBallProjectile.getWeaponItem`: the ball itself. Eggs and pearls have none.
-        attack.projectile_weapon_item = match shot.kind {
-            ProjectileKind::Snowball | ProjectileKind::IceBall | ProjectileKind::Thrown(_) => {
-                shot.thrown_stack().map(|stack| stack.item)
-            }
-            _ => weapon.map(|stack| stack.item.clone()),
-        };
+        attack.projectile_weapon_item = weapon.map(|stack| stack.item.clone());
         Self::set_projectile_weapon(attack, weapon);
     }
     /// Only listeners need a saved weapon copy; physical family classification never does.
