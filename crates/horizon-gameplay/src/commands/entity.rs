@@ -19,9 +19,9 @@ pub trait EntityHost: CommandHost {
     /// `players` allows player selectors.
     fn select_entities(&mut self, ctx: &Context, name: &str, players: bool) -> R<Vec<EntityRef>>;
     /// The entity's display name, as feedback shows it.
-    fn entity_name(&self, entity: EntityRef) -> Text;
+    fn entity_name(&mut self, entity: EntityRef) -> Text;
     /// The entity's position, if it has one.
-    fn entity_position(&self, entity: EntityRef) -> Option<[f64; 3]>;
+    fn entity_position(&mut self, entity: EntityRef) -> Option<[f64; 3]>;
     /// A position argument of the command, resolved against its source.
     fn position_arg(&self, ctx: &Context, name: &str) -> Option<[f64; 3]>;
     /// The command source's position.

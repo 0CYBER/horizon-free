@@ -706,8 +706,8 @@ impl Game<'_> {
         level: super::Dim,
         pos: [f64; 3],
     ) -> Option<[f64; 3]> {
-        let (Some(entity), Some(from)) = (self.network_entity_id(t), self.target_position(t))
-        else {
+        let from = self.where_held(t, |g| g.target_position(t));
+        let (Some(entity), Some(from)) = (self.network_entity_id(t), from) else {
             return Some(pos);
         };
         if !self.native_authoritative() {
@@ -914,19 +914,21 @@ impl Game<'_> {
                 // EntityAnchorArgument.Anchor.apply: the feet, or the eyes.
                 let eyes = matches!(ctx.get("facingAnchor"), Some(Arg::Anchor(true)));
                 facing_entity = Some((e, eyes));
-                let eye_height = if eyes { self.target_eye_height(e) } else { 0.0 };
-                self.target_position(e)
-                    .map(|p| [p[0], p[1] + eye_height, p[2]])
+                self.where_held(e, |g| {
+                    let eye_height = if eyes { g.target_eye_height(e) } else { 0.0 };
+                    g.target_position(e)
+                        .map(|p| [p[0], p[1] + eye_height, p[2]])
+                })
             }
             _ => None,
         };
         // Entity.lookAt: from the source's anchor (the feet, unless `anchored
         // eyes`) on the teleported entity, so the eyes depend on the target.
         let anchored_eyes = self.command_source.is_some_and(|s| s.eyes);
-        let look_at = |this: &Self, t: Target, at: [f64; 3]| {
+        let look_at = |this: &mut Self, t: Target, at: [f64; 3]| {
             let f = facing?;
             let eye = if anchored_eyes {
-                at[1] + this.target_eye_height(t)
+                at[1] + this.where_held(t, |g| g.target_eye_height(t))
             } else {
                 at[1]
             };

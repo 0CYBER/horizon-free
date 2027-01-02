@@ -242,7 +242,7 @@ impl Game<'_> {
     }
 
     /// The sender of the command running here, as another game runs it: with the source now in place.
-    fn sender(&self, routed: bool) -> RemoteSource {
+    fn sender(&mut self, routed: bool) -> RemoteSource {
         let source = self.command_source.unwrap_or_else(|| self.player_source());
         let hops = self.regions.remote_source.as_ref().map_or(0, |s| s.hops);
         match self.regions.remote_source.clone() {

@@ -2,6 +2,11 @@
 
 impl Game<'_> {
     pub(in crate::game) fn slot_get(&mut self, s: &Slot) -> Option<ItemStack> {
+        if let Some(t) = s.entity()
+            && let Some(stack) = self.in_other_level(t, |g| g.slot_get(s))
+        {
+            return stack;
+        }
         match s {
             Slot::Contents(..) => None,
             Slot::ContentItem(parent, component, index) => {
@@ -337,6 +342,13 @@ impl Game<'_> {
         stack: Option<ItemStack>,
         original: Option<&ItemStack>,
     ) -> bool {
+        if let Some(t) = slot.entity()
+            && let Some(back) = self.enter_level_holding(t)
+        {
+            let written = self.slot_set_minted_by_command(slot, stack, original);
+            self.enter_command_level(back);
+            return written;
+        }
         if !self.provenance_on() || !self.equipment_slot_accepts(slot, &stack) {
             return self.slot_set_by_command(slot, stack);
         }
@@ -478,6 +490,13 @@ impl Game<'_> {
         stack: Option<ItemStack>,
         effects: bool,
     ) -> bool {
+        if let Some(t) = s.entity()
+            && let Some(back) = self.enter_level_holding(t)
+        {
+            let written = self.slot_set_with_effects(s, stack, effects);
+            self.enter_command_level(back);
+            return written;
+        }
         let stack = stack.filter(|s| s.count > 0 && &*s.item != "minecraft:air");
         if matches!(
             s,

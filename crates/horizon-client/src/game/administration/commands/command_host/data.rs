@@ -1,5 +1,5 @@
 use super::super::data::DataRef;
-use crate::game::Game;
+use crate::game::{Dim, Game};
 use horizon_client::{command_storage::CommandStorage, nbt_path::NbtPath, text::Text};
 use horizon_core::nbt::{SavedOrder, SavedTag, Tag};
 use horizon_gameplay::commands::{
@@ -11,6 +11,19 @@ use horizon_gameplay::commands::{
 pub(in crate::game) struct DataTarget<'a, 'g> {
     pub(in crate::game) game: &'a mut Game<'g>,
     pub(in crate::game) target: DataRef,
+    /// The level the command runs in, which the target need not be in.
+    pub(in crate::game) home: Dim,
+}
+
+impl<'g> DataTarget<'_, 'g> {
+    fn in_command_level<T>(&mut self, f: impl FnOnce(&mut Game<'g>) -> R<T>) -> R<T> {
+        let back = self.game.enter_command_level(self.home);
+        let result = f(self.game);
+        if let Some(back) = back {
+            self.game.enter_command_level(back);
+        }
+        result
+    }
 }
 
 impl CommandHost for DataTarget<'_, '_> {
@@ -46,8 +59,10 @@ impl DataHost for DataTarget<'_, '_> {
         Game::set_saved_data_of(self.game, &self.target, data)
     }
     fn saved_source_data(&mut self, ctx: &horizon_client::command::Context) -> R<SavedTag> {
-        let source = Game::data_ref(self.game, ctx, 1)?;
-        Game::saved_data_of(self.game, &source)
+        self.in_command_level(|g| {
+            let source = g.data_ref(ctx, 1)?;
+            g.saved_data_of(&source)
+        })
     }
     fn data_of(&mut self) -> R<Tag> {
         Game::data_of(self.game, &self.target)
@@ -80,31 +95,35 @@ impl DataHost for DataTarget<'_, '_> {
         Game::system_feedback(self.game, message);
     }
     fn source_data(&mut self, ctx: &horizon_client::command::Context) -> R<Tag> {
-        let source = Game::data_ref(self.game, ctx, 1)?;
-        Game::data_of(self.game, &source)
+        self.in_command_level(|g| {
+            let source = g.data_ref(ctx, 1)?;
+            g.data_of(&source)
+        })
     }
     fn compute_source(&mut self, ctx: &horizon_client::command::Context, integer: bool) -> R<Tag> {
-        let compute = Game::compute_context(self.game, ctx)?;
-        let registry = if integer {
-            "minecraft:context_int_provider"
-        } else {
-            "minecraft:context_float_provider"
-        };
-        let (_, provider) = Game::provider_arg(self.game, ctx, registry)?;
-        if integer {
-            // ContextIntProvider.getInt: an ArithmeticException reads as 0.
-            let value = Game::provider_int(self.game, &provider, &compute, 0).unwrap_or(0);
-            Ok(Tag::Int(value))
-        } else {
-            // ContextFloatProvider.getFloat: a failure or a non-finite
-            // value reads as 0.
-            let value = Game::provider_float(self.game, &provider, &compute, 0).unwrap_or(0.0);
-            let value = if value.is_finite() { value } else { 0.0 };
-            Ok(Tag::Float(value.to_bits()))
-        }
+        self.in_command_level(|g| {
+            let compute = g.compute_context(ctx)?;
+            let registry = if integer {
+                "minecraft:context_int_provider"
+            } else {
+                "minecraft:context_float_provider"
+            };
+            let (_, provider) = g.provider_arg(ctx, registry)?;
+            if integer {
+                // ContextIntProvider.getInt: an ArithmeticException reads as 0.
+                let value = g.provider_int(&provider, &compute, 0).unwrap_or(0);
+                Ok(Tag::Int(value))
+            } else {
+                // ContextFloatProvider.getFloat: a failure or a non-finite
+                // value reads as 0.
+                let value = g.provider_float(&provider, &compute, 0).unwrap_or(0.0);
+                let value = if value.is_finite() { value } else { 0.0 };
+                Ok(Tag::Float(value.to_bits()))
+            }
+        })
     }
     fn modify_data(&mut self, ctx: &horizon_client::command::Context) -> R<i32> {
-        Game::cmd_data_modify(self.game, ctx, self.target.clone())
+        Game::cmd_data_modify(self.game, ctx, self.target.clone(), self.home)
     }
     fn keep_unsaved_storage(&mut self, data: Tag) {
         if let DataRef::Storage(id) = &self.target {

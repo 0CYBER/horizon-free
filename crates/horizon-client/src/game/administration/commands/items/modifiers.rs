@@ -1,11 +1,11 @@
 // Included in commands/items.rs to preserve its existing module scope.
 
 impl Game<'_> {
-    fn owner_holder(&self, o: &Owner) -> Holder {
+    fn owner_holder(&mut self, o: &Owner) -> Holder {
         match o {
             Owner::Entity(t) => Holder {
                 name: String::new(),
-                text: self.target_name(*t),
+                text: self.where_held(*t, |g| g.target_name(*t)),
                 display: None,
             },
             Owner::Block(p) => Holder {

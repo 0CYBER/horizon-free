@@ -1,2 +1,5 @@
 # #28171: `/execute` with an entity of another level than the source's, with the prepared 26.4 data.
 horizon-client game::commands::execute::execute_levels_tests::an_execute_runs_for_an_entity_of_another_level lib daily resources
+horizon-client game::commands::execute::execute_levels_tests::a_uuid_names_an_entity_of_any_level lib daily resources
+horizon-client game::commands::execute::execute_levels_tests::commands_change_an_entity_of_another_level lib daily resources
+horizon-client game::commands::execute::execute_levels_tests::a_shulker_teleports_from_a_bullet_of_another_level lib daily resources

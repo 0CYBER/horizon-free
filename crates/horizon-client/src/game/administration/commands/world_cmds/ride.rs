@@ -7,7 +7,7 @@ impl Game<'_> {
         let Some(target) = targets.first().copied() else {
             return Ok(0);
         };
-        let name = self.target_name(target);
+        let name = self.where_held(target, |g| g.target_name(target));
         // A server player other than the one in place (the console's, a function's or another
         // player's /ride): their riding state is their own, so the command runs as them, as
         // `native_mount` does. In vanilla every ServerPlayer rides alike.
@@ -15,30 +15,9 @@ impl Game<'_> {
             return self.ride_guest(id, ctx, target, name);
         }
         if id == "ride.dismount" {
-            let Some(v) = self.passenger_vehicle_target(target) else {
-                return Err(err("commands.ride.not_riding", &[&name.plain()]));
-            };
-            let vehicle_name = self.target_name(v);
-            match target {
-                Target::Player => self.stop_riding(),
-                Target::Mob(rider) => self.dismount_mob(rider),
-                Target::Stand(rider) => self.dismount_stand(rider, None, None),
-                Target::General(rider) => {
-                    if let Some(vehicle) = super::super::native_entities::target_id(v) {
-                        self.stop_general_riding(rider, vehicle);
-                    }
-                }
-                _ => {
-                    if let Some(id) = super::super::native_entities::target_id(target) {
-                        let vehicle = super::super::native_entities::target_id(v);
-                        self.unlink_passenger(id);
-                        // `HappyGhast.removePassenger` for the rider getting off.
-                        if let Some(vehicle) = vehicle {
-                            self.happy_ghast_passenger_left(vehicle);
-                        }
-                    }
-                }
-            }
+            let vehicle_name = self
+                .in_rider_level(target, |g| g.ride_dismount(target))
+                .ok_or_else(|| err("commands.ride.not_riding", &[&name.plain()]))?;
             self.feedback(Text::translate(
                 "commands.ride.dismount.success",
                 &[name, vehicle_name],
@@ -49,13 +28,52 @@ impl Game<'_> {
         let Some(vehicle) = vehicles.first().copied() else {
             return Ok(0);
         };
-        let vehicle_name = self.target_name(vehicle);
-        self.ride_mount(target, vehicle)?;
+        let vehicle_name = self.where_held(vehicle, |g| g.target_name(vehicle));
+        self.in_rider_level(target, |g| g.ride_mount(target, vehicle))?;
         self.feedback(Text::translate(
             "commands.ride.mount.success",
             &[name, vehicle_name],
         ));
         Ok(1)
+    }
+
+    /// Run `f` in the level of the rider, which for the player in place need not be the command's.
+    fn in_rider_level<R>(&mut self, rider: Target, f: impl FnOnce(&mut Self) -> R) -> R {
+        if rider == Target::Player
+            && let Some(back) = self.enter_command_level(self.target_level(rider))
+        {
+            let result = f(self);
+            self.enter_command_level(back);
+            return result;
+        }
+        self.where_held(rider, f)
+    }
+
+    /// `RideCommand.dismount` of an entity in the level in place; returns the name of the vehicle it left.
+    fn ride_dismount(&mut self, target: Target) -> Option<Text> {
+        let v = self.passenger_vehicle_target(target)?;
+        let vehicle_name = self.target_name(v);
+        match target {
+            Target::Player => self.stop_riding(),
+            Target::Mob(rider) => self.dismount_mob(rider),
+            Target::Stand(rider) => self.dismount_stand(rider, None, None),
+            Target::General(rider) => {
+                if let Some(vehicle) = super::super::native_entities::target_id(v) {
+                    self.stop_general_riding(rider, vehicle);
+                }
+            }
+            _ => {
+                if let Some(id) = super::super::native_entities::target_id(target) {
+                    let vehicle = super::super::native_entities::target_id(v);
+                    self.unlink_passenger(id);
+                    // `HappyGhast.removePassenger` for the rider getting off.
+                    if let Some(vehicle) = vehicle {
+                        self.happy_ghast_passenger_left(vehicle);
+                    }
+                }
+            }
+        }
+        Some(vehicle_name)
     }
 
     /// `cmd_ride` for a server player not in place (`Target::Guest`): `RideCommand.dismount` and
@@ -82,7 +100,7 @@ impl Game<'_> {
         let Some(vehicle) = vehicles.first().copied() else {
             return Ok(0);
         };
-        let vehicle_name = self.target_name(vehicle);
+        let vehicle_name = self.where_held(vehicle, |g| g.target_name(vehicle));
         self.for_player(target, |g| g.ride_mount(Target::Player, vehicle))
             .unwrap_or_else(|| {
                 Err(err(

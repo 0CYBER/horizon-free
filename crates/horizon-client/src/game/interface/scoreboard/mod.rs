@@ -338,6 +338,9 @@ impl Game<'_> {
 
     /// `ScoreHolder.getScoreboardName`: the player's name, an entity's UUID.
     pub(in crate::game) fn holder_name(&mut self, t: Target) -> Option<String> {
+        if let Some(name) = self.in_other_level(t, |g| g.holder_name(t)) {
+            return name;
+        }
         if let Some(left) = self.left_entity(t) {
             return left.holder.clone();
         }
@@ -377,8 +380,8 @@ impl Game<'_> {
         }
     }
     pub(in crate::game) fn holder_for(&mut self, t: Target) -> Option<Holder> {
-        let name = self.holder_name(t)?;
-        let shown = feedback_name(self.target_name(t), &name);
+        let (name, shown) = self.where_held(t, |g| Some((g.holder_name(t)?, g.target_name(t))))?;
+        let shown = feedback_name(shown, &name);
         Some(Holder {
             display: Some(literal(&shown.plain())),
             text: shown,
@@ -398,7 +401,7 @@ impl Game<'_> {
             return Some(Target::Guest(g.conn));
         }
         let uuid = uuid_from_text(name).filter(|_| name.len() == 36)?;
-        self.target_with_uuid(uuid)
+        self.target_in_loaded_levels(ints_uuid(uuid))
     }
     /// The saved compound an entity's components and command tags are read
     /// from (`Entity.saveWithoutId`); `None` without one.
@@ -1076,7 +1079,7 @@ impl Game<'_> {
         let names: Vec<String> = self
             .select(&sel)
             .into_iter()
-            .map(|t| self.target_name(t).plain())
+            .map(|t| self.where_held(t, |g| g.target_name(t)).plain())
             .collect();
         names.join(", ")
     }
@@ -1448,16 +1451,7 @@ impl Env for GameEnv<'_, '_> {
             Some(s) => s.entity,
             None => Some(Target::Player),
         }?;
-        let name = self.g.holder_name(entity)?;
-        let text = feedback_name(self.g.target_name(entity), &name);
-        Some((
-            Holder {
-                display: Some(literal(&text.plain())),
-                text,
-                name,
-            },
-            entity == Target::Player,
-        ))
+        Some((self.g.holder_for(entity)?, entity == Target::Player))
     }
     fn resolve(&mut self, c: Comp) -> super::commands::R<Comp> {
         self.g.resolve_component(c)

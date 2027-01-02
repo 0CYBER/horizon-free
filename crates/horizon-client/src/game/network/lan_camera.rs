@@ -34,7 +34,7 @@ impl Game<'_> {
     /// `ServerPlayer.isAlive` of the camera, with where it is and how it
     /// looks (`absSnapTo`'s arguments): a player, the host or any other
     /// entity of the level, by network id.
-    fn camera_state(&self, id: i32) -> Option<([f64; 3], [f32; 2])> {
+    pub(super) fn camera_state(&self, id: i32) -> Option<([f64; 3], [f32; 2])> {
         let host = self.lan.as_ref()?;
         if let Some(g) = host
             .hub
@@ -235,13 +235,18 @@ impl Game<'_> {
     /// place, after the `/spectate` requests commands queued and the
     /// spectators the entities that went through a portal take along.
     pub(super) fn tick_guest_cameras(&mut self) {
-        for (conn, id) in std::mem::take(&mut self.cmds.camera_requests) {
+        for (conn, camera) in std::mem::take(&mut self.cmds.camera_requests) {
+            if let Some((id, level)) = camera
+                && self.spectate_across(conn, id, level)
+            {
+                continue;
+            }
             if let Some(gi) = self
                 .lan
                 .as_ref()
                 .and_then(|host| host.hub.guests.iter().position(|g| g.conn == conn))
             {
-                self.guest_set_camera(gi, id);
+                self.guest_set_camera(gi, camera.map(|(id, _)| id));
             }
         }
         self.run_camera_travels();

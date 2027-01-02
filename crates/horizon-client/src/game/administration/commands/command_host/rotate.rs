@@ -16,20 +16,23 @@ impl RotateHost for Game<'_> {
     fn source_rotation(&self) -> [f32; 2] {
         Game::source_rotation(self)
     }
-    fn entity_rotation(&self, entity: EntityRef) -> [f32; 2] {
-        self.target_rotation(target_of(entity))
+    fn entity_rotation(&mut self, entity: EntityRef) -> [f32; 2] {
+        let t = target_of(entity);
+        self.where_held(t, |g| g.target_rotation(t))
     }
     fn source_anchored_eyes(&self) -> bool {
         self.command_source.is_some_and(|s| s.eyes)
     }
-    fn entity_eye_height(&self, entity: EntityRef) -> f64 {
-        self.target_eye_height(target_of(entity))
+    fn entity_eye_height(&mut self, entity: EntityRef) -> f64 {
+        let t = target_of(entity);
+        self.where_held(t, |g| g.target_eye_height(t))
     }
     fn look_at(&self, from: [f64; 3], to: [f64; 3]) -> [f32; 2] {
         world_cmds::look_at(from, to)
     }
     fn set_rotation(&mut self, entity: EntityRef, rotation: [f32; 2]) {
-        Game::set_rotation(self, target_of(entity), rotation);
+        let t = target_of(entity);
+        self.where_held(t, |g| g.set_rotation(t, rotation));
     }
     fn send_player_look_at(
         &mut self,

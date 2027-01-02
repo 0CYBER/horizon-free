@@ -305,6 +305,9 @@ impl Game<'_> {
         t: super::commands::Target,
         predicate: &Value,
     ) -> EntityView {
+        if let Some(view) = self.in_other_level(t, |g| g.command_entity_view(t, predicate)) {
+            return view;
+        }
         let mut view = self.entity_view_asked(t, predicate);
         if adv::nbt_asked_in(predicate) {
             view.nbt = self.command_target_nbt(t);

@@ -24,6 +24,20 @@ impl<'a, 'g> EffectsTargets<'a, 'g> {
             targets: Vec::new(),
         }
     }
+    /// Run `f` in the level of the `index`th target when that is not the level in place.
+    fn elsewhere<R>(
+        &mut self,
+        index: usize,
+        f: impl FnOnce(&mut EffectsTargets) -> R,
+    ) -> Option<R> {
+        let target = self.targets[index];
+        self.game.in_other_level(target, |game| {
+            f(&mut EffectsTargets {
+                game,
+                targets: vec![target],
+            })
+        })
+    }
 }
 
 impl CommandHost for EffectsTargets<'_, '_> {
@@ -54,8 +68,9 @@ impl EffectsHost for EffectsTargets<'_, '_> {
         self.targets = self.game.entities(ctx, "targets", false)?;
         Ok(self.targets.len())
     }
-    fn target_name(&self, index: usize) -> Text {
-        self.game.target_name(self.targets[index])
+    fn target_name(&mut self, index: usize) -> Text {
+        let t = self.targets[index];
+        self.game.where_held(t, |g| g.target_name(t))
     }
     fn give_effect(
         &mut self,
@@ -65,6 +80,11 @@ impl EffectsHost for EffectsTargets<'_, '_> {
         amplifier: i32,
         particles: bool,
     ) -> bool {
+        if let Some(done) = self.elsewhere(index, |host| {
+            host.give_effect(0, effect_id, duration, amplifier, particles)
+        }) {
+            return done;
+        }
         let t = self.targets[index];
         match t {
             Target::Player | Target::Guest(_) => {
@@ -170,6 +190,9 @@ impl EffectsHost for EffectsTargets<'_, '_> {
         }
     }
     fn clear_all_effects(&mut self, index: usize) -> bool {
+        if let Some(done) = self.elsewhere(index, |host| host.clear_all_effects(0)) {
+            return done;
+        }
         let t = self.targets[index];
         match t {
             Target::Player | Target::Guest(_) => self
@@ -198,6 +221,9 @@ impl EffectsHost for EffectsTargets<'_, '_> {
         }
     }
     fn clear_effects(&mut self, index: usize, effects: &[&'static brewing::EffectDef]) -> i32 {
+        if let Some(done) = self.elsewhere(index, |host| host.clear_effects(0, effects)) {
+            return done;
+        }
         let t = self.targets[index];
         match t {
             Target::Player | Target::Guest(_) => effects
@@ -250,6 +276,9 @@ impl EffectsHost for EffectsTargets<'_, '_> {
         self.game.res.stations().enchantments.full_name(id, level)
     }
     fn enchant_target(&mut self, index: usize, id: &str, level: i32) -> Option<HandEnchant> {
+        if let Some(done) = self.elsewhere(index, |host| host.enchant_target(0, id, level)) {
+            return done;
+        }
         let t = self.targets[index];
         match t {
             Target::Player | Target::Guest(_) => {

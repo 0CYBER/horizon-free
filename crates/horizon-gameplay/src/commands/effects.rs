@@ -56,7 +56,7 @@ pub trait EffectsHost: CommandHost {
     /// Resolves `targets` for `/enchant`, keeping targets on the host.
     fn select_enchant_targets(&mut self, ctx: &Context) -> R<usize>;
     /// Display name of the `index`th selected target.
-    fn target_name(&self, index: usize) -> Text;
+    fn target_name(&mut self, index: usize) -> Text;
     /// Applies one effect instance to the `index`th target; returns true if changed.
     fn give_effect(
         &mut self,
@@ -271,19 +271,15 @@ pub fn enchant(host: &mut dyn EffectsHost, ctx: &Context) -> R<i32> {
         match outcome {
             HandEnchant::Applied => tracker.track(index, 1),
             HandEnchant::Itemless if single => {
-                return Err(host.error(
-                    "commands.enchant.failed.itemless",
-                    &[&host.target_name(index).plain()],
-                ));
+                let name = host.target_name(index).plain();
+                return Err(host.error("commands.enchant.failed.itemless", &[&name]));
             }
             HandEnchant::Incompatible(item) if single => {
                 return Err(host.error("commands.enchant.failed.incompatible", &[&item]));
             }
             HandEnchant::NonLiving if single => {
-                return Err(host.error(
-                    "commands.enchant.failed.entity",
-                    &[&host.target_name(index).plain()],
-                ));
+                let name = host.target_name(index).plain();
+                return Err(host.error("commands.enchant.failed.entity", &[&name]));
             }
             _ => {}
         }

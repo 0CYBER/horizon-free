@@ -82,7 +82,7 @@ impl Game<'_> {
             .map(|g| (g.conn, g.entity_id))
             .collect();
         for (conn, own) in watching {
-            if self.teleport_spectator(conn, source, along) {
+            if self.teleport_spectator(conn, source, along, None) {
                 self.teleport_spectators(own, along);
             }
         }
@@ -98,10 +98,67 @@ impl Game<'_> {
         }
     }
 
+    /// `ServerPlayer.setCamera` for an entity of a level that is not in place or not the guest's:
+    /// the guest is teleported into `level` if it is elsewhere, then watches from there. False when
+    /// both are in the level in place, or in a region's game, which holds one level.
+    pub(in crate::game) fn spectate_across(&mut self, conn: u32, camera: i32, level: Dim) -> bool {
+        if self.regions.link.is_some() || self.regions.worker {
+            return false;
+        }
+        let Some((gi, source, own)) = self.lan.as_ref().and_then(|host| {
+            let gi = host.hub.guests.iter().position(|g| g.conn == conn)?;
+            let g = &host.hub.guests[gi];
+            Some((gi, Dim::from_name(g.dimension), g.entity_id))
+        }) else {
+            return false;
+        };
+        let back = self.dim;
+        if source == level && level == back {
+            return false;
+        }
+        if let Err(e) = self.enter_level(level) {
+            log::error!("could not open {}: {e}", level.id());
+            return true;
+        }
+        if source == level {
+            self.guest_set_camera(gi, Some(camera));
+            if let Err(e) = self.enter_level(back) {
+                log::error!("could not reopen {}: {e}", back.id());
+            }
+            return true;
+        }
+        let at = self.camera_state(camera).map(|(at, _)| at);
+        if let Err(e) = self.enter_level(source) {
+            log::error!("could not open {}: {e}", source.id());
+        } else if at.is_some()
+            && self.server_player_travel_allowed(conn, level, super::TravelCause::Teleport)
+        {
+            let along = Along {
+                to: level,
+                at,
+                rotation: None,
+                portal: None,
+            };
+            if self.teleport_spectator(conn, source, &along, Some(camera)) {
+                self.teleport_spectators(own, &along);
+            }
+        }
+        if let Err(e) = self.enter_level(back) {
+            log::error!("could not reopen {}: {e}", back.id());
+        }
+        true
+    }
+
     /// One spectator's `ServerPlayer.teleport(transition)` into `along.to`,
-    /// then `setCamera(null)` there. The level in place is `source` before and
-    /// after. False when the spectator could not move.
-    fn teleport_spectator(&mut self, conn: u32, source: Dim, along: &Along) -> bool {
+    /// then `setCamera(camera)` there (None: its own view). The level in place is `source` before
+    /// and after. False when the spectator could not move.
+    fn teleport_spectator(
+        &mut self,
+        conn: u32,
+        source: Dim,
+        along: &Along,
+        camera: Option<i32>,
+    ) -> bool {
         if let Err(e) = self.enter_level(along.to) {
             log::error!("could not open {}: {e}", along.to.id());
             let _ = self.enter_level(source);
@@ -190,8 +247,7 @@ impl Game<'_> {
             gateway_warned: false,
             past_failure: false,
         });
-        // setCamera(null): the view back to the spectator, where it now is.
-        self.guest_set_camera(gi, None);
+        self.guest_set_camera(gi, camera);
         if let Err(e) = self.enter_level(source) {
             log::error!("could not reopen {}: {e}", source.id());
         }

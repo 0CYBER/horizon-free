@@ -162,3 +162,64 @@ fn a_spectator_lands_where_the_player_it_watches_lands_through_a_portal() {
         game.enter_level(home).unwrap();
     });
 }
+
+/// `ServerPlayer.setCamera` teleports the spectator into the level of the entity it chose: an
+/// Overworld spectator watches a Nether entity, then another one there, and a third takes it back.
+#[test]
+#[ignore = "daily"]
+fn a_spectator_goes_to_the_level_of_the_entity_it_spectates() {
+    with_watched_player(|game| {
+        game.build_registries();
+        game.set_allow_commands(true);
+        let home = game.dim;
+        for (level, n, y) in [
+            (Dim::Nether, 1, 90.0),
+            (Dim::Nether, 2, 95.0),
+            (Dim::Overworld, 3, 120.0),
+        ] {
+            game.enter_level(level).unwrap();
+            light(game, 0, 0);
+            assert!(game.run_command(&format!(
+                "summon armor_stand 4.5 {y} 4.5 {{UUID:[I;328,0,0,{n}],NoGravity:1b}}"
+            )));
+            game.lan_assign_ids();
+            game.enter_level(home).unwrap();
+            assert!(game.run_command(&format!("spectate 148-0-0-0-{n} Bob")));
+            game.tick_guest_cameras();
+            assert_eq!(game.dim, home);
+            for _ in 0..3 {
+                game.enter_level(level).unwrap();
+                game.tick_server_travel();
+                game.tick_guest_cameras();
+                game.enter_level(home).unwrap();
+            }
+            let spectator = guest_of(game, SPECTATOR);
+            assert_eq!(spectator.dimension, level.id());
+            assert_eq!(spectator.position, [4.5, y, 4.5]);
+            assert!(spectator.watching);
+            assert!(!game.on_server_trip(SPECTATOR));
+        }
+    });
+}
+
+/// `EntitySelector.findEntities` with the UUID of an Overworld player and a Nether marker takes the
+/// player, whose level comes first, when the command runs in the End.
+#[test]
+#[ignore = "daily"]
+fn a_uuid_names_the_player_of_an_earlier_level_first() {
+    with_watched_player(|game| {
+        game.build_registries();
+        game.set_allow_commands(true);
+        let home = game.dim;
+        game.enter_level(Dim::Nether).unwrap();
+        assert!(game.run_command(&format!(
+            "summon marker 4.5 90 4.5 {{UUID:[I;0,0,0,{PLAYER}]}}"
+        )));
+        game.lan_assign_ids();
+        game.enter_level(Dim::End).unwrap();
+        assert!(game.run_command(&format!("tag 0-0-0-0-{PLAYER} add probe")));
+        assert!(game.run_command("execute if entity @a[tag=probe]"));
+        assert!(!game.run_command("execute if entity @e[type=marker,tag=probe]"));
+        game.enter_level(home).unwrap();
+    });
+}

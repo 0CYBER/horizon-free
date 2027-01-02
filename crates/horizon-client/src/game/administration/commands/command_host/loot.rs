@@ -48,14 +48,14 @@ impl LootHost for LootTargets<'_, '_> {
     fn source_hand_item(&mut self, slot: &str) -> R<Option<ItemStack>> {
         let source = self.game.command_source.map(|s| s.entity);
         let kind = match source {
-            Some(Some(t @ Target::Other(_))) => self.game.target_type(t),
+            Some(Some(t @ Target::Other(_))) => self.game.where_held(t, |g| g.target_type(t)),
             _ => String::new(),
         };
         let entity = match hand_source(source, &kind) {
             HandSource::Holder(t) => t,
             HandSource::NoEntity => return Err(self.error("permissions.requires.entity", &[])),
             HandSource::CannotHold(t) => {
-                let name = self.game.target_name(t).plain();
+                let name = self.game.where_held(t, |g| g.target_name(t)).plain();
                 return Err(self.error("commands.drop.no_held_items", &[&name]));
             }
         };
@@ -140,14 +140,16 @@ impl LootHost for LootTargets<'_, '_> {
             return Ok(None);
         };
         // `Mob.getLootTable`: its own `DeathLootTable`, which may name no table.
-        let own = match t {
-            Target::Mob(id) => self.game.mobs.iter().find(|m| m.id == id),
-            _ => None,
-        }
-        .and_then(|m| m.extra.death_loot_table.clone());
+        let (own, ty, target_name) = self.game.where_held(t, |g| {
+            let own = match t {
+                Target::Mob(id) => g.mobs.iter().find(|m| m.id == id),
+                _ => None,
+            }
+            .and_then(|m| m.extra.death_loot_table.clone());
+            (own, g.target_type(t), g.target_name(t))
+        });
         let table = own.clone().unwrap_or_else(|| {
             // `EntityType.getDefaultLootTable`, in the type's namespace.
-            let ty = self.game.target_type(t);
             let (namespace, path) = ty.split_once(':').unwrap_or(("minecraft", &ty));
             format!("{namespace}:entities/{path}")
         });
@@ -155,7 +157,7 @@ impl LootHost for LootTargets<'_, '_> {
         if own.is_none() && !world_items!(game).has_loot_table(&table) {
             return Err(self.error(
                 "commands.drop.no_loot_table.entity",
-                &[&self.game.target_name(t).plain()],
+                &[&target_name.plain()],
             ));
         }
         // LootCommand.dropKillLoot: the source's entity is the killer.
@@ -185,16 +187,24 @@ impl LootHost for LootTargets<'_, '_> {
             .command_source
             .map(|s| s.entity)
             .unwrap_or(Some(Target::Player));
+        // The roll's `LootContext` is of the source's level, so it draws from that level's random.
+        let mut random = self.game.world.random.clone();
         let drops = horizon_world::loot::with_native_loot_place(place, || {
-            self.game.roll_kill_loot(crate::game::loot_rolls::KillRoll {
-                table: &table,
-                target: t,
-                killer,
-                by_player,
-                held: held.as_ref(),
-                keep_empty,
+            self.game.where_held(t, |g| {
+                std::mem::swap(&mut g.world.random, &mut random);
+                let drops = g.roll_kill_loot(crate::game::loot_rolls::KillRoll {
+                    table: &table,
+                    target: t,
+                    killer,
+                    by_player,
+                    held: held.as_ref(),
+                    keep_empty,
+                });
+                std::mem::swap(&mut g.world.random, &mut random);
+                drops
             })
         });
+        self.game.world.random = random;
         Ok(Some((drops, table)))
     }
     fn roll_mine_loot_cmd(

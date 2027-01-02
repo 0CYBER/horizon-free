@@ -29,9 +29,9 @@ impl Game<'_> {
     }
     /// `CommandSourceStack.getDisplayName`: the entity the command runs as
     /// (`execute as`), or the server's own source, "Server".
-    pub(in crate::game) fn admin_who(&self) -> Text {
+    pub(in crate::game) fn admin_who(&mut self) -> Text {
         match self.command_source.and_then(|s| s.entity) {
-            Some(entity) => self.target_name(entity),
+            Some(entity) => self.where_held(entity, |g| g.target_name(entity)),
             None if self.console_broadcast.is_some() => self.server_name(),
             None => self.player_display_name(),
         }

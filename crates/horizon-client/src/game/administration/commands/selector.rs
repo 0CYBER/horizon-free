@@ -32,7 +32,7 @@ impl Game<'_> {
             // `Level.getEntity`: a dead player's removed body is in no level.
             // (EntityArgument.parse refuses a UUID in a players-only argument.)
             return self
-                .target_by_uuid(uuid)
+                .target_in_loaded_levels(uuid)
                 .filter(|&t| !self.player_body_removed(t))
                 .into_iter()
                 .collect();
@@ -379,10 +379,13 @@ impl Game<'_> {
     /// `Level.getEntity`: the entity of the level in place with a network
     /// id, players aside.
     pub(in crate::game) fn level_entity(&self, id: i32) -> Option<Target> {
-        let id = id as u32;
+        self.entity_in_level(self.dim, id as u32)
+    }
+    /// [`Self::level_entity`] of any loaded level.
+    pub(super) fn entity_in_level(&self, dim: Dim, id: u32) -> Option<Target> {
         match self.server_resident_entity(id) {
             horizon_client::join_seq::residency::table::EntityLookup::Found { location, value }
-                if location.owner.dimension == self.dim.key()
+                if location.owner.dimension == dim.key()
                     && !matches!(
                         location.owner.kind,
                         horizon_client::join_seq::residency::Kind::Player
@@ -438,6 +441,39 @@ impl Game<'_> {
         let result = f(self);
         self.enter_command_level(back);
         Some(result)
+    }
+    /// Run `f` in the level that holds a selected entity, or in the level in place for a player or an
+    /// entity that no level holds.
+    pub(in crate::game) fn where_held<R>(
+        &mut self,
+        t: Target,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let back = self.enter_level_holding(t);
+        let result = f(self);
+        if let Some(back) = back {
+            self.enter_command_level(back);
+        }
+        result
+    }
+    /// Run `f` in the level that holds a selected entity only when that is not the level in place.
+    pub(in crate::game) fn in_other_level<R>(
+        &mut self,
+        t: Target,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        let back = self.enter_level_holding(t)?;
+        let result = f(self);
+        self.enter_command_level(back);
+        Some(result)
+    }
+    /// Put the level of a selected entity other than a player in place; returns the level to put back.
+    pub(in crate::game) fn enter_level_holding(&mut self, t: Target) -> Option<crate::game::Dim> {
+        if t.is_player() {
+            return None;
+        }
+        let dim = self.resident_target_dimension(t)?;
+        self.enter_command_level(dim)
     }
     /// [`Self::in_target_level`] for a command that reads the entity it was
     /// given: a dead player whose body its level no longer holds

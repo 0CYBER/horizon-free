@@ -129,10 +129,10 @@ impl Game<'_> {
     /// `CommandSourceStack.getDisplayName`: the executing entity's name, the
     /// command block's or minecart's own name when the source has no entity,
     /// or the server's.
-    pub(in crate::game) fn source_display_name(&self) -> Text {
+    pub(in crate::game) fn source_display_name(&mut self) -> Text {
         match self.command_source {
             Some(source) => match source.entity {
-                Some(target) => self.target_name(target),
+                Some(target) => self.where_held(target, |g| g.target_name(target)),
                 // A command another region sent is from the player who typed it there.
                 None if self.regions.remote_source.is_some() => self
                     .remote_source_name()
@@ -190,8 +190,8 @@ impl Game<'_> {
         self.target_by_uuid(*uuid)
     }
 
-    /// `EntitySelector.findEntities` with a UUID: the player with it, else
-    /// the entity.
+    /// The player with a UUID, in any level, else the entity of the level in place
+    /// (`Level.getEntity(UUID)`).
     pub(in crate::game) fn target_by_uuid(&self, uuid: u128) -> Option<Target> {
         let own = self.lan_acting_uuid.or_else(|| {
             self.level.player_uuid.map(|[a, b, c, d]| {
@@ -209,6 +209,43 @@ impl Game<'_> {
         }
         let words = [96, 64, 32, 0].map(|shift| (uuid >> shift) as u32 as i32);
         self.target_with_uuid(words)
+    }
+
+    /// `EntitySelector.findEntities` with a UUID: the first entity with it in the order of
+    /// `MinecraftServer.getAllLevels`, whatever level the command runs in.
+    pub(in crate::game) fn target_in_loaded_levels(&self, uuid: u128) -> Option<Target> {
+        let player = self.target_by_uuid(uuid).filter(|t| t.is_player());
+        let level = player.map(|t| self.target_level(t));
+        let words = horizon_client::lan::playerdata::uuid_ints(uuid);
+        self.loaded_dims()
+            .into_iter()
+            .find_map(|dim| {
+                if level == Some(dim) {
+                    player
+                } else if dim == self.dim {
+                    self.target_with_uuid(words).filter(|t| !t.is_player())
+                } else {
+                    self.parked_target(dim, words)
+                }
+            })
+            .or(player)
+    }
+
+    /// `Level.getEntity(UUID)` of a level not in place, players aside.
+    fn parked_target(&self, dim: crate::game::Dim, uuid: [i32; 4]) -> Option<Target> {
+        let mut after = None;
+        loop {
+            let id = self
+                .resident_entities
+                .table
+                .borrow_mut()
+                .level_uuid_candidate(dim.key(), uuid, after)?;
+            if let Some(target) = self.entity_in_level(dim, id.get()) {
+                return Some(target);
+            }
+            // An entity on its way out can still hold the UUID of the one that replaced it.
+            after = Some(id);
+        }
     }
 
     /// The guests a selector looks at, in join order (`PlayerList.getPlayers`),

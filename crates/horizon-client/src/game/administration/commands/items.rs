@@ -73,6 +73,28 @@ pub(in crate::game) enum Slot {
     Contents(Box<Slot>, Component),
     ContentItem(Box<Slot>, Component, usize),
 }
+impl Slot {
+    /// The entity other than a player that holds the slot.
+    fn entity(&self) -> Option<Target> {
+        Some(match self {
+            Slot::MobInventory(id, _)
+            | Slot::Mob(id, _)
+            | Slot::MountChest(id)
+            | Slot::Mount(id, _) => Target::Mob(*id),
+            Slot::Stand(id, _) => Target::Stand(*id),
+            Slot::Dragon(id, _) => Target::Dragon(*id),
+            Slot::Frame(id) => Target::Frame(*id),
+            Slot::Display(id) => Target::Other(*id),
+            Slot::Projectile(id) => Target::Projectile(*id),
+            Slot::Trident(id) => Target::Trident(*id),
+            Slot::Item(id) => Target::Item(*id),
+            Slot::Cart(id, _) => Target::Cart(*id),
+            Slot::Boat(id, _) => Target::Boat(*id),
+            Slot::Contents(parent, _) | Slot::ContentItem(parent, ..) => return parent.entity(),
+            _ => return None,
+        })
+    }
+}
 struct SlotCandidate {
     slot: Slot,
     /// The transforms around the slot, outermost first.
@@ -218,6 +240,11 @@ impl Game<'_> {
                 .into_iter()
                 .map(|s| Slot::Guest(conn, Box::new(s)))
                 .collect();
+        }
+        if let Owner::Entity(t) = *owner
+            && let Some(slots) = self.in_other_level(t, |g| g.slots_named(owner, name))
+        {
+            return slots;
         }
         let mut out = Vec::new();
         let mut add = |s: Slot| out.push(s);

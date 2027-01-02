@@ -106,17 +106,22 @@ impl Game<'_> {
         };
         let from = match ctx.get("location") {
             Some(Arg::Coords(_)) => self.position_arg(ctx, "location"),
-            _ => by.and_then(|t| self.target_position(t)),
+            _ => by.and_then(|t| self.where_held(t, |g| g.target_position(t))),
         };
         // Destruction can remove the target before its success message is built.
-        let removed_name = self.removed_display_name(target);
-        let hurt = self.hurt_target(target, amount, &ty, by, cause, from);
-        if !hurt {
-            return Err(err("commands.damage.invulnerable", &[]));
-        }
-        let name = removed_name
-            .filter(|_| self.target_removed(&target) || self.target_position(target).is_none())
-            .unwrap_or_else(|| self.target_name(target));
+        let name = self
+            .where_held(target, |g| {
+                let removed_name = g.removed_display_name(target);
+                g.hurt_target(target, amount, &ty, by, cause, from)
+                    .then(|| {
+                        removed_name
+                            .filter(|_| {
+                                g.target_removed(&target) || g.target_position(target).is_none()
+                            })
+                            .unwrap_or_else(|| g.target_name(target))
+                    })
+            })
+            .ok_or_else(|| err("commands.damage.invulnerable", &[]))?;
         self.feedback(Text::translate(
             "commands.damage.success",
             &[
@@ -147,7 +152,14 @@ impl Game<'_> {
         let Some(id) = self.health_resources.damage.id(ty) else {
             return false;
         };
-        let mut attack = self.entity_attack(cause.or(by), by);
+        let mut attack = match by {
+            Some(direct) => self.where_held(direct, |g| g.entity_attack(cause.or(by), by)),
+            None => self.entity_attack(cause, None),
+        };
+        // The direct entity's level may not hold the causing one.
+        if let Some(causing @ Target::Mob(id)) = cause {
+            attack.held = self.where_held(causing, |g| g.attack_of(id as i32).held);
+        }
         // A mob or dragon can receive `mob_projectile` or `thrown` through the
         // same combat kind, but a pack may mute just one of the two.
         if matches!(target, Target::Mob(_) | Target::Dragon(_)) {
@@ -252,11 +264,11 @@ impl Game<'_> {
 
     /// `DamageSource.getDirectEntity` of `/damage ... by`: the type of the `by`
     /// entity (`Some(None)`: no direct entity). `None` when it has no type.
-    fn command_direct_type(&self, by: Option<Target>) -> Option<Option<String>> {
+    fn command_direct_type(&mut self, by: Option<Target>) -> Option<Option<String>> {
         match by {
             None => Some(None),
             Some(t) => {
-                let ty = self.target_type(t);
+                let ty = self.where_held(t, |g| g.target_type(t));
                 (!ty.is_empty()).then_some(Some(ty))
             }
         }
@@ -325,7 +337,9 @@ impl Game<'_> {
             Target::Mob(id) => {
                 let attacker = self.combat.attack().living_cause;
                 let attacker_species = match attacker {
-                    Some(Who::Mob(i)) => self.mobs.iter().find(|m| m.id == i).map(|m| m.species()),
+                    Some(Who::Mob(i)) => self.where_held(Target::Mob(i), |g| {
+                        g.mobs.iter().find(|m| m.id == i).map(|m| m.species())
+                    }),
                     _ => None,
                 };
                 let damage = Damage {
@@ -340,17 +354,13 @@ impl Game<'_> {
                 };
                 // `Shulker.hurtServer`: damage tagged `is_projectile` whose direct entity is a shulker
                 // bullet is a hit by one, whatever sent it.
-                let bullet = matches!(by, Some(Target::Projectile(p)) if self
-                    .creatures
-                    .projectiles
-                    .iter()
-                    .any(|q| q.id == p
-                        && matches!(q.kind, horizon_client::projectiles::ProjectileKind::ShulkerBullet { .. })))
-                    && self.health_resources.damage.id(ty).is_some_and(|kind| {
-                        self.health_resources
-                            .damage
-                            .in_tag(kind, "minecraft:is_projectile")
-                    });
+                let bullet = by.is_some_and(|by| {
+                    self.where_held(by, |g| g.target_type(by) == "minecraft:shulker_bullet")
+                }) && self.health_resources.damage.id(ty).is_some_and(|kind| {
+                    self.health_resources
+                        .damage
+                        .in_tag(kind, "minecraft:is_projectile")
+                });
                 // DamageSource.getEntity is the causing player, even when
                 // another client issued the command or supplied the direct entity.
                 let guest = match cause.or(by) {

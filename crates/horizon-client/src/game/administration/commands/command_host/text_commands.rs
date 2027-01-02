@@ -106,7 +106,7 @@ impl TextCommandsHost for TextCommandTargets<'_, '_> {
         self.game
             .select(sel)
             .into_iter()
-            .map(|t| self.game.target_name(t))
+            .map(|t| self.game.where_held(t, |g| g.target_name(t)))
             .collect()
     }
     fn select_single_holder(&mut self, sel: &Selector) -> R<Option<String>> {
@@ -114,7 +114,7 @@ impl TextCommandsHost for TextCommandTargets<'_, '_> {
         if found.len() > 1 {
             return Err(self.error("argument.entity.toomany", &[]));
         }
-        Ok(found.first().and_then(|t| self.game.holder_name(*t)))
+        Ok(found.first().and_then(|&t| self.game.holder_name(t)))
     }
     fn source_holder(&mut self) -> Option<String> {
         self.game

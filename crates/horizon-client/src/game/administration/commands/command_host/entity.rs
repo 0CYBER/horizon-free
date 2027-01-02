@@ -79,11 +79,13 @@ impl EntityHost for Game<'_> {
             .map(entity_ref)
             .collect())
     }
-    fn entity_name(&self, entity: EntityRef) -> Text {
-        self.target_name(target_of(entity))
+    fn entity_name(&mut self, entity: EntityRef) -> Text {
+        let t = target_of(entity);
+        self.where_held(t, |g| g.target_name(t))
     }
-    fn entity_position(&self, entity: EntityRef) -> Option<[f64; 3]> {
-        self.target_position(target_of(entity))
+    fn entity_position(&mut self, entity: EntityRef) -> Option<[f64; 3]> {
+        let t = target_of(entity);
+        self.where_held(t, |g| g.target_position(t))
     }
     fn position_arg(&self, ctx: &Context, name: &str) -> Option<[f64; 3]> {
         Game::position_arg(self, ctx, name)

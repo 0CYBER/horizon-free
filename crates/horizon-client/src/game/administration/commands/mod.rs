@@ -377,7 +377,11 @@ impl Game<'_> {
             && (source.block.is_some() || source.cart.is_some())
         {
             let entity_name = broadcast
-                .then(|| source.entity.map(|entity| self.target_name(entity)))
+                .then(|| {
+                    source
+                        .entity
+                        .map(|entity| self.where_held(entity, |g| g.target_name(entity)))
+                })
                 .flatten();
             let origin = execute::Source {
                 dimension: source.origin_dimension,
@@ -498,7 +502,7 @@ impl Game<'_> {
     /// What a guest's `/save-all` reports once their turn ends, read while the
     /// source that ran it is current: `CommandSourceStack.sendSuccess` and
     /// `broadcastToAdmins` decide from these the moment the command runs.
-    pub(super) fn deferred_save_all(&self) -> DeferredSaveAll {
+    pub(super) fn deferred_save_all(&mut self) -> DeferredSaveAll {
         let (to_operators, to_console) = self.admin_broadcast_rules(self.lan_acting.is_some());
         DeferredSaveAll {
             who: self.admin_who(),

@@ -127,9 +127,9 @@ pub(in crate::game) struct CommandExtras {
     /// The cameras of the guests of a server, by connection
     /// (game/network/lan_camera.rs).
     pub guest_cameras: HashMap<u32, super::super::lan_camera::GuestCamera>,
-    /// `/spectate` for a guest: connection and the camera's network id
+    /// `/spectate` for a guest: connection, and the camera's network id and level
     /// (None to stop), taken in the guests' tick.
-    pub camera_requests: Vec<(u32, Option<i32>)>,
+    pub camera_requests: Vec<(u32, Option<(i32, super::super::Dim)>)>,
     /// The spectators of entities that went through a portal, taken along in
     /// the guests' tick (`Entity.teleportSpectators`).
     pub camera_travels: Vec<super::super::server_travel::CameraTravel>,
@@ -223,12 +223,13 @@ impl Game<'_> {
             ));
         }
         // EntityType.clientTrackingRange: only a marker's is zero.
-        if let Some(t) = target
-            && self.target_type(t) == "minecraft:marker"
+        let seen = target.map(|t| self.where_held(t, |g| (g.target_type(t), g.target_name(t))));
+        if let Some((kind, name)) = &seen
+            && kind == "minecraft:marker"
         {
             return Err(tr_error(
                 "commands.spectate.cannot_spectate",
-                &[self.target_name(t)],
+                std::slice::from_ref(name),
             ));
         }
         // A guest's camera is the hub's: the view moves in the guests' tick.
@@ -239,19 +240,21 @@ impl Game<'_> {
         };
         match guest {
             Some(conn) => {
-                let camera = target.and_then(|t| self.network_entity_id(t));
+                let camera = target.and_then(|t| {
+                    let level = self
+                        .resident_target_dimension(t)
+                        .unwrap_or_else(|| self.target_level(t));
+                    Some((self.network_entity_id(t)?, level))
+                });
                 self.cmds.camera_requests.push((conn, camera));
             }
             None => self.set_camera(target),
         }
-        match target {
-            Some(t) => {
-                let name = self.target_name(t);
-                self.feedback(Text::translate(
-                    "commands.spectate.success.started",
-                    &[name],
-                ));
-            }
+        match seen {
+            Some((_, name)) => self.feedback(Text::translate(
+                "commands.spectate.success.started",
+                &[name],
+            )),
             None => self.feedback(Text::translate("commands.spectate.success.stopped", &[])),
         }
         Ok(1)
@@ -935,6 +938,9 @@ impl Game<'_> {
     /// `FetchProfileCommand.printForEntity`: an avatar (a player or a
     /// mannequin) reports its own profile; any other entity has none.
     fn print_for_entity(&mut self, t: Target) -> R<i32> {
+        if let Some(printed) = self.in_other_level(t, |g| g.print_for_entity(t)) {
+            return printed;
+        }
         if !self.print_for_avatar(t) {
             return Err(tr_error(
                 "commands.fetchprofile.no_profile",

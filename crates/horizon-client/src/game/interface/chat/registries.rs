@@ -704,7 +704,10 @@ impl Game<'_> {
         };
         let mut tags: Vec<String> = Vec::new();
         for target in targets {
-            for tag in self.tags_of(target) {
+            for tag in self
+                .beside(target, |g| g.tags_of(target))
+                .unwrap_or_default()
+            {
                 if !tags.contains(&tag) {
                     tags.push(tag);
                 }

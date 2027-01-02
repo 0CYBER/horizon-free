@@ -27,14 +27,14 @@ pub(in crate::game) fn expand_selectors(game: &mut Game<'_>, raw: &str) -> (Text
                 let found = game.select(&s);
                 // EntitySelector.joinNames / ComponentUtils.formatList.
                 let names = if found.len() == 1 {
-                    game.target_name(found[0])
+                    game.where_held(found[0], |g| g.target_name(found[0]))
                 } else {
                     let mut names = Text::empty();
                     for (i, t) in found.iter().enumerate() {
                         if i > 0 {
                             names.push(Text::colored(", ", text::GRAY));
                         }
-                        names.push(game.target_name(*t));
+                        names.push(game.where_held(*t, |g| g.target_name(*t)));
                     }
                     names
                 };

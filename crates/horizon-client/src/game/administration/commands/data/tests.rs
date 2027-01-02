@@ -230,8 +230,13 @@ fn merging_display_nbt_keeps_the_uuid_and_forces_the_start_delay() {
         };
         for _ in 0..2 {
             assert_eq!(
-                game.cmd_data_in("data.merge", &ctx, DataRef::Entity(Target::Other(12)))
-                    .unwrap(),
+                game.cmd_data_in(
+                    "data.merge",
+                    &ctx,
+                    DataRef::Entity(Target::Other(12)),
+                    game.dim
+                )
+                .unwrap(),
                 1
             );
             assert_eq!(game.persist.forced_meta.get(&12), Some(&[1 << 8, 0, 0, 0]));

@@ -180,8 +180,8 @@ impl Game<'_> {
             let mut to = [p[0].floor() + 0.5, f64::from(y), p[1].floor() + 0.5];
             let mut skip = false;
             if mod_api::__private::listened(mod_api::HookId::SpreadPlayersTeleport)
-                && let (Some(entity), Some(from)) =
-                    (self.network_entity_id(t), self.target_position(t))
+                && let Some(entity) = self.network_entity_id(t)
+                && let Some(from) = self.where_held(t, |g| g.target_position(t))
             {
                 let mut moved = to;
                 let uuid = match t {

@@ -73,7 +73,7 @@ impl RegionScatterHost for Game<'_> {
         self.exec.holder_pins.clone()
     }
     fn has_target_uuid(&self, uuid: u128) -> bool {
-        self.target_by_uuid(uuid).is_some()
+        self.target_in_loaded_levels(uuid).is_some()
     }
     fn has_named_player(&self, name: &str) -> bool {
         self.player_named(name).is_some()
@@ -94,7 +94,8 @@ impl RegionScatterHost for Game<'_> {
             .collect()
     }
     fn holder_for_uuid(&mut self, uuid: u128) -> Option<Holder> {
-        self.target_by_uuid(uuid).and_then(|t| self.holder_for(t))
+        self.target_in_loaded_levels(uuid)
+            .and_then(|t| self.holder_for(t))
     }
     fn random_next_int_bound(&mut self, bound: i32) -> i32 {
         self.world.random.next_int_bound(bound).unwrap_or(0)

@@ -15,11 +15,11 @@ pub trait RotateHost: EntityHost {
     /// The command source's rotation.
     fn source_rotation(&self) -> [f32; 2];
     /// The entity's own rotation: `getYRot`, `getXRot`.
-    fn entity_rotation(&self, entity: EntityRef) -> [f32; 2];
+    fn entity_rotation(&mut self, entity: EntityRef) -> [f32; 2];
     /// Whether the command source is anchored at its eyes.
     fn source_anchored_eyes(&self) -> bool;
     /// The entity's eye height above its position.
-    fn entity_eye_height(&self, entity: EntityRef) -> f64;
+    fn entity_eye_height(&mut self, entity: EntityRef) -> f64;
     /// `Entity.lookAt`: yaw and pitch from `from` towards `to`.
     fn look_at(&self, from: [f64; 3], to: [f64; 3]) -> [f32; 2];
     /// `Entity.forceSetRotation`, not a teleport.
