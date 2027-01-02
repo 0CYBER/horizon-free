@@ -233,6 +233,7 @@ PLATFORM_CODE = (r"target_(os|vendor|family|env|arch|endian)|macos|cfg.*[^a-z_](
 # tests/test_ci_rust_changes.py, which finds every such declaration in crates/.
 MACOS_MODULES = {
     "crates/horizon-client/src/game/interface/pad/hardware/steam_sdl/macos.rs",
+    "crates/horizon-gpu-compute/src/unsupported.rs",
     "crates/horizon-mod-package/src/local_control/windows.rs",
     "crates/horizon-mod-package/src/local_control/windows_tests.rs",
     "crates/horizon-narrator/src/speech/mac.rs",

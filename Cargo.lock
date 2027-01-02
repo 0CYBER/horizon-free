@@ -2976,6 +2976,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-gpu-compute"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "log",
+]
+
+[[package]]
 name = "horizon-guest-stack"
 version = "0.1.0"
 dependencies = [

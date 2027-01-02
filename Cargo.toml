@@ -30,6 +30,7 @@ members = [
     "crates/horizon-dualsense",
     "crates/horizon-narrator",
     "crates/horizon-threads",
+    "crates/horizon-gpu-compute",
     "crates/horizon-hdr",
     "crates/horizon-gamecontroller",
     "crates/horizon-world",
