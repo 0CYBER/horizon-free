@@ -78,8 +78,7 @@ impl Game<'_> {
             Some(Who::Mob(id)) => Some(id),
             _ => None,
         };
-        self.combat.projectile_direct =
-            Some(self.target_name(super::commands::Target::Projectile(p.id)));
+        self.combat.projectile_direct = Some(self.projectile_display_name(p));
         // A pearl that comes back to its thrower still checks PvP and
         // friendly fire before the zero-damage contact.
         let refused = refused

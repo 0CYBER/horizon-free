@@ -109,22 +109,14 @@ impl Game<'_> {
             _ => by.and_then(|t| self.target_position(t)),
         };
         // Destruction can remove the target before its success message is built.
-        let discarded_name = matches!(
-            target,
-            Target::Item(_)
-                | Target::Boat(_)
-                | Target::Cart(_)
-                | Target::Frame(_)
-                | Target::Painting(_)
-                | Target::Cushion(_)
-                | Target::Stand(_)
-        )
-        .then(|| self.target_name(target));
+        let removed_name = self.removed_display_name(target);
         let hurt = self.hurt_target(target, amount, &ty, by, cause, from);
         if !hurt {
             return Err(err("commands.damage.invulnerable", &[]));
         }
-        let name = discarded_name.unwrap_or_else(|| self.target_name(target));
+        let name = removed_name
+            .filter(|_| self.target_removed(&target) || self.target_position(target).is_none())
+            .unwrap_or_else(|| self.target_name(target));
         self.feedback(Text::translate(
             "commands.damage.success",
             &[

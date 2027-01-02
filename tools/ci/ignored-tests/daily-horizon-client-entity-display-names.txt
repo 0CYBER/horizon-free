@@ -1,0 +1,6 @@
+# Names that commands show for entities that are not mobs: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::commands::mob_display_name_tests::a_custom_names_own_hover_and_insertion_give_way_to_the_entitys lib daily resources
+horizon-client game::commands::mob_display_name_tests::a_dropped_items_name_shows_its_team_and_the_entity_on_hover lib daily resources
+horizon-client game::commands::mob_display_name_tests::a_projectile_that_hit_is_named_by_its_type lib daily resources
+horizon-client game::commands::summon_item_orb_tests::a_summoned_orb_is_named_by_itself_when_its_join_spawns_another_entity lib daily resources

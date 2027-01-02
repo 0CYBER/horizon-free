@@ -43,7 +43,7 @@ pub(in crate::game) struct LeftEntity {
     pub name: Text,
     /// The same without a CustomName.
     type_name: Text,
-    /// The UUID that the display name of a mob or the dragon carries.
+    /// The UUID that the display name carries.
     pub hover_uuid: Option<[i32; 4]>,
     pub position: [f64; 3],
     pub rotation: [f32; 2],
@@ -196,10 +196,7 @@ impl Game<'_> {
             kind: self.target_type_cow(t),
             name: self.target_bare_name(t),
             type_name: self.target_type_name(t),
-            hover_uuid: match t {
-                Target::Mob(id) | Target::Dragon(id) => self.persist.uuid_of(id),
-                _ => None,
-            },
+            hover_uuid: self.target_known_uuid(t),
             position,
             rotation: self.target_rotation(t),
             eye_height: self.target_eye_height(t),

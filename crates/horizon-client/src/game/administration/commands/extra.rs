@@ -467,7 +467,8 @@ impl Game<'_> {
             let mut names = Text::empty();
             for (i, t) in waypoints.iter().enumerate() {
                 if i > 0 {
-                    names.push(", ");
+                    // ComponentUtils.formatList: gray commas.
+                    names.push(Text::colored(", ", text::GRAY));
                 }
                 let pos = self
                     .target_position(*t)
@@ -486,8 +487,8 @@ impl Game<'_> {
                     ))),
                     ..Style::default()
                 };
-                // getFeedbackDisplayName().copy().withStyle(color): the
-                // waypoint colour replaces the team colour of the name.
+                // getFeedbackDisplayName().copy().withStyle(...): the waypoint's
+                // colour, click and hover replace those of the name.
                 let name = match (*t, self.score.board.players_team(self.acting_player_name())) {
                     (Target::Player, Some(team)) => {
                         let mut n = Text::empty();
@@ -496,7 +497,16 @@ impl Game<'_> {
                         n.push(horizon_client::scoreboard::comp_text(&team.suffix));
                         n
                     }
-                    _ => self.target_name(*t),
+                    _ => {
+                        let name = self.target_name(*t);
+                        let mut component = name.component();
+                        if let serde_json::Value::Object(fields) = &mut component {
+                            for replaced in ["color", "click_event", "hover_event"] {
+                                fields.remove(replaced);
+                            }
+                        }
+                        name.with_component(component)
+                    }
                 };
                 names.push(name.with_style(&style));
             }

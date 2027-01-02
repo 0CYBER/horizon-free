@@ -151,7 +151,7 @@ impl Game<'_> {
                 return Some(name.plain());
             }
         }
-        Some(self.target_name(t).plain())
+        Some(self.target_plain_name(t))
     }
     /// The entity's custom display name as stored (`Entity.getCustomName`),
     /// keeping style and click/hover events, or `None` when unnamed, a player,

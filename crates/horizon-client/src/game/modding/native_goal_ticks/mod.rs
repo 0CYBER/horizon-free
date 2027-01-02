@@ -848,12 +848,8 @@ impl mobs::part_goals::GoalHost for Game<'_> {
         self.known_mob_uuid(id)
     }
 
-    fn mob_name(&self, mob: &Mob, actor: &Mob, world: &MobWorld<'_>) -> String {
-        let name = match self.mob_team_scoped(mob, actor, world) {
-            Some(team) => team.formatted_name(mob.command_name()),
-            None => mob.command_name(),
-        };
-        name.plain()
+    fn mob_name(&self, mob: &Mob, _: &Mob, _: &MobWorld<'_>) -> String {
+        mob.command_name().plain()
     }
 
     fn mob_added_to_level(&self, mob: &Mob) -> bool {

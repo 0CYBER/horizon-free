@@ -229,10 +229,15 @@ impl Game<'_> {
         };
         let mut names: Vec<Text> = Vec::new();
         for &t in &targets {
-            // The name of an entity in another level is read there.
-            let name = match self.in_target_level(t, |g| g.target_name(t)) {
+            // The name of an entity in another level is read there. The message is built after
+            // the kill, when all but a dying mob are removed.
+            let read = |g: &mut Self| {
+                g.removed_display_name(t)
+                    .unwrap_or_else(|| g.target_name(t))
+            };
+            let name = match self.in_target_level(t, read) {
                 Some(name) => name,
-                None => self.target_name(t),
+                None => read(self),
             };
             names.push(name);
         }
@@ -322,13 +327,7 @@ impl Game<'_> {
                     return Err(err("commands.summon.failed", &[]));
                 }
                 self.spawn_bolt(pos, false);
-                if let Some(bolt) = self.bolts.last_mut() {
-                    bolt.uuid = uuid;
-                }
-                // `Entity.getDisplayName`: the compound's CustomName, else
-                // the type's name.
-                let name = summon_custom_name(&nbt)
-                    .unwrap_or_else(|| Text::translate("entity.minecraft.lightning_bolt", &[]));
+                let name = self.summoned_bolt_name(uuid, summon_custom_name(&nbt));
                 self.feedback(Text::translate("commands.summon.success", &[name]));
                 return Ok(1);
             }
@@ -336,10 +335,13 @@ impl Game<'_> {
             let before = self.spawned_mark();
             let name = match self.summon_with_nbt(&kind, pos, &nbt)? {
                 // Their saved compound keeps a CustomName that `Entity.load` refuses.
-                Some(Target::Fangs(_) | Target::Cloud(_) | Target::Orb(_)) => {
-                    summon_custom_name(&nbt).unwrap_or_else(|| data::summon_type_name(&kind))
+                Some(target @ (Target::Fangs(id) | Target::Cloud(id) | Target::Orb(id))) => {
+                    let _ = self.uuid_for(id);
+                    let name =
+                        summon_custom_name(&nbt).unwrap_or_else(|| data::summon_type_name(&kind));
+                    self.named_display_name(target, &name)
                 }
-                Some(target) => self.target_name(target),
+                Some(target) => self.summoned_name(target),
                 // An item with no stack, which never joins the level.
                 None if self.spawned_mark() != before => {
                     summon_custom_name(&nbt).unwrap_or_else(|| data::summon_type_name(&kind))
@@ -361,13 +363,11 @@ impl Game<'_> {
                 )
                 .ok_or_else(|| err("commands.summon.failed.uuid", &[]))?;
             // `spawn_dragon_spawned` gives the level's dragon id, not a mob's.
-            name = if kind == "minecraft:ender_dragon" {
-                // The UUID `Entity`'s constructor gives it, for the name's insertion.
-                let _ = self.uuid_for(id);
-                self.target_name(Target::Dragon(id))
+            name = self.summoned_name(if kind == "minecraft:ender_dragon" {
+                Target::Dragon(id)
             } else {
-                self.target_name(Target::Mob(id))
-            };
+                Target::Mob(id)
+            });
         } else {
             match short.as_str() {
                 "experience_orb" => {
@@ -382,13 +382,14 @@ impl Game<'_> {
                         0,
                     );
                     let (_, uuid) = crate::game::item_entities::orb_random();
-                    self.persist.uuids.insert(orb.id, uuid);
+                    let id = orb.id;
+                    self.persist.uuids.insert(id, uuid);
                     self.orbs.push(orb);
                     // tryAddFreshEntityWithPassengers refused: ERROR_DUPLICATE_UUID.
-                    if !self.native_joins_flush(false, self.next_entity) {
+                    if !self.native_joins_flush(false, id) {
                         return Err(err("commands.summon.failed.uuid", &[]));
                     }
-                    name = Text::translate("entity.minecraft.experience_orb", &[]);
+                    name = self.summoned_name(Target::Orb(id));
                 }
                 "lightning_bolt" => {
                     let block = [
@@ -400,7 +401,7 @@ impl Game<'_> {
                         return Err(err("commands.summon.failed", &[]));
                     }
                     self.spawn_bolt(pos, false);
-                    name = Text::translate("entity.minecraft.lightning_bolt", &[]);
+                    name = self.summoned_bolt_name(None, None);
                 }
                 "end_crystal" => {
                     // EndCrystal's constructor takes an id from the entity
@@ -409,14 +410,15 @@ impl Game<'_> {
                     let at = Vec3::new(pos[0], pos[1], pos[2]);
                     let time = super::dragon::Crystal::initial_time(at, self.clock.still());
                     let crystal = super::dragon::Crystal::new(self.next_entity, at, true, time);
+                    let id = crystal.id;
                     self.crystals.push(crystal);
                     // tryAddFreshEntityWithPassengers refused: ERROR_DUPLICATE_UUID.
                     if !self.native_joins_flush(false, self.next_entity) {
                         return Err(err("commands.summon.failed.uuid", &[]));
                     }
-                    name = Text::translate("entity.minecraft.end_crystal", &[]);
+                    name = self.summoned_name(Target::Crystal(id));
                 }
-                k if super::minecarts::CartKind::from_id(&kind).is_some() => {
+                _ if super::minecarts::CartKind::from_id(&kind).is_some() => {
                     let cart_kind = super::minecarts::CartKind::from_id(&kind)
                         .unwrap_or(super::minecarts::CartKind::Rideable);
                     let mut cart = self.new_minecart(cart_kind, Vec3::new(pos[0], pos[1], pos[2]));
@@ -433,13 +435,13 @@ impl Game<'_> {
                     if !self.native_joins_flush(false, id) {
                         return Err(err("commands.summon.failed.uuid", &[]));
                     }
-                    name = Text::translate(&format!("entity.minecraft.{k}"), &[]);
+                    name = self.summoned_name(Target::Cart(id));
                 }
                 // SummonCommand.createEntity: any other type from an empty compound.
                 _ => {
                     let before = self.spawned_mark();
                     name = match self.summon_with_nbt(&kind, pos, "{}")? {
-                        Some(target) => self.target_name(target),
+                        Some(target) => self.summoned_name(target),
                         // Spawned as a kind no command target stands for
                         // (primed TNT, falling blocks, projectiles).
                         None if self.spawned_mark() != before => data::summon_type_name(&kind),
@@ -450,6 +452,26 @@ impl Game<'_> {
         }
         self.feedback(Text::translate("commands.summon.success", &[name]));
         Ok(1)
+    }
+    /// `Entity.getDisplayName` of a new entity, with the UUID that `Entity`'s constructor gives it.
+    fn summoned_name(&mut self, t: Target) -> Text {
+        if let Some(id) = super::native_entities::target_id(t)
+            && self.target_known_uuid(t).is_none()
+        {
+            let _ = self.uuid_for(id);
+        }
+        self.target_name(t)
+    }
+    /// `Entity.getDisplayName` of the bolt just spawned, with the UUID and CustomName of its
+    /// compound. Without one it gets a UUID now, as `Entity`'s constructor gives it.
+    fn summoned_bolt_name(&mut self, uuid: Option<[i32; 4]>, custom: Option<Text>) -> Text {
+        let uuid = uuid.unwrap_or_else(horizon_client::save::random_uuid);
+        if let Some(bolt) = self.bolts.last_mut() {
+            bolt.uuid = Some(uuid);
+        }
+        let name =
+            custom.unwrap_or_else(|| Text::translate("entity.minecraft.lightning_bolt", &[]));
+        self.uuid_display_name(&name, "minecraft:lightning_bolt", Some(uuid))
     }
     /// What changes when an entity spawns, kinds that take their id only
     /// when first tracked (primed TNT, falling blocks, projectiles)

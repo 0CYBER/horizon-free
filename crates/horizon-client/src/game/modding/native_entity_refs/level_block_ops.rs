@@ -891,7 +891,7 @@ impl Game<'_> {
     }
     /// The UUID a server's entity that is not a player is known by: the one
     /// it is saved with, else the one already minted for it.
-    fn known_uuid_for(&self, id: u32) -> Option<[i32; 4]> {
+    pub(in crate::game) fn known_uuid_for(&self, id: u32) -> Option<[i32; 4]> {
         self.known_resident_entity_uuid_at(self.dim.key(), id)
             .or_else(|| self.persist.uuids.get(&id).copied())
     }

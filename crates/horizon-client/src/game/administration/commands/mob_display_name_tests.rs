@@ -56,3 +56,67 @@ fn a_summoned_mobs_name_shows_the_entity_on_hover() {
     assert_eq!(name["insertion"], uuid.as_str());
     assert_eq!(name["hover_event"]["uuid"], uuid.as_str());
 }
+
+/// On the vanilla server the stone on a team reads "P Stone" in chat, with the same hover and
+/// insertion as a mob, and `@e[name=Stone]` finds it.
+#[test]
+#[ignore = "daily"]
+fn a_dropped_items_name_shows_its_team_and_the_entity_on_hover() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    for command in [
+        r#"summon item 4.5 64 4.5 {UUID:[I;1,2,3,4],Item:{id:"stone"}}"#,
+        "team add reds",
+        r#"team modify reds prefix "P ""#,
+        "team join reds @e[type=item]",
+        "execute if entity @e[type=item,name=Stone]",
+    ] {
+        assert!(game.run_command(command), "{command}");
+    }
+    let name = game.target_name(Target::Item(game.dropped[0].id));
+    assert_eq!(name.plain(), "P Stone");
+    let name = name.component();
+    let uuid = "00000001-0000-0002-0000-000300000004";
+    assert_eq!(name["insertion"], uuid);
+    assert_eq!(
+        name["hover_event"],
+        serde_json::json!({"action": "show_entity", "id": "minecraft:item", "uuid": uuid,
+            "name": {"translate": "block.minecraft.stone"}})
+    );
+}
+
+/// `getDisplayName` puts the entity's hover and insertion over those of its CustomName, which the
+/// hover still shows whole.
+#[test]
+#[ignore = "daily"]
+fn a_custom_names_own_hover_and_insertion_give_way_to_the_entitys() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    assert!(game.run_command(
+        r#"summon armor_stand 4.5 64 4.5 {UUID:[I;1,2,3,4],CustomName:{text:"X",insertion:"own",hover_event:{action:"show_text",value:"tip"}}}"#
+    ));
+    let stand = Target::Stand(game.armor_stands.last().expect("a stand").id);
+    let name = game.target_name(stand).component();
+    assert_eq!(name["text"], "X");
+    assert_eq!(name["insertion"], "00000001-0000-0002-0000-000300000004");
+    assert_eq!(name["hover_event"]["action"], "show_entity");
+    assert_eq!(name["hover_event"]["name"]["insertion"], "own");
+}
+
+/// A hit takes the projectile off the level's list before the death message names it. The hover
+/// of that name must keep its entity type, or a Java client refuses the message.
+#[test]
+#[ignore = "daily"]
+fn a_projectile_that_hit_is_named_by_its_type() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    assert!(game.run_command("summon arrow 4.5 70 4.5 {UUID:[I;1,2,3,4]}"));
+    let arrow = game.creatures.projectiles.pop().expect("an arrow");
+    let name = game.projectile_display_name(&arrow).component();
+    assert_eq!(name["translate"], "entity.minecraft.arrow");
+    assert_eq!(name["hover_event"]["id"], "minecraft:arrow");
+    assert_eq!(
+        name["hover_event"]["name"]["translate"],
+        "entity.minecraft.arrow"
+    );
+}

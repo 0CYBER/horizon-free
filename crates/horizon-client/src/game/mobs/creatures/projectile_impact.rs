@@ -28,7 +28,7 @@ impl Game<'_> {
         self.combat.projectile_direct = match hit {
             Hit::Entity {
                 who: Who::Player, ..
-            } => Some(self.target_name(crate::game::commands::Target::Projectile(p.id))),
+            } => Some(self.projectile_display_name(p)),
             _ => None,
         };
         let at = match hit {

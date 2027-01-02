@@ -5,7 +5,6 @@
 use super::super::{Audio, Game, Options, Progress, Settings, execution_role, load_resources};
 use super::Target;
 use horizon_client::chunk::Chunk;
-use horizon_client::text::Text;
 use horizon_core::geometry::Vec3;
 use std::sync::Arc;
 
@@ -104,6 +103,44 @@ fn a_summoned_orb_keeps_the_position_it_was_asked_for() {
     });
 }
 
+/// The reply names the orb, also when a mod answers its join by spawning another entity.
+#[test]
+#[ignore = "daily"]
+fn a_summoned_orb_is_named_by_itself_when_its_join_spawns_another_entity() {
+    use mod_api::{EntityJoinLevelEvent, Flow, Hooks, ModEntry, ServerHost};
+
+    struct PigPerOrb;
+    #[mod_api::__subscriptions]
+    impl Hooks for PigPerOrb {
+        fn entity_join_level(
+            &self,
+            host: &mut dyn ServerHost,
+            event: &mut EntityJoinLevelEvent<'_>,
+        ) -> Flow {
+            if event.kind == "minecraft:experience_orb" {
+                host.summon(
+                    "minecraft:overworld",
+                    "minecraft:pig",
+                    [1.5, 100.0, 1.5],
+                    Default::default(),
+                );
+            }
+            Flow::Continue
+        }
+    }
+    let mods: mod_api::Mods = vec![ModEntry::new("pig-per-orb", Box::new(PigPerOrb))].into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            assert!(game.run_command("summon minecraft:experience_orb 4.5 100 4.5"));
+            assert_eq!(game.mobs.len(), 1, "the mod's pig");
+            let orb = game.orbs.last().expect("an orb").id;
+            let uuid = horizon_client::save::uuid_text(game.persist.uuid_of(orb).unwrap());
+            let reply = game.ui.chat.recent_components(1).remove(0);
+            assert_eq!(reply["with"][0]["insertion"], uuid.as_str());
+        });
+    });
+}
+
 /// `ItemEntity.getName` in command feedback: a dropped item with no authored
 /// name is named by its description translation (`block.minecraft.stone`),
 /// with no literal fallback baked in for one language; an authored
@@ -143,16 +180,21 @@ fn a_dropped_items_name_keeps_its_translation_key_and_authored_components() {
                 game.ui.chat.recent_lines(3)
             );
             let id = game.dropped.last().expect("a dropped item").id;
+            let uuid = horizon_client::save::uuid_text(game.uuid_for(id));
+            let mut shown = expected.clone();
+            shown["hover_event"] = serde_json::json!({"action": "show_entity",
+                "id": "minecraft:item", "uuid": uuid, "name": expected});
+            shown["insertion"] = uuid.into();
             assert_eq!(
                 game.target_name(Target::Item(id)).component(),
-                expected,
+                shown,
                 "{command}"
             );
             assert_eq!(
                 game.ui.chat.recent_components(1),
                 vec![serde_json::json!({
                     "translate": "commands.summon.success",
-                    "with": [expected],
+                    "with": [shown],
                 })],
                 "{command}"
             );
@@ -174,7 +216,7 @@ fn an_ominous_item_spawner_is_named_by_its_custom_name() {
             game.ui.chat.recent_lines(3)
         );
         let id = game.ominous_spawners.last().expect("a spawner").id;
-        assert_eq!(game.target_name(Target::Spawner(id)), Text::literal("sw"));
+        assert_eq!(game.target_name(Target::Spawner(id)).plain(), "sw");
     });
 }
 
