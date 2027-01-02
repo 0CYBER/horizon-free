@@ -1,0 +1,4 @@
+{
+  "structures": [{"structure": "horizon_test:wide", "weight": 1}],
+  "placement": {"type": "minecraft:random_spread", "spacing": 3, "separation": 1, "salt": 328955}
+}
