@@ -4,6 +4,7 @@ import io
 from hashlib import sha256
 import json
 import os
+import random
 from pathlib import Path, PureWindowsPath
 import shutil
 import subprocess
@@ -1308,6 +1309,47 @@ class RemovedListTests(unittest.TestCase):
             path = Path(tmp, "list.txt")
             path.write_text(text)
             return gate.load_removed(path)
+
+    def test_index_matches_removal_pattern_semantics(self):
+        # Separate literal predicate/cross-product oracle: None is a wildcard, but the empty
+        # cfg string means only the unconditional entry. Keep the original ordering and duplicate
+        # occurrences in accepted/failing and the sorted names of every stale listing.
+        def parts(listing):
+            return (listing, None, None) if isinstance(listing, str) else listing
+
+        def covers(listing, key):
+            path, kind, cfg = parts(listing)
+            return path == key[0] and (kind is None or kind == key[1]) and (cfg is None or cfg == key[2])
+
+        def name(listing):
+            path, kind, cfg = parts(listing)
+            return path + ("" if kind is None else f" kind={kind}") + ("" if cfg is None else f" cfg={cfg}")
+
+        keys = [(path, kind, cfg) for path in ("x", "x::y", "y")
+                for kind in ("fn", "field", "struct") for cfg in ("", "unix", 'feature = "f"')]
+        listings = ["x", "x::y", "y", "absent"] + [
+            (path, kind, cfg) for path in ("x", "x::y", "y", "absent")
+            for kind in (None, "fn", "field", "struct") for cfg in (None, "", "unix", 'feature = "f"')]
+        for listing in listings:
+            for key in keys:
+                matched = covers(listing, key)
+                expected = ([key], [], [name(listing)]) if matched else ([], [key], [])
+                with self.subTest(listing=listing, key=key):
+                    self.assertEqual(gate.removed_internals(([], [key], []), {listing: "#1"}, {key}), expected)
+        rng = random.Random(19057)
+        for trial in range(256):
+            # Distinct listing representations can describe the same wildcard pattern; duplicate
+            # removed entries intentionally preserve the input sequence.
+            listed = dict.fromkeys(rng.sample(listings, rng.randrange(len(listings) + 1)), "#1")
+            removed = rng.choices(keys, k=rng.randrange(len(keys) + 1))
+            head = set(rng.sample(keys, rng.randrange(len(keys) + 1)))
+            internals = ([], removed, []) if trial % 4 else None
+            removed = removed if internals else []
+            accepted = [key for key in removed if any(covers(listing, key) for listing in listed)]
+            failing = [key for key in removed if key not in accepted]
+            stale = sorted(name(listing) for listing in listed if any(covers(listing, key) for key in head))
+            with self.subTest(trial=trial):
+                self.assertEqual(gate.removed_internals(internals, listed, head), (accepted, failing, stale))
 
     def test_lines_and_comments(self):
         self.assertEqual(self.read("# header\n\nhorizon_x::A  #19576\nhorizon_x::B #2\n"),

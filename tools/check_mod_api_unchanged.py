@@ -1197,18 +1197,29 @@ def listing_name(key):
     return path + (f" kind={kind}" if kind is not None else "") + (f" cfg={cfg}" if cfg is not None else "")
 
 
-def lists(key, internal):
-    """Whether the removal listing `key` covers the internals.json key `internal` (path, kind, cfg)."""
-    return all(want is None or want == have for want, have in zip(listing_pattern(key), internal))
+def covering_patterns(internal):
+    """The four removal-list patterns that can cover this exact internal key (None means wildcard)."""
+    path, kind, cfg = internal
+    return (path, None, None), (path, kind, None), (path, None, cfg), (path, kind, cfg)
 
 
 def removed_internals(internals, listed, head_keys):
     """(accepted, failing, stale) for internals_diff's removed keys: a removal is accepted when a listing covers it,
     and a listing that covers an entry the head still has is stale, whatever this change removed."""
     removed = internals[1] if internals is not None else []
-    accepted = [key for key in removed if any(lists(listing, key) for listing in listed)]
-    failing = [key for key in removed if key not in accepted]
-    stale = sorted(listing_name(listing) for listing in listed if any(lists(listing, key) for key in head_keys))
+    patterns = {listing_pattern(listing) for listing in listed}
+    accepted, failing = [], []
+    for key in removed:
+        target = accepted if patterns.intersection(covering_patterns(key)) else failing
+        target.append(key)
+    # A large list of historical removals against an equally large live catalogue used to scan
+    # every head key for every listing, even when none matched. Only a listed path can be stale.
+    paths = {path for path, _, _ in patterns}
+    stale_patterns = set()
+    for key in head_keys:
+        if key[0] in paths:
+            stale_patterns.update(patterns.intersection(covering_patterns(key)))
+    stale = sorted(listing_name(listing) for listing in listed if listing_pattern(listing) in stale_patterns)
     return accepted, failing, stale
 
 
