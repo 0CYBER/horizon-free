@@ -7,7 +7,8 @@ use super::{
 };
 use horizon_core::{fast_hash::FxHasher, nbt::Tag};
 use std::{
-    hash::{BuildHasher, BuildHasherDefault},
+    borrow::Borrow,
+    hash::{BuildHasher, BuildHasherDefault, Hash},
     sync::OnceLock,
 };
 
@@ -15,26 +16,35 @@ use std::{
 /// retain together, so a probe always ends at an empty slot.
 const SLOTS: usize = 1 << 14;
 
-type Entry = Box<(Tag, Option<BlockStateId>)>;
+type Entry<K> = Box<(K, Option<BlockStateId>)>;
 
-#[derive(Default)]
-pub(super) struct SavedStates(OnceLock<Box<[OnceLock<Entry>]>>);
+/// By `K`, a palette entry's NBT: its [`Tag`], or the bytes of it in the file.
+pub(super) struct SavedStates<K = Tag>(OnceLock<Box<[OnceLock<Entry<K>>]>>);
+impl<K> Default for SavedStates<K> {
+    fn default() -> Self {
+        Self(OnceLock::new())
+    }
+}
 
 /// The slot indices to try for `tag`, in order.
-fn probe(tag: &Tag) -> impl Iterator<Item = usize> {
+fn probe<Q: Hash + ?Sized>(tag: &Q) -> impl Iterator<Item = usize> + use<Q> {
     let hash = BuildHasherDefault::<FxHasher>::default().hash_one(tag);
     // The top bits of a multiplication depend on every bit of the hash.
     let start = (hash.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - SLOTS.ilog2())) as usize;
     (0..SLOTS).map(move |i| (start + i) % SLOTS)
 }
 
-impl SavedStates {
+impl<K> SavedStates<K> {
     /// What `tag` resolved to before, if it is retained.
-    pub(super) fn get(&self, tag: &Tag) -> Option<Option<BlockStateId>> {
+    pub(super) fn get<Q>(&self, tag: &Q) -> Option<Option<BlockStateId>>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
         let slots = self.0.get()?;
         for at in probe(tag) {
             let entry = slots[at].get()?;
-            if entry.0 == *tag {
+            if entry.0.borrow() == tag {
                 return Some(entry.1);
             }
         }
@@ -42,7 +52,11 @@ impl SavedStates {
     }
 
     /// Retains `id` for `tag`, unless it is there or no more may be retained.
-    pub(super) fn insert(&self, tag: &Tag, id: Option<BlockStateId>) {
+    pub(super) fn insert<Q>(&self, tag: &Q, id: Option<BlockStateId>)
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ToOwned<Owned = K> + ?Sized,
+    {
         // Avoid allocating an empty table while all slots are in use.
         if self.0.get().is_none() && !saved_state_slots_left() {
             return;
@@ -55,13 +69,13 @@ impl SavedStates {
                 if !reserve_saved_state_slot() {
                     return;
                 }
-                if slots[at].set(Box::new((tag.clone(), id))).is_ok() {
+                if slots[at].set(Box::new((tag.to_owned(), id))).is_ok() {
                     return;
                 }
                 // Another worker filled this slot first.
                 release_saved_state_slots(1);
             }
-            if slots[at].get().is_some_and(|entry| entry.0 == *tag) {
+            if slots[at].get().is_some_and(|entry| entry.0.borrow() == tag) {
                 return;
             }
         }
@@ -74,7 +88,7 @@ impl SavedStates {
     }
 }
 
-impl Drop for SavedStates {
+impl<K> Drop for SavedStates<K> {
     fn drop(&mut self) {
         let retained = self.len();
         if retained != 0 {

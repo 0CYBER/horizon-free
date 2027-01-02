@@ -59,6 +59,8 @@ pub struct RegistryInstallation {
     /// A saved area repeats the same dozen states in every section of every
     /// column; this outlives one column, unlike the cache it replaces.
     saved_states: saved_cache::SavedStates,
+    /// The same by the entry's bytes ([`BlockRegistry::saved_state_id_from`]).
+    saved_state_bytes: saved_cache::SavedStates<Vec<u8>>,
 }
 // Bound retained cache entries across all live registries.
 static SAVED_STATE_SLOTS: AtomicUsize = AtomicUsize::new(0);
@@ -286,6 +288,7 @@ impl BlockRegistry {
             code_block_owners: std::sync::OnceLock::new(),
             structure_block_entity_transform: std::sync::OnceLock::new(),
             saved_states: Default::default(),
+            saved_state_bytes: Default::default(),
         }))
     }
     /// Whether bindings may share installation-specific worker resources, not just numeric ids.
@@ -352,6 +355,33 @@ impl BlockRegistry {
             self.saved_states.insert(tag, id);
         }
         id
+    }
+    /// [`Self::saved_state_id`] of a palette entry still in its file: `payload` is the list
+    /// element's ([`nbt::Cursor::bytes`](horizon_core::nbt::Cursor::bytes)), `id` its tag type.
+    /// An entry seen before is found by its bytes, without making its tag.
+    pub fn saved_state_id_from(
+        &self,
+        payload: &[u8],
+        id: u8,
+        limits: horizon_core::nbt::Limits,
+    ) -> Result<Option<BlockStateId>, horizon_core::nbt::Error> {
+        // No string this short has the bytes of a compound: it starts with the 0 of its length, a
+        // compound with the type of its first entry or, when empty, a 0 and nothing else.
+        let keyed = matches!(id, 8 | 10) && payload.len() <= 255;
+        if keyed && let Some(Some(hit)) = self.saved_state_bytes.get(payload) {
+            return Ok(Some(hit));
+        }
+        let tag = horizon_core::nbt::Cursor::payload(payload, limits).element(id, 0)?;
+        let state = self.saved_state_id(&tag);
+        // Only what `saved_state_id` retains too, and no miss.
+        if keyed
+            && cacheable_saved_state(&tag)
+            && let Some(found) = state
+            && self.saved_as(&tag, found)
+        {
+            self.saved_state_bytes.insert(payload, state);
+        }
+        Ok(state)
     }
     /// Whether `tag` names the block of `id` itself, not one read in its place.
     fn saved_as(&self, tag: &Tag, id: BlockStateId) -> bool {

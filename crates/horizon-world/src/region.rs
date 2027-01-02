@@ -156,7 +156,8 @@ impl ChunkRecord {
                 .map(|(root, order, _)| (root, order))
         })
     }
-    fn decoded<T>(
+    /// The record's NBT as bytes, handed to `read`.
+    pub fn decoded<T>(
         &self,
         limits: Limits,
         read: impl FnOnce(&[u8]) -> Result<T, nbt::Error>,

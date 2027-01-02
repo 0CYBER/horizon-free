@@ -1759,6 +1759,12 @@ impl<'a> Cursor<'a> {
         cursor.reader.entry(10, 0)?;
         Ok(Some(cursor))
     }
+    /// A payload on its own, as [`bytes`](Self::bytes) gives one.
+    pub fn payload(bytes: &'a [u8], limits: Limits) -> Self {
+        Self {
+            reader: Reader::new(bytes, limits),
+        }
+    }
     /// The next key of the open compound and its value's tag type, `None` at
     /// the compound's end; the payload that follows is the caller's to read.
     pub fn next_key(&mut self) -> Result<Option<(Key<'a>, u8)>, Error> {
@@ -1785,6 +1791,12 @@ impl<'a> Cursor<'a> {
     /// Reads past a tag payload without building it, with the checks [`tag`](Self::tag) makes.
     pub fn skip(&mut self, id: u8, depth: usize) -> Result<(), Error> {
         self.reader.skip(id, depth)
+    }
+    /// [`skip`](Self::skip), giving the payload's bytes as they are in the file.
+    pub fn bytes(&mut self, id: u8, depth: usize) -> Result<&'a [u8], Error> {
+        let from = self.reader.offset;
+        self.reader.skip(id, depth)?;
+        Ok(&self.reader.bytes[from..self.reader.offset])
     }
     /// About the memory the tags read so far take as a tree: 64 bytes a tag, with its place in
     /// its list or compound, and two for each byte of names, text and arrays.

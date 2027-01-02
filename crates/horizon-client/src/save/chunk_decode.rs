@@ -290,6 +290,15 @@ pub(super) fn biome_palette(
         Some(Tag::LongArray(data)) => Some(data.iter().map(|&w| w as u64).collect::<Vec<_>>()),
         _ => None,
     };
+    biome_container(palette, data, per_block)
+}
+
+/// A section's biomes from its saved palette, as biome ids, and its words.
+pub(super) fn biome_container(
+    palette: Vec<u32>,
+    data: Option<Vec<u64>>,
+    per_block: bool,
+) -> Option<PalettedContainer> {
     // Early Horizon 26.4 builds stamped quart palettes as 5136. Both layouts
     // use the same saved width, so only one can match a non-singleton's length.
     // Singletons ignore data and keep the version's layout.
@@ -742,6 +751,16 @@ pub fn load_light(tag: &Tag, chunk: &mut Chunk, sky_light: bool) {
         };
         layers[si] = (sky, block);
     }
+    light_sections(layers, chunk, sky_light);
+}
+
+/// [`load_light`] from the saved sky and block layers of each of the chunk's sections, 2048 bytes
+/// each.
+pub(super) fn light_sections(
+    layers: Vec<(Option<&[u8]>, Option<&[u8]>)>,
+    chunk: &mut Chunk,
+    sky_light: bool,
+) {
     // A saved layer is already the resident `Light::Sky`/`Light::Block`
     // layer: byte `i` holds block `2i` in its low nibble and `2i + 1` in its
     // high one. Both nibbles of each byte must match for a layer to be

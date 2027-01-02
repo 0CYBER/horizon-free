@@ -633,7 +633,8 @@ impl SaveDir {
         }
     }
     /// A saved full chunk read for a player's far ring (`lan::far`), as `load` but past the gameplay
-    /// region cache (`far_record`).
+    /// region cache (`far_record`). Its sections, light and block entities are all a far reader needs:
+    /// the chunk may come without its ticks, structures and other root entries (`far_decode`).
     pub fn load_far(
         &self,
         x: i32,
@@ -652,12 +653,22 @@ impl SaveDir {
             true => FarRead::Full(chunk),
             false => FarRead::Unfinished,
         };
+        let tables = self.tables.get().map(|t| &**t);
+        let decoder = far_decode::FarDecoder {
+            registry,
+            biomes,
+            tables,
+            shape: self.shape,
+            limits: Limits::default(),
+        };
+        if let Some(chunk) = self.far_decoded(x, z, &decoder) {
+            return FarRead::Full(Box::new(chunk));
+        }
         let root = match self.far_chunk(x, z, registry, biomes) {
             Some(BackendChunk::Chunk(chunk)) => return lit(chunk),
             Some(BackendChunk::Tag(root)) => root,
             None => return FarRead::Unread,
         };
-        let tables = self.tables.get().map(|t| &**t);
         let Some(mut chunk) = decode_with(&root, registry, biomes, tables, self.shape.column())
         else {
             // As `decode_with` turns it away.

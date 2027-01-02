@@ -13,7 +13,7 @@
 //! (`RegionFile::write`). So each region has a write stamp, in the cache the
 //! writer goes through (`writing`), and a far read uses a kept header only
 //! where the stamp says that nothing was written since it was read.
-use super::*;
+use super::{far_decode::FarDecoder, *};
 use horizon_world::region::RegionHeader;
 use std::time::{Duration, Instant};
 
@@ -236,6 +236,29 @@ impl SaveDir {
         if let Some(backend) = &self.backend {
             return backend.read_tag("region", x, z).ok()?;
         }
+        if let Some(record) = self.far_stored(x, z) {
+            return record?.nbt(Limits::default()).ok();
+        }
+        // The region is being written, or was a moment ago. The writer's own
+        // open file is in the gameplay cache, and exact under its lock.
+        read_region_record(&self.root, &self.regions, None, "region", x, z).ok()?
+    }
+
+    /// Chunk `x z` decoded from its region file's bytes (`far_decode`); `None` for one that
+    /// `far_record` is to read.
+    pub(super) fn far_decoded(&self, x: i32, z: i32, decoder: &FarDecoder<'_>) -> Option<Chunk> {
+        if self.backend.is_some()
+            || (self.pending.lock().ok()?).contains_key(&(Folder::Region, x, z))
+        {
+            return None;
+        }
+        let record = self.far_stored(x, z)??;
+        (record.decoded(decoder.limits, |bytes| decoder.decode(bytes))).ok()?
+    }
+
+    /// Chunk `x z`'s record in its region file, `Some(None)` for a chunk not saved and `None`
+    /// while the region is being written.
+    fn far_stored(&self, x: i32, z: i32) -> Option<Option<ChunkRecord>> {
         let region = (x >> 5, z >> 5);
         let stamp = || {
             let cache = self.regions.lock().ok()?;
@@ -248,12 +271,10 @@ impl SaveDir {
             // The same stamp after the read: no write began since the header
             // was read, so the chunk was where the header says all along.
             if stamp()? == before {
-                return record?.nbt(Limits::default()).ok();
+                return Some(record);
             }
         }
-        // The region is being written, or was a moment ago. The writer's own
-        // open file is in the gameplay cache, and exact under its lock.
-        read_region_record(&self.root, &self.regions, None, "region", x, z).ok()?
+        None
     }
 }
 
