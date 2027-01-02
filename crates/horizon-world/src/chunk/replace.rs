@@ -17,6 +17,27 @@ fn holding(word: u64, id: u32) -> u64 {
     let other = other | other >> 2;
     !(other | other >> 1) & EACH
 }
+/// How many nibbles of `words` hold `id`.
+pub(crate) fn count_u4(words: &[u64], id: u32) -> u32 {
+    let sum = |lanes: u64| {
+        let pairs = (lanes & 0x0f0f_0f0f_0f0f_0f0f) + (lanes >> 4 & 0x0f0f_0f0f_0f0f_0f0f);
+        (pairs.wrapping_mul(0x0101_0101_0101_0101) >> 56) as u32
+    };
+    // A nibble counts up to 15 words before it is read out; eight at once for the compiler's vectors.
+    let mut total = 0;
+    for part in words.chunks(15 * 8) {
+        let (eights, rest) = part.as_chunks::<8>();
+        let mut lanes = [0u64; 8];
+        for eight in eights {
+            for (lane, &word) in lanes.iter_mut().zip(eight) {
+                *lane += holding(word, id);
+            }
+        }
+        total += lanes.map(sum).iter().sum::<u32>();
+        total += rest.iter().map(|&word| sum(holding(word, id))).sum::<u32>();
+    }
+    total
+}
 /// Bit `x` of `row` as the low bit of nibble `x`.
 #[inline]
 fn spread(row: u16) -> u64 {

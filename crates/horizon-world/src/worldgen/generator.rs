@@ -211,6 +211,8 @@ pub struct ProtoChunk {
 /// The seed-independent resources, at the path the internals list names.
 pub mod data;
 pub use data::{GeneratorData, TectonicWorldgenSettings};
+#[doc(hidden)]
+pub mod gpu;
 #[cfg(test)]
 use data::{RING_CACHE_LIMIT, build_tags};
 mod noise_settings;
@@ -552,6 +554,15 @@ trait SeededPipeline: Send + Sync {
     }
     /// Empty the caches that only spare work ([`OverworldGenerator::release_caches`]).
     fn release_caches(&self) {}
+    /// [`OverworldGenerator::gpu_parts`].
+    fn gpu_parts(&self) -> Result<gpu::Parts<'_>, String>;
+    fn gpu_prepare(&self, worker: &mut WorkerState, pos: ChunkPos) -> Option<gpu::Prepared>;
+    fn gpu_proto(
+        &self,
+        tile: &gpu::Tile,
+        pos: ChunkPos,
+        prepared: gpu::Prepared,
+    ) -> Result<ProtoChunk, GeneratorError>;
     /// The exact `end_island_decorated` origins in a chunk, without terrain.
     fn end_island_origins(&self, chunk: ChunkPos) -> Vec<[i32; 3]>;
     fn sea_level(&self) -> i32;

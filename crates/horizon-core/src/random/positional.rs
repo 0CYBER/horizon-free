@@ -20,6 +20,11 @@ impl LegacyPositionalRandom {
         let base = (seed as u64 ^ 0x5_deec_e66d) & ((1 << 48) - 1);
         Self { seed, base }
     }
+    /// What it was made with.
+    #[doc(hidden)]
+    pub const fn seed(&self) -> i64 {
+        self.seed
+    }
 }
 impl PositionalRandom for LegacyPositionalRandom {
     type Source = LegacyRandom;
@@ -47,6 +52,11 @@ pub struct XoroshiroPositionalRandom {
 impl XoroshiroPositionalRandom {
     pub const fn new(lo: u64, hi: u64) -> Self {
         Self { lo, hi }
+    }
+    /// Its two halves, low first.
+    #[doc(hidden)]
+    pub const fn halves(&self) -> (u64, u64) {
+        (self.lo, self.hi)
     }
 }
 impl PositionalRandom for XoroshiroPositionalRandom {

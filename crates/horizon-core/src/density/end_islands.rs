@@ -113,6 +113,9 @@ impl EndIslandSampler {
     }
 }
 impl DensitySampler for EndIslandSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::EndIslands(&self.noise))
+    }
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         Some(Vec::new())
     }

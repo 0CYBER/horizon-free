@@ -29,6 +29,12 @@ pub struct SliceSampler {
     pub axes: SliceAxes,
 }
 impl DensitySampler for SliceSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::Slice {
+            axes: self.axes.coordinates(),
+            input: &self.input,
+        })
+    }
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         Some(vec![&self.input])
     }

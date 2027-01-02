@@ -899,6 +899,30 @@ fn select_spline_isa(len: usize) -> Isa {
 }
 
 impl CompiledSpline {
+    fn shape<'a>(&self, coordinates: &'a [Arc<dyn DensitySampler>]) -> SamplerShape<'a> {
+        let child = |child: CompiledChild| match child {
+            CompiledChild::Constant(value) => SplineChild::Constant(value),
+            CompiledChild::Node(index) => SplineChild::Node(index as usize),
+        };
+        SamplerShape::Spline {
+            root: child(self.root),
+            nodes: (self.nodes.iter())
+                .map(|node| SplineNode {
+                    coordinate: node.coordinate as usize,
+                    points: (node.start as usize..(node.start + node.len) as usize)
+                        .map(|i| {
+                            (
+                                self.locations[i],
+                                child(self.children[i]),
+                                self.derivatives[i],
+                            )
+                        })
+                        .collect(),
+                })
+                .collect(),
+            coordinates,
+        }
+    }
     fn eval_node<F>(&self, mut node_index: u32, coordinate: &mut F) -> Result<f32, SampleError>
     where
         F: FnMut(usize) -> Result<f32, SampleError>,
@@ -2105,6 +2129,9 @@ impl SplineSampler {
     }
 }
 impl DensitySampler for SplineSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(self.compiled.shape(&self.coordinates))
+    }
     fn pointwise_inputs(&self) -> Option<Vec<&Arc<dyn DensitySampler>>> {
         Some(self.coordinates.iter().collect())
     }

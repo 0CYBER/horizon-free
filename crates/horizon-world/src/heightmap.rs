@@ -154,6 +154,21 @@ impl Heightmap {
         })
     }
 
+    /// A map of known heights above `min_y`, by Z, then X. None may be above the level.
+    pub(crate) fn from_heights(
+        kind: HeightmapType,
+        min_y: i32,
+        height: i32,
+        heights: &[u32; 256],
+    ) -> Result<Self, HeightmapError> {
+        let mut map = Self::new(kind, min_y, height)?;
+        if heights.iter().any(|&above| above > height as u32) {
+            return Err(HeightmapError::InvalidBounds);
+        }
+        map.data = PackedStorage::pack_from(map.data.bits(), heights)?;
+        Ok(map)
+    }
+
     pub fn kind(&self) -> HeightmapType {
         self.kind
     }
@@ -762,6 +777,20 @@ fn unpack_packed_u16(bits: u8, words: &[u64], out: &mut [u16; 4096], isa: horizo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_known_height_above_the_level_is_refused() {
+        let of = |top| {
+            let mut heights = [70; 256];
+            heights[37] = top;
+            Heightmap::from_heights(HeightmapType::WorldSurface, -64, 384, &heights)
+        };
+        assert!(of(384).is_ok());
+        // The second would come back as 0 from the 9 bits a height has.
+        for top in [385, 512] {
+            assert_eq!(of(top), Err(HeightmapError::InvalidBounds), "{top}");
+        }
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Cell {

@@ -1661,6 +1661,12 @@ horizon_simd::kernel! {
     }
 }
 impl DensitySampler for InterpolatedSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::Interpolated {
+            input: &self.input,
+            cell_size: self.cell_size,
+        })
+    }
     fn slab_inputs<'a>(
         &'a self,
         context: &'a SamplerContext,

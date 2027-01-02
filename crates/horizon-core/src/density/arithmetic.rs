@@ -370,6 +370,12 @@ pub struct UnarySampler {
     pub operation: UnaryOp,
 }
 impl DensitySampler for UnarySampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::Unary {
+            operation: self.operation,
+            input: &self.input,
+        })
+    }
     fn slab_inputs<'a>(
         &'a self,
         _: &'a SamplerContext,
@@ -529,6 +535,13 @@ pub struct BinarySampler {
     pub operation: BinaryOp,
 }
 impl DensitySampler for BinarySampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::Binary {
+            operation: self.operation,
+            left: &self.left,
+            right: &self.right,
+        })
+    }
     fn slab_inputs<'a>(
         &'a self,
         _: &'a SamplerContext,

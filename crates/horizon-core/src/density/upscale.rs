@@ -126,6 +126,18 @@ fn multiply_coefficients(
 }
 
 impl DensitySampler for UpscaleSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(match &self.linear {
+            Some(_) => SamplerShape::Interpolated {
+                input: &self.input,
+                cell_size: self.axes.map(|axis| axis.cell_size),
+            },
+            None => SamplerShape::Upscale {
+                input: &self.input,
+                axes: self.axes,
+            },
+        })
+    }
     fn slab_inputs<'a>(
         &'a self,
         context: &'a SamplerContext,

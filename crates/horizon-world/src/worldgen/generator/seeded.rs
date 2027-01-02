@@ -92,6 +92,20 @@ where
         self.surface_levels.clear();
         self.carver_cache.clear();
     }
+    fn gpu_parts(&self) -> Result<gpu::Parts<'_>, String> {
+        self.gpu_level()
+    }
+    fn gpu_prepare(&self, worker: &mut WorkerState, pos: ChunkPos) -> Option<gpu::Prepared> {
+        self.gpu_prepare_chunk(worker, pos)
+    }
+    fn gpu_proto(
+        &self,
+        tile: &gpu::Tile,
+        pos: ChunkPos,
+        prepared: gpu::Prepared,
+    ) -> Result<ProtoChunk, GeneratorError> {
+        self.gpu_proto_chunk(tile, pos, prepared)
+    }
     fn cache_census(&self) -> CacheCensus {
         let (biome_chunks, biome_bytes) = self.biome_cache.census();
         let (start_chunks, start_lists) = self

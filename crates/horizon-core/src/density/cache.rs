@@ -87,6 +87,9 @@ impl CachingDensitySampler {
     }
 }
 impl DensitySampler for CachingDensitySampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::Cache(&self.input))
+    }
     fn cell_range(
         &self,
         context: &SamplerContext,

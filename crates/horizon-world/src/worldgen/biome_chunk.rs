@@ -9,7 +9,7 @@ use std::{borrow::Borrow, cell::Cell, collections::BTreeSet, sync::Arc};
 const FIDDLE_A: i64 = 6364136223846793005;
 const FIDDLE_B: i64 = 1442695040888963407;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BiomeChunk<T> {
     position: ChunkPos,
     min_y: i32,
@@ -27,7 +27,7 @@ pub struct BiomeChunk<T> {
 
 /// A chunk's baked 16×16×16 biome sections, compact until the client-side
 /// paletted section is made.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BlockBiomeChunk<T> {
     position: ChunkPos,
     min_y: i32,
@@ -38,7 +38,7 @@ pub struct BlockBiomeChunk<T> {
 /// One baked section. Most sections hold a single biome and a few hold a
 /// handful, so only a section with more than 256 distinct biomes keeps one
 /// value per block.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum BlockBiomeSection<T> {
     Uniform(T),
     /// Distinct biomes and one index into them per block, 1, 2, 4 or 8 bits
@@ -417,6 +417,28 @@ fn nearest_corners(xs: &[[f64; 4]; 8], y: &[f64; 8], z: &[f64; 8], ids: &[u64; 8
         }
     }
     nearest
+}
+
+impl<T: Clone + PartialEq> BlockBiomeChunk<T> {
+    /// Sections baked elsewhere as [`bake_block_biomes`] bakes them, bottom up: a section's biomes, and
+    /// with two or more an index a block into them ([`BlockBiomeSection::Paletted`]'s bytes).
+    pub(crate) fn from_baked(
+        position: ChunkPos,
+        min_y: i32,
+        height: i32,
+        sections: impl Iterator<Item = (Vec<T>, Box<[u8]>)>,
+    ) -> Self {
+        let section = |(mut palette, indices): (Vec<T>, Box<[u8]>)| match palette.len() {
+            1 => BlockBiomeSection::Uniform(palette.swap_remove(0)),
+            _ => BlockBiomeSection::Paletted(palette, indices),
+        };
+        Self {
+            position,
+            min_y,
+            height,
+            sections: sections.map(section).collect(),
+        }
+    }
 }
 
 /// Bake the 26.4 `CachedChunkBiomeResolver` result for one chunk. The source

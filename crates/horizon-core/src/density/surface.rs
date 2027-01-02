@@ -122,6 +122,14 @@ impl FindTopSurfaceSampler {
     }
 }
 impl DensitySampler for FindTopSurfaceSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::Surface {
+            density: &self.density,
+            upper: &self.upper_bound,
+            lower: self.lower_bound,
+            height: self.cell_height,
+        })
+    }
     fn sparse_batch_inputs<'a>(
         &'a self,
         _context: &'a SamplerContext,

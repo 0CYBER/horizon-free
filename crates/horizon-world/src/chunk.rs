@@ -831,6 +831,30 @@ impl BlockSection {
             extra: None,
         })
     }
+    /// Two or more different blocks, already packed. `counts` are how many
+    /// of each there are, and every index is inside `palette`.
+    pub(crate) fn from_packed(
+        palette: Vec<BlockStateId>,
+        counts: Vec<u16>,
+        bits: u8,
+        words: Vec<u64>,
+        registry: &BlockRegistry,
+    ) -> io::Result<Self> {
+        if bits != bits_for_palette(palette.len(), 4) || palette.len() != counts.len() {
+            return Err(invalid("invalid palette"));
+        }
+        let storage =
+            PackedStorage::from_words(bits, 4096, words).map_err(|e| invalid(e.to_string()))?;
+        Ok(Self {
+            palette,
+            last: 0,
+            counts,
+            free: None,
+            storage: Some(Box::new(storage)),
+            registry: registry.clone(),
+            extra: None,
+        })
+    }
     /// The section [`set`](Self::set) leaves after writing `states` in index order over a
     /// section of `base` alone, built in one pass; `None` for a state outside the registry.
     pub(crate) fn from_states(

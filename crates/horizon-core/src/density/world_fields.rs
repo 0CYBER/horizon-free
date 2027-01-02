@@ -87,6 +87,12 @@ impl ContextBoundSampler {
     }
 }
 impl DensitySampler for ContextBoundSampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        // The shape names the field alone, so another fallback than its own, be it -0.0 for 0.0, has none.
+        let own = self.field.fallback().to_bits();
+        matches!(self.fallback.shape(), Some(SamplerShape::Constant(value)) if value.to_bits() == own)
+            .then_some(SamplerShape::WorldField(self.field))
+    }
     fn slab_inputs<'a>(
         &'a self,
         context: &'a SamplerContext,
@@ -154,6 +160,9 @@ pub struct BlendDensitySampler {
     pub input: Arc<dyn DensitySampler>,
 }
 impl DensitySampler for BlendDensitySampler {
+    fn shape(&self) -> Option<SamplerShape<'_>> {
+        Some(SamplerShape::BlendDensity(&self.input))
+    }
     fn slab_inputs<'a>(
         &'a self,
         context: &'a SamplerContext,
@@ -223,5 +232,28 @@ impl DensitySampler for BlendDensitySampler {
             buffer[index] = blender.blend_density(position, buffer[index]);
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_with_another_fallback_has_no_shape() {
+        let alpha = WorldField::BlendAlpha;
+        let with =
+            |value| ContextBoundSampler::with_fallback(alpha, Arc::new(ConstantSampler(value)));
+        assert!(ContextBoundSampler::new(alpha).shape().is_some());
+        assert!(with(1.0).shape().is_some());
+        assert!(with(7.0).shape().is_none());
+        let offset = |value| {
+            ContextBoundSampler::with_fallback(
+                WorldField::BlendOffset,
+                Arc::new(ConstantSampler(value)),
+            )
+        };
+        assert!(offset(0.0).shape().is_some());
+        assert!(offset(-0.0).shape().is_none());
     }
 }
