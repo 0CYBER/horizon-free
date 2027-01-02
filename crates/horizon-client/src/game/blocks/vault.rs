@@ -58,8 +58,8 @@ impl Game<'_> {
         });
         host.into_iter().chain(guests).collect()
     }
-    /// The vault at `key` with its block's state and ominous flag.
-    pub(super) fn take_vault(&mut self, key: Pos) -> Option<TakenVault> {
+    /// The state and ominous flag of the vault block at `key`.
+    pub(super) fn vault_block(&self, key: Pos) -> Option<(VaultState, bool)> {
         let state = self.trial_block(key);
         let block = self.pack.assets.registry.state(state)?;
         if horizon_client::block_entity_types::factory_block(&block.name) != "minecraft:vault" {
@@ -71,6 +71,11 @@ impl Game<'_> {
             .and_then(|s| VaultState::from_name(s))
             .unwrap_or_default();
         let ominous = block.properties.get("ominous").is_some_and(|v| v == "true");
+        Some((current, ominous))
+    }
+    /// The vault at `key` with its block's state and ominous flag.
+    pub(super) fn take_vault(&mut self, key: Pos) -> Option<TakenVault> {
+        let (current, ominous) = self.vault_block(key)?;
         let Some((lease, BlockEntity::Vault(vault))) = self.world.block_entities.take(&key) else {
             return None;
         };

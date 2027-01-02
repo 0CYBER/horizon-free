@@ -59,20 +59,24 @@ pub(super) struct SpawnerState {
     trial_blocks: TrialBlocks,
 }
 
-/// A distant trial spawner or vault needs one block from a packed section
-/// every tick. Remember that block without keeping the section unpacked.
+/// A distant trial spawner, vault or potent sulfur needs one block from a packed
+/// section every tick. Remember that block without keeping the section unpacked.
 #[derive(Default)]
 struct TrialBlocks(FxHashMap<Pos, ((u64, u32), BlockStateId)>);
 
 impl TrialBlocks {
-    fn prepare(&mut self, world: &World, trials: &[Pos], vaults: &[Pos]) {
+    fn prepare(&mut self, world: &World, keys: [&[Pos]; 3]) {
         self.0.retain(|key, _| {
             matches!(
                 world.block_entities.get(key),
-                Some(BlockEntity::TrialSpawner(_) | BlockEntity::Vault(_))
+                Some(
+                    BlockEntity::TrialSpawner(_)
+                        | BlockEntity::Vault(_)
+                        | BlockEntity::PotentSulfur(_)
+                )
             )
         });
-        for &key in trials.iter().chain(vaults) {
+        for &key in keys.into_iter().flatten() {
             let (x, y, z) = key;
             let Some(chunk) = world.chunks.get_chunk(x >> 4, z >> 4) else {
                 continue;
@@ -819,7 +823,7 @@ impl Game<'_> {
     /// (`tick_remote`): `Level.tickBlockEntities` runs each loaded one's
     /// client ticker, wherever the local player is.
     pub(super) fn tick_remote_spawners(&mut self) {
-        let (keys, trial_keys, vault_keys) = {
+        let (keys, trial_keys, vault_keys, sulfur_keys) = {
             use horizon_client::block_entities::Listed;
             let listed = &self.world.block_entities;
             let keys = |kind| listed.listed(kind).map(|(&pos, _)| pos).collect::<Vec<_>>();
@@ -827,12 +831,13 @@ impl Game<'_> {
                 keys(Listed::Spawner),
                 keys(Listed::TrialSpawner),
                 keys(Listed::Vault),
+                keys(Listed::PotentSulfur),
             )
         };
         self.client_tick_spawners(&keys);
         self.spawners
             .trial_blocks
-            .prepare(&self.world, &trial_keys, &vault_keys);
+            .prepare(&self.world, [&trial_keys, &vault_keys, &sulfur_keys]);
         for key in trial_keys {
             self.client_tick_trial_spawner(key);
         }
@@ -964,7 +969,7 @@ mod tests {
         world
             .block_entities
             .insert(key, BlockEntity::Vault(Box::default()));
-        states.prepare(&world, &[], &[key]);
+        states.prepare(&world, [&[], &[key], &[]]);
         // A fallback read would also return 4. Distinguish a hit from that
         // read, then check that the next edit invalidates the cached value.
         let (_, cached) = states.0.get_mut(&key).unwrap();
@@ -975,7 +980,7 @@ mod tests {
         assert_eq!(states.block(&world, key), BlockStateId(5));
         world.chunks.insert(column, packed(6));
         assert_eq!(states.block(&world, key), BlockStateId(6));
-        states.prepare(&world, &[], &[key]);
+        states.prepare(&world, [&[], &[key], &[]]);
         world.chunks.remove(&column);
         assert_eq!(states.block(&world, key), BlockStateId(0));
     }
