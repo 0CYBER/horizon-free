@@ -337,6 +337,7 @@ impl Lod {
                             horizon_threads::far_terrain_current();
                             let mut behind = true;
                             let mut mesher = mesh::Mesher::default();
+                            let mut spans = columns::FlatSpans::default();
                             loop {
                                 let Some(job) = take_mesh_job(
                                     &shared,
@@ -360,8 +361,9 @@ impl Lod {
                                 step_behind(&shared, &mut behind);
                                 let keep_finer = !job.finer.is_empty();
                                 let input = job.snapshot.mesh_input(job.key, job.finer);
-                                let columns = input.columns();
-                                let edges = input.edges();
+                                input.unpack(&mut spans);
+                                let columns = input.columns(&spans);
+                                let edges = input.edges(&spans);
                                 mesher.biome_blend = shared.biome_blend.load(Ordering::Relaxed);
                                 mesher.looks = shared.looks.load(Ordering::Relaxed);
                                 mesher.shader_pack = shared.shader_pack.load(Ordering::Relaxed);
@@ -676,7 +678,7 @@ impl Lod {
             .ready
             .get(&key)
             .filter(|tile| tile.len() == CELLS * CELLS)?;
-        Some((0..CELLS * CELLS).map(|index| tile.spans(index).last().copied()))
+        Some((0..CELLS * CELLS).map(|index| tile.cell(index).last()))
     }
 
     /// A tile's samples as though its source had returned them, for a test

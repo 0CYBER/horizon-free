@@ -466,28 +466,138 @@ pub(super) fn reduce_spans_into<'a>(
     }
 }
 
-/// Compact flat storage for a grid of voxel columns (a 16x16 far tile, a saved
-/// chunk summary, or a reduced chunk level).
+/// Flat storage for a grid of voxel columns (a 16x16 far tile, a saved chunk summary, or a reduced
+/// chunk level), in about a third of the room its spans take.
 ///
-/// Replaces `Vec<Column>` (256 x 80 B = 20,480 B plus per-column SmallVec heap
-/// spills) with one contiguous `Vec<Span>`, compact offsets (`u16` unless
-/// total spans exceed 65,535), and optional compact [`Surface`] storage for
-/// `Lod::surface` / `Lod::ground`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Few spans of a tile differ in more than their heights, and most start where the one under them
+/// ends. So a run is 4 bytes, its top and the number of its [`Look`], where a [`Span`] is 12.
+#[derive(Clone, Debug)]
 pub(crate) struct TileColumns {
-    spans: Vec<Span>,
-    offsets: SpanOffsets,
+    looks: Vec<Look>,
+    runs: Vec<Run>,
+    /// Where each column's runs end.
+    ends: Box<[u32]>,
+    /// The look each column's numbers count from. Empty while all count from the first, as they do
+    /// unless a tile has more looks than a run can number.
+    bases: Vec<u32>,
     surface: TileSurface,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum SpanOffsets {
-    /// All `len` columns have zero spans.
-    Empty(usize),
-    /// `offsets[i]..offsets[i + 1]` in `spans` (length `len + 1`).
-    U16(Box<[u16]>),
-    /// Fallback when total spans exceed `u16::MAX` (length `len + 1`).
-    U32(Box<[u32]>),
+/// What a [`Span`] is made of, without its heights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Look {
+    state: BlockStateId,
+    biome: u16,
+    light: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Run {
+    /// The top of the span, or for [`GAP`] the bottom of the next one.
+    y: i16,
+    look: u16,
+}
+/// The next span does not start where the last one ended.
+const GAP: u16 = u16::MAX;
+/// Past this many looks the next column's numbers count from a new one. No level is over 4064
+/// blocks high, so no column has enough looks to run out of numbers.
+const MAX_LOOKS: usize = GAP as usize - 4096;
+
+/// Adds one column's runs to `runs`; `number` numbers a look.
+fn pack_cell(
+    spans: impl Iterator<Item = Span>,
+    runs: &mut Vec<Run>,
+    mut number: impl FnMut(Look) -> u16,
+) {
+    let mut top = i16::MIN;
+    for span in spans {
+        if span.min != top {
+            runs.push(Run {
+                y: span.min,
+                look: GAP,
+            });
+        }
+        runs.push(Run {
+            y: span.max,
+            look: number(Look {
+                state: span.state,
+                biome: span.biome,
+                light: span.light,
+            }),
+        });
+        top = span.max;
+    }
+}
+
+/// What packing a tile grows, kept for the next one: a tile then allocates only what it keeps.
+#[derive(Default)]
+struct Packing {
+    looks: Vec<Look>,
+    numbers: crate::fast_hash::FxHashMap<Look, u16>,
+    runs: Vec<Run>,
+}
+thread_local! {
+    static PACKING: std::cell::RefCell<Packing> = std::cell::RefCell::default();
+}
+
+/// The spans of one column, from the bottom up.
+#[derive(Clone, Default)]
+pub(crate) struct CellSpans<'a> {
+    looks: &'a [Look],
+    runs: std::slice::Iter<'a, Run>,
+    min: i16,
+}
+
+impl CellSpans<'_> {
+    /// At most this many spans: a run may be a gap.
+    pub(super) fn most(&self) -> usize {
+        self.runs.len()
+    }
+}
+
+impl Iterator for CellSpans<'_> {
+    type Item = Span;
+    #[inline]
+    fn next(&mut self) -> Option<Span> {
+        loop {
+            let run = self.runs.next()?;
+            let min = std::mem::replace(&mut self.min, run.y);
+            if run.look != GAP {
+                let look = self.looks[usize::from(run.look)];
+                return Some(Span {
+                    min,
+                    max: run.y,
+                    state: look.state,
+                    biome: look.biome,
+                    light: look.light,
+                });
+            }
+        }
+    }
+}
+
+/// Columns unpacked for work that reads them over and over. Each thread fills its own again: one
+/// allocated for each job went back to the system after it, and cost more than the unpacking.
+#[derive(Default)]
+pub(super) struct FlatSpans {
+    spans: Vec<Span>,
+    ends: Vec<u32>,
+}
+
+impl FlatSpans {
+    pub(super) fn fill<'a>(&mut self, cells: impl Iterator<Item = CellSpans<'a>>) {
+        self.spans.clear();
+        self.ends.clear();
+        for cell in cells {
+            cell.for_each(|span| self.spans.push(span));
+            self.ends.push(self.spans.len() as u32);
+        }
+    }
+    #[inline]
+    pub(super) fn get(&self, index: usize) -> &[Span] {
+        let from = index.checked_sub(1).map_or(0, |below| self.ends[below]);
+        &self.spans[from as usize..self.ends[index] as usize]
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -764,30 +874,38 @@ impl TileColumns {
         static EMPTY: std::sync::OnceLock<Arc<TileColumns>> = std::sync::OnceLock::new();
         EMPTY
             .get_or_init(|| {
-                Arc::new(Self {
-                    spans: Vec::new(),
-                    offsets: SpanOffsets::Empty(CELLS * CELLS),
-                    surface: TileSurface::None,
-                })
+                let none = std::iter::empty::<Span>;
+                Arc::new(Self::from_cells(CELLS * CELLS, |_| (none(), None)))
             })
             .clone()
     }
 
     pub(crate) fn len(&self) -> usize {
-        match &self.offsets {
-            SpanOffsets::Empty(len) => *len,
-            SpanOffsets::U16(o) => o.len().saturating_sub(1),
-            SpanOffsets::U32(o) => o.len().saturating_sub(1),
+        self.ends.len()
+    }
+
+    fn runs_of(&self, index: usize) -> std::ops::Range<usize> {
+        let from = index.checked_sub(1).map_or(0, |below| self.ends[below]);
+        from as usize..self.ends[index] as usize
+    }
+
+    fn base_of(&self, index: usize) -> usize {
+        self.bases.get(index).map_or(0, |&base| base as usize)
+    }
+
+    /// The spans of one column.
+    #[inline]
+    pub(crate) fn cell(&self, index: usize) -> CellSpans<'_> {
+        CellSpans {
+            looks: &self.looks[self.base_of(index)..],
+            runs: self.runs[self.runs_of(index)].iter(),
+            min: i16::MIN,
         }
     }
 
-    #[inline]
-    pub(crate) fn spans(&self, index: usize) -> &[Span] {
-        match &self.offsets {
-            SpanOffsets::Empty(_) => &[],
-            SpanOffsets::U16(o) => &self.spans[usize::from(o[index])..usize::from(o[index + 1])],
-            SpanOffsets::U32(o) => &self.spans[o[index] as usize..o[index + 1] as usize],
-        }
+    #[cfg(test)]
+    pub(crate) fn spans(&self, index: usize) -> Vec<Span> {
+        self.cell(index).collect()
     }
 
     #[inline]
@@ -796,134 +914,67 @@ impl TileColumns {
     }
 
     pub(crate) fn is_empty_column(&self, index: usize) -> bool {
-        self.spans(index).is_empty() && self.surface(index).is_none()
-    }
-
-    pub(super) fn column_matches(
-        &self,
-        index: usize,
-        spans: &[Span],
-        surface: Option<Surface>,
-    ) -> bool {
-        self.spans(index) == spans && self.surface(index) == surface
+        self.runs_of(index).is_empty() && self.surface(index).is_none()
     }
 
     /// Replaces one cell's spans in place and clears its surface metadata,
     /// avoiding a full 256-cell rebuild on unshared single-cell detail updates.
-    pub(super) fn patch_cell_no_surface(&mut self, index: usize, new_spans: &[Span]) {
+    pub(super) fn patch_cell_no_surface(&mut self, index: usize, new: CellSpans<'_>) {
         self.surface.clear_cell(index);
-        match &mut self.offsets {
-            SpanOffsets::Empty(len) => {
-                if !new_spans.is_empty() {
-                    let len = *len;
-                    self.spans.extend_from_slice(new_spans);
-                    let new_len = new_spans.len();
-                    if new_len <= usize::from(u16::MAX) {
-                        let mut offsets = vec![0u16; len + 1];
-                        offsets[index + 1..].fill(new_len as u16);
-                        self.offsets = SpanOffsets::U16(offsets.into_boxed_slice());
-                    } else {
-                        let mut offsets = vec![0u32; len + 1];
-                        offsets[index + 1..].fill(new_len as u32);
-                        self.offsets = SpanOffsets::U32(offsets.into_boxed_slice());
-                    }
-                }
-            }
-            SpanOffsets::U16(o) => {
-                let start = usize::from(o[index]);
-                let end = usize::from(o[index + 1]);
-                let old_len = end - start;
-                let new_len = new_spans.len();
-                if new_len == old_len {
-                    self.spans[start..end].copy_from_slice(new_spans);
-                    return;
-                }
-                let new_total = self.spans.len() - old_len + new_len;
-                self.spans.splice(start..end, new_spans.iter().copied());
-                if new_total == 0 {
-                    let len = o.len().saturating_sub(1);
-                    self.offsets = SpanOffsets::Empty(len);
-                } else if new_total <= usize::from(u16::MAX) {
-                    if new_len > old_len {
-                        let diff = (new_len - old_len) as u16;
-                        for v in &mut o[index + 1..] {
-                            *v += diff;
-                        }
-                    } else {
-                        let diff = (old_len - new_len) as u16;
-                        for v in &mut o[index + 1..] {
-                            *v -= diff;
-                        }
-                    }
+        let base = self.base_of(index);
+        // Looks no run has any more stay until there are this many of them.
+        let unused = self.looks.len().saturating_sub(self.runs.len());
+        if unused > 256 || self.looks.len() - base + new.runs.len() >= usize::from(GAP) {
+            *self = Self::from_cells(self.len(), |i| {
+                let cell = if i == index {
+                    new.clone()
                 } else {
-                    let diff = (new_len - old_len) as u32;
-                    let mut upgraded: Vec<u32> = o.iter().map(|&v| u32::from(v)).collect();
-                    for v in &mut upgraded[index + 1..] {
-                        *v += diff;
-                    }
-                    self.offsets = SpanOffsets::U32(upgraded.into_boxed_slice());
-                }
-            }
-            SpanOffsets::U32(o) => {
-                let start = o[index] as usize;
-                let end = o[index + 1] as usize;
-                let old_len = end - start;
-                let new_len = new_spans.len();
-                if new_len == old_len {
-                    self.spans[start..end].copy_from_slice(new_spans);
-                    return;
-                }
-                let new_total = self.spans.len() - old_len + new_len;
-                self.spans.splice(start..end, new_spans.iter().copied());
-                if new_total == 0 {
-                    let len = o.len().saturating_sub(1);
-                    self.offsets = SpanOffsets::Empty(len);
-                } else if new_total <= usize::from(u16::MAX) {
-                    let diff = (old_len - new_len) as u32;
-                    let mut narrowed = Vec::with_capacity(o.len());
-                    narrowed.extend(o[..=index].iter().map(|&v| v as u16));
-                    narrowed.extend(o[index + 1..].iter().map(|&v| (v - diff) as u16));
-                    self.offsets = SpanOffsets::U16(narrowed.into_boxed_slice());
-                } else if new_len > old_len {
-                    let diff = (new_len - old_len) as u32;
-                    for v in &mut o[index + 1..] {
-                        *v += diff;
-                    }
-                } else {
-                    let diff = (old_len - new_len) as u32;
-                    for v in &mut o[index + 1..] {
-                        *v -= diff;
-                    }
-                }
-            }
+                    self.cell(i)
+                };
+                (cell, self.surface(i))
+            });
+            return;
         }
+        let mut runs = Vec::with_capacity(new.runs.len());
+        let looks = &mut self.looks;
+        pack_cell(new, &mut runs, |look| {
+            let known = looks[base..].iter().position(|&known| known == look);
+            known.unwrap_or_else(|| {
+                looks.push(look);
+                looks.len() - 1 - base
+            }) as u16
+        });
+        let old = self.runs_of(index);
+        for end in &mut self.ends[index..] {
+            *end = *end - old.len() as u32 + runs.len() as u32;
+        }
+        self.runs.splice(old, runs);
     }
 
     #[cfg(test)]
     pub(crate) fn filled(column: &Column) -> Self {
-        Self::from_cells(CELLS * CELLS, |_| (column.spans.as_slice(), column.surface))
+        Self::from_cells(CELLS * CELLS, |_| {
+            (column.spans.iter().copied(), column.surface)
+        })
     }
 
     pub(crate) fn from_columns(columns: &[Column]) -> Self {
         Self::from_cells(columns.len(), |i| {
             let col = &columns[i];
-            (col.spans.as_slice(), col.surface)
+            (col.spans.iter().copied(), col.surface)
         })
     }
 
-    pub(super) fn from_cells<'a>(
+    pub(super) fn from_cells<S: Iterator<Item = Span>>(
         len: usize,
-        get: impl Fn(usize) -> (&'a [Span], Option<Surface>),
+        get: impl Fn(usize) -> (S, Option<Surface>),
     ) -> Self {
-        let mut total_spans = 0usize;
         let mut any_surface = false;
         let mut needs_i32 = false;
         let mut water_state: Option<BlockStateId> = None;
         let mut mixed_water = false;
         for i in 0..len {
-            let (spans, surface) = get(i);
-            total_spans += spans.len();
-            if let Some(surface) = surface {
+            if let Some(surface) = get(i).1 {
                 any_surface = true;
                 if i16::try_from(surface.height).is_err()
                     || surface
@@ -941,157 +992,155 @@ impl TileColumns {
                 }
             }
         }
-        let mut spans = Vec::with_capacity(total_spans);
-        let mut offsets_u16 = if total_spans > 0 && total_spans <= usize::from(u16::MAX) {
-            let mut v = Vec::with_capacity(len + 1);
-            v.push(0u16);
-            Some(v)
-        } else {
-            None
-        };
-        let mut offsets_u32 = if total_spans > usize::from(u16::MAX) {
-            let mut v = Vec::with_capacity(len + 1);
-            v.push(0u32);
-            Some(v)
-        } else {
-            None
-        };
-        let mut surface = if !any_surface || len > CELLS * CELLS {
-            debug_assert!(!any_surface || len <= CELLS * CELLS);
-            TileSurface::None
-        } else if needs_i32 {
-            TileSurface::I32(Box::new(TileSurface32 {
-                present: [0; 4],
-                heights: [0; CELLS * CELLS],
-                states: [BlockStateId(0); CELLS * CELLS],
-                biomes: [0; CELLS * CELLS],
-                water_present: [0; 4],
-                water: water_state.map(|_| {
-                    Box::new(TileWater32 {
-                        heights: [0; CELLS * CELLS],
-                        states: [BlockStateId(0); CELLS * CELLS],
-                    })
-                }),
-            }))
-        } else {
-            let water = match (water_state, mixed_water) {
-                (None, _) => TileWater16::None,
-                (Some(state), false) => TileWater16::Uniform {
+        PACKING.with_borrow_mut(|packing| {
+            let Packing {
+                looks,
+                numbers,
+                runs,
+            } = packing;
+            looks.clear();
+            numbers.clear();
+            runs.clear();
+            let mut ends = Vec::with_capacity(len);
+            let (mut base, mut bases) = (0, Vec::new());
+            let mut surface = if !any_surface || len > CELLS * CELLS {
+                debug_assert!(!any_surface || len <= CELLS * CELLS);
+                TileSurface::None
+            } else if needs_i32 {
+                TileSurface::I32(Box::new(TileSurface32 {
                     present: [0; 4],
-                    state,
-                    heights: Box::new([0; CELLS * CELLS]),
-                },
-                (Some(_), true) => TileWater16::Mixed {
+                    heights: [0; CELLS * CELLS],
+                    states: [BlockStateId(0); CELLS * CELLS],
+                    biomes: [0; CELLS * CELLS],
+                    water_present: [0; 4],
+                    water: water_state.map(|_| {
+                        Box::new(TileWater32 {
+                            heights: [0; CELLS * CELLS],
+                            states: [BlockStateId(0); CELLS * CELLS],
+                        })
+                    }),
+                }))
+            } else {
+                let water = match (water_state, mixed_water) {
+                    (None, _) => TileWater16::None,
+                    (Some(state), false) => TileWater16::Uniform {
+                        present: [0; 4],
+                        state,
+                        heights: Box::new([0; CELLS * CELLS]),
+                    },
+                    (Some(_), true) => TileWater16::Mixed {
+                        present: [0; 4],
+                        heights: Box::new([0; CELLS * CELLS]),
+                        states: Box::new([BlockStateId(0); CELLS * CELLS]),
+                    },
+                };
+                TileSurface::I16(Box::new(TileSurface16 {
                     present: [0; 4],
-                    heights: Box::new([0; CELLS * CELLS]),
-                    states: Box::new([BlockStateId(0); CELLS * CELLS]),
-                },
+                    heights: [0; CELLS * CELLS],
+                    states: [BlockStateId(0); CELLS * CELLS],
+                    biomes: [0; CELLS * CELLS],
+                    water,
+                }))
             };
-            TileSurface::I16(Box::new(TileSurface16 {
-                present: [0; 4],
-                heights: [0; CELLS * CELLS],
-                states: [BlockStateId(0); CELLS * CELLS],
-                biomes: [0; CELLS * CELLS],
-                water,
-            }))
-        };
-        for i in 0..len {
-            let (col_spans, col_surface) = get(i);
-            spans.extend_from_slice(col_spans);
-            if let Some(o) = &mut offsets_u16 {
-                o.push(spans.len() as u16);
-            } else if let Some(o) = &mut offsets_u32 {
-                o.push(spans.len() as u32);
-            }
-            if let Some(col_surface) = col_surface {
-                let word = i / 64;
-                let bit = 1u64 << (i % 64);
-                match &mut surface {
-                    TileSurface::I16(s) => {
-                        s.present[word] |= bit;
-                        s.heights[i] = col_surface.height as i16;
-                        s.states[i] = col_surface.state;
-                        s.biomes[i] = col_surface.biome;
-                        if let Some((wh, ws)) = col_surface.water {
-                            match &mut s.water {
-                                TileWater16::Uniform {
-                                    present, heights, ..
-                                } => {
-                                    present[word] |= bit;
-                                    heights[i] = wh as i16;
+            for i in 0..len {
+                let (col_spans, col_surface) = get(i);
+                if looks.len() - base > MAX_LOOKS {
+                    base = looks.len();
+                    numbers.clear();
+                    bases.resize(i, 0);
+                }
+                if base != 0 {
+                    bases.push(base as u32);
+                }
+                pack_cell(col_spans, runs, |look| {
+                    *numbers.entry(look).or_insert_with(|| {
+                        looks.push(look);
+                        (looks.len() - 1 - base) as u16
+                    })
+                });
+                ends.push(runs.len() as u32);
+                if let Some(col_surface) = col_surface {
+                    let word = i / 64;
+                    let bit = 1u64 << (i % 64);
+                    match &mut surface {
+                        TileSurface::I16(s) => {
+                            s.present[word] |= bit;
+                            s.heights[i] = col_surface.height as i16;
+                            s.states[i] = col_surface.state;
+                            s.biomes[i] = col_surface.biome;
+                            if let Some((wh, ws)) = col_surface.water {
+                                match &mut s.water {
+                                    TileWater16::Uniform {
+                                        present, heights, ..
+                                    } => {
+                                        present[word] |= bit;
+                                        heights[i] = wh as i16;
+                                    }
+                                    TileWater16::Mixed {
+                                        present,
+                                        heights,
+                                        states,
+                                    } => {
+                                        present[word] |= bit;
+                                        heights[i] = wh as i16;
+                                        states[i] = ws;
+                                    }
+                                    TileWater16::None => unreachable!(),
                                 }
-                                TileWater16::Mixed {
-                                    present,
-                                    heights,
-                                    states,
-                                } => {
-                                    present[word] |= bit;
-                                    heights[i] = wh as i16;
-                                    states[i] = ws;
-                                }
-                                TileWater16::None => unreachable!(),
                             }
                         }
-                    }
-                    TileSurface::I32(s) => {
-                        s.present[word] |= bit;
-                        s.heights[i] = col_surface.height;
-                        s.states[i] = col_surface.state;
-                        s.biomes[i] = col_surface.biome;
-                        if let Some((wh, ws)) = col_surface.water {
-                            s.water_present[word] |= bit;
-                            if let Some(w) = &mut s.water {
-                                w.heights[i] = wh;
-                                w.states[i] = ws;
+                        TileSurface::I32(s) => {
+                            s.present[word] |= bit;
+                            s.heights[i] = col_surface.height;
+                            s.states[i] = col_surface.state;
+                            s.biomes[i] = col_surface.biome;
+                            if let Some((wh, ws)) = col_surface.water {
+                                s.water_present[word] |= bit;
+                                if let Some(w) = &mut s.water {
+                                    w.heights[i] = wh;
+                                    w.states[i] = ws;
+                                }
                             }
                         }
+                        TileSurface::None => {}
                     }
-                    TileSurface::None => {}
                 }
             }
-        }
-        let offsets = if let Some(o) = offsets_u16 {
-            SpanOffsets::U16(o.into_boxed_slice())
-        } else if let Some(o) = offsets_u32 {
-            SpanOffsets::U32(o.into_boxed_slice())
-        } else {
-            SpanOffsets::Empty(len)
-        };
-        Self {
-            spans,
-            offsets,
-            surface,
-        }
-    }
-
-    pub(super) fn from_raw(mut spans: Vec<Span>, offsets: Vec<u32>, surface: TileSurface) -> Self {
-        let len = offsets.len().saturating_sub(1);
-        let offsets = if spans.is_empty() {
-            SpanOffsets::Empty(len)
-        } else if spans.len() <= usize::from(u16::MAX) {
-            SpanOffsets::U16(offsets.into_iter().map(|o| o as u16).collect())
-        } else {
-            SpanOffsets::U32(offsets.into_boxed_slice())
-        };
-        spans.shrink_to_fit();
-        Self {
-            spans,
-            offsets,
-            surface,
-        }
+            Self {
+                looks: looks.to_vec(),
+                runs: runs.to_vec(),
+                ends: ends.into(),
+                bases,
+                surface,
+            }
+        })
     }
 
     pub(crate) fn heap_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
-            + self.spans.capacity() * std::mem::size_of::<Span>()
-            + match &self.offsets {
-                SpanOffsets::Empty(_) => 0,
-                SpanOffsets::U16(o) => std::mem::size_of_val(o.as_ref()),
-                SpanOffsets::U32(o) => std::mem::size_of_val(o.as_ref()),
-            }
+            + self.looks.capacity() * std::mem::size_of::<Look>()
+            + self.runs.capacity() * std::mem::size_of::<Run>()
+            + std::mem::size_of_val(&*self.ends)
+            + self.bases.capacity() * std::mem::size_of::<u32>()
             + self.surface.heap_bytes()
     }
 }
+
+/// The same columns: two tiles may number the same looks differently.
+impl PartialEq for TileColumns {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len()
+            && self.surface == other.surface
+            && ((self.ends == other.ends
+                && self.runs == other.runs
+                && self.looks == other.looks
+                && self.bases == other.bases)
+                || (0..self.len()).all(|i| self.cell(i).eq(other.cell(i))))
+    }
+}
+
+impl Eq for TileColumns {}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Column {
     pub surface: Option<Surface>,

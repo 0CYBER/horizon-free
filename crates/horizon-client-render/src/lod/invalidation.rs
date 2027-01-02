@@ -572,16 +572,18 @@ impl Lod {
             for z in z0..z1 {
                 for x in x0..x1 {
                     let index = (z * 16 + x) as usize;
-                    let col_spans = columns.get(
+                    let col_spans = columns.cell(
                         (ox + x * stride).rem_euclid(16) as usize,
                         (oz + z * stride).rem_euclid(16) as usize,
                         stride as usize,
                     );
-                    if !samples.column_matches(index, col_spans, None) {
+                    if samples.surface(index).is_some()
+                        || !samples.cell(index).eq(col_spans.clone())
+                    {
                         changed += 1;
                         only_changed = index;
                         sides |= border_sides(index);
-                        if samples.spans(index).len() != col_spans.len() {
+                        if samples.cell(index).count() != col_spans.count() {
                             same_len = false;
                         }
                     }
@@ -597,7 +599,7 @@ impl Lod {
                     if changed == 1 {
                         let x = (only_changed % 16) as i32;
                         let z = (only_changed / 16) as i32;
-                        let col_spans = columns.get(
+                        let col_spans = columns.cell(
                             (ox + x * stride).rem_euclid(16) as usize,
                             (oz + z * stride).rem_euclid(16) as usize,
                             stride as usize,
@@ -608,12 +610,14 @@ impl Lod {
                         for z in z0..z1 {
                             for x in x0..x1 {
                                 let index = (z * 16 + x) as usize;
-                                let col_spans = columns.get(
+                                let col_spans = columns.cell(
                                     (ox + x * stride).rem_euclid(16) as usize,
                                     (oz + z * stride).rem_euclid(16) as usize,
                                     stride as usize,
                                 );
-                                if !tile.column_matches(index, col_spans, None) {
+                                if tile.surface(index).is_some()
+                                    || !tile.cell(index).eq(col_spans.clone())
+                                {
                                     tile.patch_cell_no_surface(index, col_spans);
                                 }
                             }
@@ -630,14 +634,14 @@ impl Lod {
                         let x = (index % 16) as i32;
                         let z = (index / 16) as i32;
                         if (x0..x1).contains(&x) && (z0..z1).contains(&z) {
-                            let col_spans = columns.get(
+                            let col_spans = columns.cell(
                                 (ox + x * stride).rem_euclid(16) as usize,
                                 (oz + z * stride).rem_euclid(16) as usize,
                                 stride as usize,
                             );
                             (col_spans, None)
                         } else {
-                            (samples.spans(index), samples.surface(index))
+                            (samples.cell(index), samples.surface(index))
                         }
                     });
                     if let Some(tile) = Arc::get_mut(samples) {
@@ -677,9 +681,9 @@ impl Lod {
                 (Some(old), Some(mask)) if mask.iter().any(|&bits| bits != 0) => {
                     TileColumns::from_cells(CELLS * CELLS, |i| {
                         if mask[i / 64] & (1 << (i % 64)) != 0 {
-                            (old.spans(i), old.surface(i))
+                            (old.cell(i), old.surface(i))
                         } else {
-                            (tile.spans(i), tile.surface(i))
+                            (tile.cell(i), tile.surface(i))
                         }
                     })
                 }

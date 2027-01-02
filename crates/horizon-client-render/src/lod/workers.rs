@@ -1,4 +1,5 @@
 //! Worker sizing, sharded chunk snapshots, reduced column cache, and job queues.
+use super::columns::{CellSpans, FlatSpans};
 use super::*;
 use crate::{
     fast_hash::{FxHashMap, FxHashSet},
@@ -252,14 +253,14 @@ pub(super) enum ColumnSource {
     Empty,
 }
 impl ColumnSource {
-    pub(super) fn get(&self) -> &[Span] {
+    pub(super) fn cell(&self) -> CellSpans<'_> {
         match self {
-            Self::Tile(columns, index) => columns.spans(*index as usize),
-            Self::Saved(columns, index) => columns.spans(*index as usize),
+            Self::Tile(columns, index) => columns.cell(*index as usize),
+            Self::Saved(columns, index) => columns.cell(*index as usize),
             Self::Reduced(columns, width, x, z) => {
-                columns.get(*x as usize, *z as usize, *width as usize)
+                columns.cell(*x as usize, *z as usize, *width as usize)
             }
-            Self::Empty => &[],
+            Self::Empty => CellSpans::default(),
         }
     }
 }
@@ -291,22 +292,29 @@ pub(super) struct ReducedColumns {
     pub(super) levels: [std::sync::OnceLock<TileColumns>; 4],
 }
 impl MeshInput {
-    /// The spans of every cell: the tile's own samples unless the snapshot
-    /// has actual visited detail there.
-    pub(super) fn columns(&self) -> [&[Span]; CELLS * CELLS] {
-        std::array::from_fn(|index| match &self.overrides[index] {
-            Some(source) => source.get(),
-            None => self.base.spans(index),
-        })
+    /// The spans of every cell, the tile's own samples unless the snapshot
+    /// has actual visited detail there, then those of every edge.
+    pub(super) fn unpack(&self, into: &mut FlatSpans) {
+        let cells = self.overrides.iter().enumerate();
+        let cells = cells.map(|(index, over)| match over {
+            Some(source) => source.cell(),
+            None => self.base.cell(index),
+        });
+        let edges = self.neighbors.iter().flatten();
+        into.fill(cells.chain(edges.map(|edge| edge.column.cell())));
     }
-    pub(super) fn edges(&self) -> [Vec<mesh::EdgeColumn<'_>>; 4] {
+    pub(super) fn columns<'a>(&self, spans: &'a FlatSpans) -> [&'a [Span]; CELLS * CELLS] {
+        std::array::from_fn(|index| spans.get(index))
+    }
+    pub(super) fn edges<'a>(&self, spans: &'a FlatSpans) -> [Vec<mesh::EdgeColumn<'a>>; 4] {
+        let mut next = CELLS * CELLS..;
         std::array::from_fn(|side| {
             self.neighbors[side]
                 .iter()
                 .map(|edge| mesh::EdgeColumn {
                     start: edge.start,
                     end: edge.end,
-                    spans: edge.column.get(),
+                    spans: spans.get(next.next().expect("one for each edge")),
                     unknown: edge.unknown,
                 })
                 .collect()
@@ -326,56 +334,76 @@ impl ReducedColumns {
     /// Builds the reduction levels whose bit is set in `levels`
     /// (`Shared::detail_widths`), off the render thread.
     pub(super) fn warm(self, levels: u8) -> Self {
-        for level in 0..self.levels.len() {
-            if levels & (1 << level) != 0 {
-                self.level(level);
-            }
+        if levels != 0 {
+            self.unpacked(|columns| {
+                for (level, reduced) in self.levels.iter().enumerate() {
+                    if levels & (1 << level) != 0 {
+                        reduced.get_or_init(|| Self::reduce(columns, level));
+                    }
+                }
+            });
         }
         self
     }
+    fn unpacked<R>(&self, read: impl FnOnce(&FlatSpans) -> R) -> R {
+        thread_local! {
+            static UNPACKED: std::cell::RefCell<FlatSpans> = std::cell::RefCell::default();
+        }
+        UNPACKED.with_borrow_mut(|flat| {
+            flat.fill((0..self.columns.len()).map(|index| self.columns.cell(index)));
+            read(flat)
+        })
+    }
     /// The chunk reduced to cells `2 << level` blocks wide, built once.
     pub(super) fn level(&self, level: usize) -> &TileColumns {
+        self.levels[level].get_or_init(|| self.unpacked(|columns| Self::reduce(columns, level)))
+    }
+    fn reduce(columns: &FlatSpans, level: usize) -> TileColumns {
         let width = 2 << level;
-        self.levels[level].get_or_init(|| {
-            // Timed on whichever thread first asks for this width, so the
-            // frame profile tells a reduction apart from the column copying
-            // around it (`Lod::apply_detail` does both).
-            crate::spans::time("lod_reduce", || {
-                let columns = &self.columns;
-                let side = 16 / width;
-                let count = side * side;
-                let mut offsets = Vec::with_capacity(count + 1);
-                offsets.push(0u32);
-                REDUCE.with_borrow_mut(|scratch| {
-                    scratch.spans.clear();
-                    for z in 0..side {
-                        for x in 0..side {
-                            reduce_spans_into(
-                                |dx, dz| columns.spans(dz * 16 + dx),
-                                x * width,
-                                z * width,
-                                width,
-                                &mut scratch.events,
-                                &mut scratch.sorted,
-                                &mut scratch.votes,
-                                &mut scratch.coverage,
-                                &mut scratch.spans,
-                            );
-                            offsets.push(scratch.spans.len() as u32);
-                        }
+        // Timed on whichever thread first asks for this width, so the
+        // frame profile tells a reduction apart from the column copying
+        // around it (`Lod::apply_detail` does both).
+        crate::spans::time("lod_reduce", || {
+            let side = 16 / width;
+            let count = side * side;
+            let mut offsets = Vec::with_capacity(count + 1);
+            offsets.push(0u32);
+            REDUCE.with_borrow_mut(|scratch| {
+                scratch.spans.clear();
+                for z in 0..side {
+                    for x in 0..side {
+                        reduce_spans_into(
+                            |dx, dz| columns.get(dz * 16 + dx),
+                            x * width,
+                            z * width,
+                            width,
+                            &mut scratch.events,
+                            &mut scratch.sorted,
+                            &mut scratch.votes,
+                            &mut scratch.coverage,
+                            &mut scratch.spans,
+                        );
+                        offsets.push(scratch.spans.len() as u32);
                     }
-                    TileColumns::from_raw(scratch.spans.to_vec(), offsets, TileSurface::None)
+                }
+                TileColumns::from_cells(count, |i| {
+                    let cell = offsets[i] as usize..offsets[i + 1] as usize;
+                    (scratch.spans.as_slice()[cell].iter().copied(), None)
                 })
             })
         })
     }
-    pub(super) fn get(&self, x: usize, z: usize, width: usize) -> &[Span] {
+    #[cfg(test)]
+    pub(super) fn get(&self, x: usize, z: usize, width: usize) -> Vec<Span> {
+        self.cell(x, z, width).collect()
+    }
+    pub(super) fn cell(&self, x: usize, z: usize, width: usize) -> CellSpans<'_> {
         if width == 1 {
-            return self.columns.spans(z * 16 + x);
+            return self.columns.cell(z * 16 + x);
         }
         let level = width.trailing_zeros() as usize - 1;
         self.level(level)
-            .spans((z / width) * (16 / width) + x / width)
+            .cell((z / width) * (16 / width) + x / width)
     }
 }
 pub(super) enum Job {

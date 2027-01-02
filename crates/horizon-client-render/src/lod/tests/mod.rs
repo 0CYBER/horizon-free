@@ -2472,8 +2472,7 @@ fn real_mesh_clips_near_chunks_and_preserves_water_and_edited_surfaces() -> crat
         lod.snapshot()
             .visited_source(-16, -16, 2)
             .unwrap()
-            .get()
-            .iter()
+            .cell()
             .map(|span| (span.min, span.max, span.state))
             .collect::<Vec<_>>()
     };
@@ -4177,7 +4176,7 @@ impl ServerLod {
             let (cx, cz) = ((x - ox) / stride, (z - oz) / stride);
             let (wx, wz) = (ox + cx * stride, oz + cz * stride);
             Some(match snapshot.visited_source(wx, wz, stride) {
-                Some(source) => source.get().to_vec(),
+                Some(source) => source.cell().collect(),
                 None => lod.ready[&key]
                     .spans((cz * CELLS as i32 + cx) as usize)
                     .to_vec(),
@@ -5529,4 +5528,67 @@ fn a_sampler_rests_once_when_its_thread_stays_idle() {
     rest_when_idle(&mut idle, &mut sampler);
     rest_when_idle(&mut idle, &mut sampler);
     assert_eq!((sampler.0, idle), (1, None));
+}
+
+/// Gaps, a span at the lowest height there is, empty columns, and more looks than a run can
+/// number come back as they were, also after one cell is replaced.
+#[test]
+fn packed_tiles_give_their_spans_back() {
+    let span = |min, max, state| Span {
+        min,
+        max,
+        state: BlockStateId(state),
+        biome: (state % 3) as u16,
+        light: 240,
+    };
+    let few = |i: usize| match i % 4 {
+        0 => Vec::new(),
+        1 => vec![span(i16::MIN, -64, 1), span(-64, i as i16, 2)],
+        2 => vec![span(-64, -60, 1), span(-50, -40, 1), span(-40, 70, 3)],
+        _ => (0..40).map(|n| span(n * 4, n * 4 + 3, n as u32)).collect(),
+    };
+    let many = |i: usize| {
+        let state = |n| (i * 300 + n) as u32;
+        (0..300)
+            .map(|n| span(n as i16, n as i16 + 1, state(n)))
+            .collect()
+    };
+    let cells: [&dyn Fn(usize) -> Vec<Span>; 2] = [&few, &many];
+    for cell in cells {
+        let mut tile = TileColumns::from_cells(256, |i| (cell(i).into_iter(), None));
+        assert!((0..256).all(|i| tile.spans(i) == cell(i)));
+        for (at, new) in [(0, 3), (255, 1), (7, 4), (255, 7)] {
+            let new = many(new);
+            let other = TileColumns::from_cells(1, |_| (new.iter().copied(), None));
+            let before: Vec<_> = (0..256).map(|i| tile.spans(i)).collect();
+            tile.patch_cell_no_surface(at, other.cell(0));
+            assert!((0..256).all(|i| tile.spans(i) == if i == at { &new } else { &before[i] }[..]));
+            // Numbered in another order, and the same tile.
+            let fresh = TileColumns::from_cells(256, |i| (tile.cell(i), None));
+            assert!(tile == fresh);
+        }
+    }
+}
+
+/// A cell edited over and over, each time to a look its tile never had, does not fill the tile
+/// with looks that are gone.
+#[test]
+fn a_tile_edited_often_drops_the_looks_it_lost() {
+    let cell = |state| {
+        std::iter::once(Span {
+            min: 0,
+            max: 64,
+            state: BlockStateId(state),
+            biome: 0,
+            light: 240,
+        })
+    };
+    let mut tile = TileColumns::from_cells(256, |_| (cell(0), None));
+    let fresh = tile.heap_bytes();
+    for state in 1..5000 {
+        let new = TileColumns::from_cells(1, |_| (cell(state), None));
+        tile.patch_cell_no_surface(9, new.cell(0));
+        assert!(tile.spans(9) == new.spans(0) && tile.spans(8)[0].state == BlockStateId(0));
+    }
+    assert!(tile.heap_bytes() < fresh + 16 * 1024);
 }

@@ -1130,8 +1130,10 @@ impl Lod {
     pub(super) fn mesh(&self, key: TileKey) -> SectionMesh {
         let finer = self.finer_of(key);
         let input = self.snapshot().mesh_input(key, finer);
-        let columns = input.columns();
-        let edges = input.edges();
+        let mut spans = columns::FlatSpans::default();
+        input.unpack(&mut spans);
+        let columns = input.columns(&spans);
+        let edges = input.edges(&spans);
         mesh::Mesher::default().mesh(
             key,
             &columns,
