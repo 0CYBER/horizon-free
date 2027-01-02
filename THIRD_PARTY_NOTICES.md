@@ -79,6 +79,15 @@ The native renderer uses Horizon's own block-sprite arrays, pose and light packi
 development-only oracle calls the unchanged helper from the player's local artifact. No
 original classes, game shaders, textures or prepared resources are distributed here.
 
+## wgpu-core
+
+`third_party/wgpu-core` is [wgpu-core](https://github.com/gfx-rs/wgpu) 31.0.1 by the gfx-rs
+developers. A command buffer lists each bound top-level acceleration structure once until the next
+build, and not again for every binding: on submit wgpu walks all parts of the ray scene for each
+entry, which made frames several times longer with a few hundred page switches in the terrain draw.
+It is licensed under MIT or Apache-2.0; both licenses are in that folder (`LICENSE.MIT`,
+`LICENSE.APACHE`).
+
 ## wgpu-hal
 
 `third_party/wgpu-hal` is [wgpu-hal](https://github.com/gfx-rs/wgpu) 31.0.1 by the gfx-rs

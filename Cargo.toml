@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["crates/horizon-telemetry-server", "launcher", "crates/horizon-mod-registry", "third_party/wgpu-hal", "third_party/naga", "third_party/pp-rs", "third_party/libmimalloc-sys", "ios/rust/winit", "tools/fixtures/paper-trace-mod"]
+exclude = ["crates/horizon-telemetry-server", "launcher", "crates/horizon-mod-registry", "third_party/wgpu-core", "third_party/wgpu-hal", "third_party/naga", "third_party/pp-rs", "third_party/libmimalloc-sys", "ios/rust/winit", "tools/fixtures/paper-trace-mod"]
 members = [
     "crates/horizon-guest-stack",
     "crates/horizon-mod-vocab",
@@ -138,6 +138,9 @@ large_enum_variant = "allow"
 # Drop this and the folder once a wgpu release has these fixes.
 [patch.crates-io]
 wgpu-hal = { path = "third_party/wgpu-hal" }
+# wgpu-core 31.0.1, which lists a bound ray scene once until the next build (THIRD_PARTY_NOTICES.md).
+# Drop this and the folder once a wgpu release has the fix.
+wgpu-core = { path = "third_party/wgpu-core" }
 # naga 31.0.1, with GLSL, SPIR-V and pipeline override fixes (THIRD_PARTY_NOTICES.md).
 naga = { path = "third_party/naga" }
 # pp-rs 0.2.1, naga's GLSL preprocessor, with limits on nesting and macro expansion
