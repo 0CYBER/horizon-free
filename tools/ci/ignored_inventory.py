@@ -3,6 +3,7 @@
 The small Rust tool parses source with syn and calls the same game-area discovery as the build script.
 It never builds the game or loads prepared data. One invocation covers every workspace and test target.
 """
+import argparse
 import json
 import os
 import subprocess
@@ -18,6 +19,7 @@ from tools.ci import ignored_shards
 ROOT = Path(__file__).resolve().parents[2]
 
 EXCEPTIONS = Path(__file__).with_name("ignored-test-exceptions.json")
+MAX_WORKERS = 8
 
 
 def exceptions(path=EXCEPTIONS):
@@ -112,15 +114,25 @@ def target_roots(root=ROOT):
                    folder.relative_to(root.resolve()).as_posix()) for package, target, path, folder in roots)
 
 
+def add_jobs_argument(parser):
+    parser.add_argument("--jobs", type=int, choices=range(1, MAX_WORKERS + 1), default=1,
+                        help="inventory workers (default: 1, to avoid nesting parallel CI workers)")
+
+
 @lru_cache(maxsize=None)
-def tests(root=ROOT):
+def tests(root=ROOT, jobs=1):
     """Canonical full identities and original ignore reasons, in one batched source-only invocation."""
+    if not 1 <= jobs <= MAX_WORKERS:
+        raise ValueError(f"jobs must be between 1 and {MAX_WORKERS}")
     root = Path(root).resolve()
     binary = os.environ.get("HORIZON_GAME_DISCOVERY")
     command = [binary] if binary else ["cargo", "run", "--quiet", "--locked", "-p", "horizon-game-discovery",
                                       "--bin", "horizon-game-discovery", "--"]
     inputs = "".join("\t".join(row) + "\n" for row in target_roots(root))
-    result = subprocess.run([*command, str(root)], input=inputs, capture_output=True, encoding="utf-8", cwd=ROOT)
+    command.append(str(root))
+    if jobs > 1:
+        command.extend(("--jobs", str(jobs)))
+    result = subprocess.run(command, input=inputs, capture_output=True, encoding="utf-8", cwd=ROOT)
     if result.returncode:
         raise SystemExit(f"canonical Rust test inventory failed ({result.returncode}):\n{result.stderr}")
     found = []
@@ -130,6 +142,8 @@ def tests(root=ROOT):
 
 
 if __name__ == "__main__":
-    ignored = [test._asdict() for test in tests() if test.ignored]
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_jobs_argument(parser)
+    ignored = [test._asdict() for test in tests(jobs=parser.parse_args().jobs) if test.ignored]
     json.dump(ignored, sys.stdout, indent=2)
     print()

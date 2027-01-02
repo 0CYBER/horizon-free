@@ -24,6 +24,7 @@ attribute and a row per target; both rows find it. The limit: rows carry no file
 name. Two marked functions of one name in one package are satisfied by one row naming either; the daily run, which
 runs each row by its exact path, still fails a row whose test does not run.
 """
+import argparse
 import re
 import subprocess
 import sys
@@ -214,6 +215,9 @@ def source_problems(rows, functions):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    ignored_inventory.add_jobs_argument(parser)
+    args = parser.parse_args()
     rows = ignored_tests.listed_entries()
     print(f"{len(rows)} rows in {len({row.file for row in rows})} files of {ignored_tests.POLICY_PATH}/")
     daily = [row for row in rows if row.mark == "daily"]
@@ -223,7 +227,7 @@ if __name__ == "__main__":
     functions = [(path, line, name, packages) for path, line, name, packages, _, daily in ignored if daily]
     problems += source_problems(daily, functions)
     problems += rowless_problems(rows, ignored)
-    problems += ignored_inventory.problems(rows, ignored_inventory.tests(), ignored_inventory.exceptions())
+    problems += ignored_inventory.problems(rows, ignored_inventory.tests(jobs=args.jobs), ignored_inventory.exceptions())
     for problem in problems:
         print(f"::error::{problem}")
     print(f"{len(daily)} daily rows, {len(functions)} #[ignore = \"daily\"] functions, {len(ignored)} ignored tests; "

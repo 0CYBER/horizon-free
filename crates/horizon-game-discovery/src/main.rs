@@ -2,8 +2,9 @@
 //! Output: JSONL records with package, target, path, line, name, ignored and reason.
 use std::{
     collections::BTreeMap,
-    io::{self, BufRead},
+    io::{self, BufRead, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 use syn::{Attribute, Expr, Item, Lit, Meta, parse::Parser};
 
@@ -190,9 +191,25 @@ fn collect_tests(
 }
 
 fn run() -> Result<(), String> {
-    let root = std::env::args_os()
-        .nth(1)
-        .ok_or("usage: horizon-game-discovery ROOT < targets.tsv")?;
+    let mut args = std::env::args_os().skip(1);
+    let usage = "usage: horizon-game-discovery ROOT [--jobs 1..8] < targets.tsv";
+    let root = args.next().ok_or(usage)?;
+    let jobs = if let Some(flag) = args.next() {
+        if flag != "--jobs" {
+            return Err(usage.into());
+        }
+        let jobs = args
+            .next()
+            .and_then(|value| value.to_str()?.parse::<usize>().ok())
+            .filter(|jobs| (1..=8).contains(jobs))
+            .ok_or(usage)?;
+        if args.next().is_some() {
+            return Err(usage.into());
+        }
+        jobs
+    } else {
+        1
+    };
     let root = PathBuf::from(root)
         .canonicalize()
         .map_err(|e| e.to_string())?;
@@ -216,68 +233,159 @@ fn run() -> Result<(), String> {
     } else {
         None
     };
-    for line in io::stdin().lock().lines() {
-        let line = line.map_err(|e| e.to_string())?;
-        let fields: Vec<_> = line.split('\t').collect();
-        let [package, target, path, manifest] = fields.as_slice() else {
-            return Err("expected PACKAGE<TAB>TARGET<TAB>crate-root<TAB>manifest-directory".into());
+    let lines = io::stdin().lock().lines();
+    let mut output = io::stdout().lock();
+    if jobs == 1 {
+        for line in lines {
+            scan_target(
+                &root,
+                exports.as_ref(),
+                &line.map_err(|e| e.to_string())?,
+                &mut output,
+            )?;
+        }
+        return Ok(());
+    }
+    scan_parallel(&root, exports.as_ref(), lines, jobs, &mut output)
+}
+
+// Scan bounded batches in parallel without sharing syn trees between threads. The queue hands out
+// one target at a time so that a large library does not hold up a fixed shard of small targets.
+fn scan_parallel(
+    root: &Path,
+    exports: Option<&BTreeMap<String, String>>,
+    mut lines: impl Iterator<Item = io::Result<String>>,
+    jobs: usize,
+    output: &mut impl Write,
+) -> Result<(), String> {
+    const BATCH_SIZE: usize = 128;
+    // syn and the module walker recurse through nested source. Give workers at least the typical
+    // main-thread stack instead of Rust's smaller default, while honoring a larger requested stack.
+    let stack_size = std::env::var("RUST_MIN_STACK")
+        .ok()
+        .and_then(|size| size.parse::<usize>().ok())
+        .unwrap_or(0)
+        .max(8 * 1024 * 1024);
+    loop {
+        let batch: Vec<_> = lines.by_ref().take(BATCH_SIZE).collect();
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let next = AtomicUsize::new(0);
+        let stop = AtomicUsize::new(batch.len());
+        let mut finished = std::thread::scope(|scope| -> Result<_, String> {
+            let workers = (0..jobs.min(batch.len()))
+                .map(|_| {
+                    std::thread::Builder::new()
+                        .stack_size(stack_size)
+                        .spawn_scoped(scope, || {
+                            let mut found = Vec::new();
+                            loop {
+                                let index = next.fetch_add(1, Ordering::Relaxed);
+                                if index >= stop.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let line = &batch[index];
+                                let mut bytes = Vec::new();
+                                let result = line
+                                    .as_ref()
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|line| scan_target(root, exports, line, &mut bytes));
+                                // Nothing after the first failed target will be emitted. Avoid starting more
+                                // of the batch once a failure is known; already-running earlier targets finish.
+                                if result.is_err() {
+                                    stop.fetch_min(index, Ordering::Relaxed);
+                                }
+                                found.push((index, bytes, result));
+                            }
+                            found
+                        })
+                        .map_err(|error| {
+                            stop.store(0, Ordering::Relaxed);
+                            format!("could not start inventory worker: {error}")
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(workers
+                .into_iter()
+                .flat_map(|thread| thread.join().expect("inventory worker panicked"))
+                .collect::<Vec<_>>())
+        })?;
+        // Emit exactly the serial order, including successful output before the first failing target.
+        finished.sort_by_key(|(index, _, _)| *index);
+        for (_, bytes, result) in finished {
+            output.write_all(&bytes).map_err(|e| e.to_string())?;
+            result?;
+        }
+    }
+}
+
+fn scan_target(
+    root: &Path,
+    exports: Option<&BTreeMap<String, String>>,
+    line: &str,
+    output: &mut impl Write,
+) -> Result<(), String> {
+    let fields: Vec<_> = line.split('\t').collect();
+    let [package, target, path, manifest] = fields.as_slice() else {
+        return Err("expected PACKAGE<TAB>TARGET<TAB>crate-root<TAB>manifest-directory".into());
+    };
+    let manifest = root.join(manifest);
+    let file = root.join(path);
+    let directory = file
+        .parent()
+        .ok_or("crate root has no parent")?
+        .to_path_buf();
+    // The walker visits in discovery order and returns files in path order. Keep just
+    // their local test names and attributes, before generated includes are expanded.
+    let mut tests = BTreeMap::new();
+    let files = mod_source::modules::walk_module_files(
+        "root".into(),
+        file,
+        directory,
+        false,
+        true,
+        |path, source| {
+            let mut parsed =
+                syn::parse_file(source).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut local = Vec::new();
+            collect_tests(path, "", &parsed.items, &mut local)?;
+            tests.insert(path.to_owned(), local);
+            parsed.items = expand_items(root, &manifest, exports, path, parsed.items)?;
+            Ok(parsed)
+        },
+    )?;
+    for file in files {
+        let path = file
+            .path
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", file.path.display()))?;
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let module = if file.module == "root" {
+            ""
+        } else {
+            file.module
+                .strip_prefix("root::")
+                .ok_or("module walker returned an unexpected root")?
         };
-        let manifest = root.join(manifest);
-        let file = root.join(path);
-        let directory = file
-            .parent()
-            .ok_or("crate root has no parent")?
-            .to_path_buf();
-        // The walker visits in discovery order and returns files in path order. Keep just
-        // their local test names and attributes, before generated includes are expanded.
-        let mut tests = BTreeMap::new();
-        let files = mod_source::modules::walk_module_files(
-            "root".into(),
-            file,
-            directory,
-            false,
-            true,
-            |path, source| {
-                let mut parsed =
-                    syn::parse_file(source).map_err(|e| format!("{}: {e}", path.display()))?;
-                let mut local = Vec::new();
-                collect_tests(path, "", &parsed.items, &mut local)?;
-                tests.insert(path.to_owned(), local);
-                parsed.items =
-                    expand_items(&root, &manifest, exports.as_ref(), path, parsed.items)?;
-                Ok(parsed)
-            },
-        )?;
-        for file in files {
-            let path = file
-                .path
-                .canonicalize()
-                .map_err(|e| format!("{}: {e}", file.path.display()))?;
-            let relative = path
-                .strip_prefix(&root)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            let module = if file.module == "root" {
-                ""
+        for test in &tests[&file.path] {
+            let name = if module.is_empty() {
+                test.name.clone()
             } else {
-                file.module
-                    .strip_prefix("root::")
-                    .ok_or("module walker returned an unexpected root")?
+                format!("{module}::{}", test.name)
             };
-            for test in &tests[&file.path] {
-                let name = if module.is_empty() {
-                    test.name.clone()
-                } else {
-                    format!("{module}::{}", test.name)
-                };
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "package": package, "target": target, "path": relative,
-                        "line": test.line, "name": name,
-                        "ignored": test.ignored, "reason": test.reason,
-                    })
-                );
-            }
+            writeln!(
+                output,
+                "{}",
+                serde_json::json!({
+                    "package": package, "target": target, "path": relative,
+                    "line": test.line, "name": name,
+                    "ignored": test.ignored, "reason": test.reason,
+                })
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
     Ok(())

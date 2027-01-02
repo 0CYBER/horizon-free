@@ -2,9 +2,11 @@
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tools.ci import ignored_inventory, ignored_tests
 
@@ -73,6 +75,7 @@ class IgnoredInventory(unittest.TestCase):
             # test identities. It never builds the game.
             functions = ignored_inventory.tests(root)
             self.assertEqual(len(functions), 2)
+            self.assertEqual(ignored_inventory.tests(root, jobs=2), functions)
             daily = ignored_tests.Row("horizon-client", "game::widget::tests::daily_tāst", "lib", "daily",
                                       "daily-horizon-client.txt", "resources")
             failures = ignored_inventory.problems([daily], functions, {})
@@ -88,6 +91,72 @@ class IgnoredInventory(unittest.TestCase):
             empty = [function._replace(reason="") if function.package == "horizon-relay" else function
                      for function in functions]
             self.assertEqual(len(ignored_inventory.problems([daily], empty, allowed)), 1)
+
+    @unittest.skipUnless(shutil.which("cargo") or os.environ.get("HORIZON_GAME_DISCOVERY"),
+                         "needs cargo, or HORIZON_GAME_DISCOVERY set to a built horizon-game-discovery")
+    def test_parallel_inventory_preserves_output_and_first_error_across_batches(self):
+        # Run the actual binary: aliases of a source are distinct targets, and an error stops output
+        # at the same target even with later failures or successful targets already parsed.
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / "test.rs").write_text('#[test] #[ignore = "daily"] fn tāst() {}', encoding="utf-8")
+            (root / "bad.rs").write_text("fn broken(", encoding="utf-8")
+            (root / "reason.rs").write_text("#[test] #[ignore = bad] fn test() {}", encoding="utf-8")
+            rows = [f"p\ttest:alias{index}\ttest.rs\t." for index in range(140)]
+            binary = os.environ.get("HORIZON_GAME_DISCOVERY")
+            command = [binary] if binary else ["cargo", "run", "--quiet", "--locked", "-p",
+                                              "horizon-game-discovery", "--bin", "horizon-game-discovery", "--"]
+            def inventory(inputs, jobs):
+                return subprocess.run([*command, str(root), "--jobs", str(jobs)],
+                                      input="".join(row + "\n" for row in inputs),
+                                      capture_output=True, encoding="utf-8", cwd=ignored_inventory.ROOT)
+
+            good = inventory(rows, 2)
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertEqual([(item["target"], item["name"]) for item in map(json.loads, good.stdout.splitlines())],
+                             [(f"test:alias{index}", "tāst") for index in range(140)])
+            empty = inventory([], 2)
+            self.assertEqual((empty.returncode, empty.stdout), (0, ""))
+            self.assertNotEqual(inventory(rows[:1], 9).returncode, 0)
+            for first, second, diagnostic in (
+                ("p\tbad\tbad.rs\t.", "p\treason\treason.rs\t.", "bad.rs:"),
+                ("p\treason\treason.rs\t.", "p\tbad\tbad.rs\t.", "ignore reason must be a string"),
+            ):
+                with self.subTest(first=first):
+                    inputs = rows + [first, rows[0], second]
+                    serial, parallel = inventory(inputs, 1), inventory(inputs, 2)
+                    self.assertEqual(serial.returncode, 1)
+                    self.assertIn(diagnostic, serial.stderr)
+                    self.assertEqual(serial.stdout, good.stdout)
+                    self.assertEqual((parallel.returncode, parallel.stdout, parallel.stderr),
+                                     (serial.returncode, serial.stdout, serial.stderr))
+
+    @unittest.skipUnless(shutil.which("cargo") or os.environ.get("HORIZON_GAME_DISCOVERY"),
+                         "needs cargo, or HORIZON_GAME_DISCOVERY set to a built horizon-game-discovery")
+    def test_parallel_workers_can_scan_deep_inline_modules(self):
+        # A 2 MiB Rust worker stack overflows on this source in a debug build on Linux, even
+        # though the main-thread scan succeeds. Pin the smaller setting and exercise the real
+        # worker; the standalone tool must not depend on the ambient worker stack size.
+        depth = 400
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / "Cargo.toml").write_text(
+                '[package]\nname = "fixture"\n[workspace]\nmembers = []\n', encoding="utf-8")
+            (root / "launcher").mkdir()
+            (root / "launcher/Cargo.toml").write_text('[workspace]\nmembers = []\n', encoding="utf-8")
+            (root / "src").mkdir()
+            (root / "src/lib.rs").write_text(
+                "mod n { " * depth + '#[test] #[ignore = "daily"] fn leaf() {}' + " }" * depth,
+                encoding="utf-8")
+            (root / "tests").mkdir()
+            (root / "tests/plain.rs").write_text("#[test] fn other() {}", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"RUST_MIN_STACK": str(2 * 1024 * 1024)}):
+                functions = ignored_inventory.tests(root, jobs=2)
+            self.assertEqual(functions, (
+                ignored_inventory.Test("fixture", "lib", str(Path("src/lib.rs")), 1,
+                                       "n::" * depth + "leaf", "daily", True),
+                ignored_inventory.Test("fixture", "test:plain", str(Path("tests/plain.rs")), 1, "other", None, False),
+            ))
 
     def test_duplicate_daily_rows_are_reported_not_collapsed(self):
         # Two policy files list the same test identity; problems() used to build `daily` as a dict and

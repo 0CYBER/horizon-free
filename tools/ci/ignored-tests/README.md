@@ -46,6 +46,8 @@ verify-tree also checks both directions statically: a `#[ignore = "daily"]` func
 such function, fails (`check_ignored_test_rows.py`). Daily selection matches the package, Cargo target and complete
 logical libtest path, including inline modules. Game area folders do not add path segments: the source-only
 `horizon-game-discovery` CLI calls the build script's canonical discovery and traverses Rust modules with `syn`.
+For a standalone check with spare CPUs, run `python3 tools/ci/check_ignored_test_rows.py --jobs 2` (1–8 workers).
+It defaults to one inventory worker so the Python test suite does not start nested parallel scans on every core.
 The guard invokes that small helper once for all targets; it does not build Game, the SDK or prepared resources.
 
 Every descriptive `#[ignore = "..."]` other than `daily` fails unless its exact package, logical test path and
