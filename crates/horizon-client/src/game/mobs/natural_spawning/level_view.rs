@@ -288,6 +288,19 @@ impl MobBoxes {
             .chain(all.into_iter().flatten().copied())
     }
 }
+fn direct_block_biome(
+    chunk: &Chunk,
+    shape: horizon_client::chunk::LevelShape,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> Option<u16> {
+    let at_y = y.clamp(shape.min_y, shape.max_y() - 1);
+    chunk
+        .block_biomes_at_y(at_y)
+        .then(|| chunk.biome(x, at_y, z))
+}
+
 impl<'g, H: LevelHost> Level<'g, H> {
     /// Active 1-slot chunk lookup, avoiding repeated `world.chunks.get_chunk`
     /// hash probes while validating positions in the same chunk.
@@ -368,12 +381,15 @@ impl<'g, H: LevelHost> Level<'g, H> {
     #[inline]
     fn zoomed(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         let pos = BlockPos::new(x, y, z);
-        if BiomeZoom::stays_in_column(pos) {
-            let chunk = self.chunk_at(x >> 4, z >> 4)?;
-            let shape = self.w.world.shape;
-            if let Some(biome) = chunk.uniform_zoomed_biome_y(y, shape.min_y, shape.max_y() - 1) {
-                return Some(biome);
-            }
+        let shape = self.w.world.shape;
+        let chunk = self.chunk_at(x >> 4, z >> 4)?;
+        if let Some(biome) = direct_block_biome(chunk, shape, x, y, z) {
+            return Some(biome);
+        }
+        if BiomeZoom::stays_in_column(pos)
+            && let Some(biome) = chunk.uniform_zoomed_biome_y(y, shape.min_y, shape.max_y() - 1)
+        {
+            return Some(biome);
         }
         if let Some((last, result)) = self.last_zoom.get()
             && last == pos
@@ -881,5 +897,37 @@ impl horizon_client::mobs::spawner::SpawnerLevel for GameLevel<'_, '_> {
             .filter(|(k, b)| k == id && b.intersects(bounds))
             .count();
         present + pending
+    }
+}
+
+#[cfg(test)]
+mod level_view_tests {
+    use super::direct_block_biome;
+    use horizon_client::chunk::{Chunk, ColumnLayout, LevelShape};
+
+    #[test]
+    fn block_biome_sections_return_the_blocks_biome_clamped_to_dimension_bounds() {
+        let shape = LevelShape::new(0, 32, 32, true, false).unwrap();
+        let mut block = Chunk::with_layout(0, 0, ColumnLayout::new(-16, 48).unwrap());
+        // Padding below min_y gets biome 9; valid dimension bottom gets biome 2 except (1, 0, 1) = 7.
+        for y in -16..0 {
+            block.set_biome_block(1, y, 1, 9);
+        }
+        for y in 0..32 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    block.set_biome_block(x, y, z, 2);
+                }
+            }
+        }
+        block.set_biome_block(1, 0, 1, 7);
+        assert_eq!(direct_block_biome(&block, shape, 1, 0, 1), Some(7));
+        assert_eq!(direct_block_biome(&block, shape, 0, 0, 0), Some(2));
+        // Below min_y clamps to the dimension floor (0), not storage padding (-16).
+        assert_eq!(direct_block_biome(&block, shape, 1, -5, 1), Some(7));
+        assert_eq!(direct_block_biome(&block, shape, 1, 40, 1), Some(2));
+
+        let quart = Chunk::with_layout(0, 0, ColumnLayout::new(0, 32).unwrap());
+        assert_eq!(direct_block_biome(&quart, shape, 1, 0, 1), None);
     }
 }
