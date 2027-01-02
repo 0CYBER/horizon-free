@@ -801,6 +801,8 @@ fn run_launcher() {
                 })
             });
             cx.set_menus(menus());
+            #[cfg(target_os = "macos")]
+            set_settings_menu_icon();
             // The setup exe (and `horizon-launcher.exe uninstall`) opens its own window instead.
             #[cfg(windows)]
             if let Some(mode) = setup_window {

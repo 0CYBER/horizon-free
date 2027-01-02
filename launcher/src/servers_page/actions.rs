@@ -456,7 +456,7 @@ impl Launcher {
 
     // ----- Creating -------------------------------------------------------------------------
 
-    pub(super) fn open_create(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_create(&mut self, cx: &mut Context<Self>) {
         self.focus_handle(Field::Name, cx);
         self.servers.focus_soon = Some(Field::Name);
         let worlds = servers::player_worlds();

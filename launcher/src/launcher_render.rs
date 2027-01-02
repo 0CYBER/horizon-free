@@ -247,6 +247,9 @@ impl Render for Launcher {
         let mut root = div()
             .id("root")
             .track_focus(&self.root_focus)
+            .on_action(cx.listener(|this, _: &crate::OpenSettings, window, cx| {
+                this.open_settings_shortcut(window, cx);
+            }))
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" && this.pending_build_import.is_some() {
                     this.cancel_build_import();

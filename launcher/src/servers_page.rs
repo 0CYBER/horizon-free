@@ -328,7 +328,7 @@ pub(super) struct Servers {
     restart_needed: BTreeSet<String>,
     backups: Vec<Backup>,
     confirm_restore: Option<String>,
-    confirm_delete: bool,
+    pub(super) confirm_delete: bool,
     service: Option<bool>,
     update: Option<Value>,
     /// `update --check` is under way.

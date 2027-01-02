@@ -116,9 +116,12 @@ futures-lite = "2"
 # x11rb GPUI itself uses.
 x11rb = { version = "0.13", default-features = false, features = ["randr"] }
 [target.'cfg(target_os = "macos")'.dependencies]
-# Painting the window's title bar dark or light (titlebar::apply_appearance), and the system's
-# reduced motion (sky::moves): crates already in the lockfile through gpui and wgpu.
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSView", "NSWindow", "NSWorkspace"] }
+# Painting the window's title bar dark or light (titlebar::apply_appearance), the system's
+# reduced motion (sky::moves), and the Settings icon in the macOS 26+ app menu: crates already
+# in the lockfile through gpui and wgpu.
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSImage", "NSMenu", "NSMenuItem", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSProcessInfo", "NSString"] }
 raw-window-handle = "0.6"
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
