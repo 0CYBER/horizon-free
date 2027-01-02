@@ -1,0 +1,116 @@
+// MultiNoiseBiomeSource, second half: the biome of every quart, in the region and one quart around it. Or
+// TheEndBiomeSource.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+// Generated: the depth's gradient, and each depth interval's first leaf and its box.
+float depth_gradient(const ivec3 p) { return keep(p); }
+uint depth_start(const uint d) { return d; }
+ivec2 depth_box(const uint d) { return ivec2(d); }
+float depth_at(ivec3 p, float offset) { return depth_gradient(p) + offset; }
+
+const uint FAR = 29000u * 29000u;
+uint depth_distance(uint d, int v) {
+    ivec2 box_ = depth_box(d);
+    uint off = uint(clamp(max(box_.x - v, v - box_.y), 0, 29000));
+    return off * off;
+}
+int depth_of(uint column, int qy) {
+    int width = 4 * chunks_nz + 8;
+    ivec2 q = ivec2(int(column) / width, int(column) % width) - 4 + ivec2(chunk_x, chunk_z) * 4;
+    return int(to_i64(depth_at(ivec3(q.x * 4, qy * 4 + MIN_Y, q.y * 4), climates[column].offset) * 10000.0));
+}
+// The nearest leaf: `leaf`'s word (whose flags cover all depths) and its place in `leaves`, and its distance.
+uint nearest(uint column, int qy, out uint index, out uint best) {
+    int v = depth_of(column, qy);
+    uint name = 0u;
+    best = ~0u;
+    for (uint d = 0u; d < DEPTHS; d++) {
+        uint far = min(climates[column].distance_[d], 3000000000u) + depth_distance(d, v);
+        uint leaf = climates[column].leaf[d];
+        if (far < best) {
+            best = far;
+            name = leaf;
+            index = climates[column].index[d];
+        } else if (far == best) {
+            uint ties = (name | leaf) >> 24 | ((name >> 16 & 255u) == (leaf >> 16 & 255u) ? 1u : 3u);
+            if ((leaf & 0xffffu) < (name & 0xffffu)) {
+                name = leaf;
+                index = climates[column].index[d];
+            }
+            name |= ties << 24;
+        }
+    }
+    return name;
+}
+// Is this leaf as near as the nearest?
+bool as_near(uint i, uint column, int qy, uint best) {
+    Leaf l = leaves[i];
+    uint d = 0u;
+    while (i >= depth_start(d + 1u)) d++;
+    uint far = depth_distance(d, depth_of(column, qy)) + min(l.offset, 29000u) * min(l.offset, 29000u);
+    for (int k = 0; k < 5; k++) {
+        int v = climates[column].at[k];
+        uint off = uint(clamp(max(int(l.box_[k].x) - v, v - int(l.box_[k].y)), 0, 29000));
+        far = min(far, FAR) + off * off;
+    }
+    return far == best;
+}
+// Biomes tie at a box's edge. The CPU then keeps the leaf it found last if that is as near, else takes the first,
+// and fills a chunk section by section, X, Y, Z. So walk back to a quart with one answer, and forward again.
+uint settle(ivec2 chunk, uint place) {
+    uint j = place, index = 0u, best;
+    #define QUART(j) ivec3(j >> 4 & 3u, (j >> 6) * 4u + (j >> 2 & 3u), j & 3u)
+    #define COLUMN(q) climate_column(chunk.x * 4 + q.x, chunk.y * 4 + q.z)
+    while (j > 0u) {
+        ivec3 q = QUART(j);
+        if ((nearest(COLUMN(q), q.y, index, best) >> 24 & 1u) == 0u) break;
+        // A long tied run would take quadratic work. Discard this tile and let the CPU settle it.
+        if (place - j >= 64u) {
+            atomicOr(overflow, 8u);
+            return 0u;
+        }
+        j--;
+    }
+    if (j == 0u) nearest(COLUMN(ivec3(0)), 0, index, best);
+    for (j++; j <= place; j++) {
+        ivec3 q = QUART(j);
+        uint first_index;
+        nearest(COLUMN(q), q.y, first_index, best);
+        if (!as_near(index, COLUMN(q), q.y, best)) index = first_index;
+    }
+    return uint(leaves[index].biome);
+}
+// Of the whole column of the chunk that the quart (qx, qz) from the region's corner is in.
+uint end_biome(ivec2 q) {
+    ivec2 chunk = ivec2(chunk_x, chunk_z) + (q >> 2);
+    if (int64_t(chunk.x) * int64_t(chunk.x) + int64_t(chunk.y) * int64_t(chunk.y) <= 4096L) return B_END_0;
+    ivec2 middle = (q >> 2) * 4 + 2;
+    float erosion = columns[quart_column(middle.x, middle.y) * COLUMNS + C_EROSION];
+    return less(0.25, erosion) ? B_END_1 : less_equal(-0.0625, erosion) ? B_END_2 : less(erosion, -0.21875) ? B_END_3 : B_END_4;
+}
+void main() {
+    uint at = gl_GlobalInvocationID.x + first, wide = uint(4 * chunks_nz + 2);
+    if (at >= wide * uint(4 * chunks_nx + 2)) return;
+    ivec2 q = ivec2(at / wide, at % wide) - 1;
+    if (END_BIOMES) {
+        uint all_ = end_biome(q) * 0x01010101u;
+        for (uint k = 0u; k < QUARTS / 4u; k++) biomes[at * 24u + k] = all_;
+        return;
+    }
+    uint column = climate_column(q.x, q.y), word = 0u;
+    for (int y = 0; y < int(QUARTS); y++) {
+        uint index, best;
+        uint name = nearest(column, y, index, best);
+        uint biome = name >> 16 & 255u;
+        if ((name >> 25 & 1u) != 0u)
+            biome = settle(ivec2(q.x >> 2, q.y >> 2), uint((y >> 2) * 64 + (q.x & 3) * 16 + (y & 3) * 4 + (q.y & 3)));
+        if (best >= FAR) atomicOr(overflow, 8u);
+        word |= biome << ((y & 3) * 8);
+        if ((y & 3) == 3) {
+            biomes[at * 24u + uint(y >> 2)] = word;
+            word = 0u;
+        }
+    }
+}

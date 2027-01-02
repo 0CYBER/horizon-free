@@ -1,0 +1,10 @@
+// The indirect size of the next tunnels: `first` is 0 after `origins`, 1 after the first tunnels.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 1) in;
+void main() {
+    tunnel_first = first == 0u ? 0u : tunnel_end;
+    tunnel_end = min(tunnel_count, MAX_TUNNELS);
+    tunnel_groups = uvec3((tunnel_end - tunnel_first + 63u) / 64u, 1u, 1u);
+}

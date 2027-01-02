@@ -1,0 +1,41 @@
+// MultiNoiseBiomeSource, first half: each quart column's nearest climate box in each depth interval.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+uint depth_start(const uint d) { return d; }  // generated
+int quantize(float v) { return int(to_i64(v * 10000.0)); }
+void main() {
+    uint at = gl_GlobalInvocationID.x + first, wide = uint(4 * chunks_nz + 8);
+    if (at >= wide * uint(4 * chunks_nx + 8)) return;
+    uint column = quart_column(int(at / wide) - 4, int(at % wide) - 4) * COLUMNS;
+    Climate c;
+    c.at = int[](quantize(columns[column + C_TEMPERATURE]), quantize(columns[column + C_VEGETATION]),
+        quantize(columns[column + C_CONTINENTS]), quantize(columns[column + C_EROSION]), quantize(columns[column + C_RIDGES]));
+    c.offset = columns[column + C_OFFSET];
+    int a0 = c.at[0], a1 = c.at[1], a2 = c.at[2], a3 = c.at[3], a4 = c.at[4];
+    for (uint d = 0u; d < DEPTHS; d++) {
+        uint best = ~0u, leaf = 0u, index = 0u;
+        for (uint i = depth_start(d), end = depth_start(d + 1u); i < end; i++) {
+            Leaf l = leaves[i];
+            // Five clamped squares fit in a uint. Saturate before adding the offset:
+            // a winning distance at or above 29000 squared sends the tile to the CPU.
+            #define AXIS(k, v) uint d##k = uint(clamp(max(int(l.box_[k].x) - v, v - int(l.box_[k].y)), 0, 29000));
+            AXIS(0, a0) AXIS(1, a1) AXIS(2, a2) AXIS(3, a3) AXIS(4, a4)
+            uint axes = d0 * d0 + d1 * d1 + d2 * d2 + d3 * d3 + d4 * d4;
+            uint far = min(axes, 29000u * 29000u) + min(l.offset, 29000u) * min(l.offset, 29000u);
+            uint name = uint(l.order) | uint(l.biome) << 16;
+            if (far < best) {
+                best = far;
+                leaf = name;
+                index = i;
+            } else if (far == best) {
+                leaf |= (leaf ^ name) >> 16 == 0u || (leaf >> 16 & 255u) == uint(l.biome) ? 1u << 24 : 3u << 24;
+            }
+        }
+        c.distance_[d] = best;
+        c.leaf[d] = leaf;
+        c.index[d] = index;
+    }
+    climates[at] = c;
+}

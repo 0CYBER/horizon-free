@@ -1,0 +1,17 @@
+// The corners of the 4x8x4 cells, shared by the whole region.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+bool under_vein_top(const ivec3 p) { return p.y <= VEIN_TOP + 7; }  // the veins' corners are only read there
+void lattice_at(const ivec3 p, const uint column, const uint at, const uint points) { if (under_vein_top(p)) keep(p); }  // generated
+void main() {
+    uint at = gl_GlobalInvocationID.x + first;
+    uint points = size.x * size.y * size.z;
+    if (at >= points) return;
+    uint in_volume = at / size.y;
+    uvec3 i = uvec3(in_volume / size.z, at % size.y, in_volume % size.z);
+    axis_base = uvec3(i.x, size.x + size.z + i.y, size.x + i.z) * table_rows;
+    lattice_at(ivec3(chunk_x * 16, MIN_Y, chunk_z * 16) + ivec3(i) * cell,
+        quart_column(int(i.x) * (CELL_XZ / 4), int(i.z) * (CELL_XZ / 4)), at, points);
+}

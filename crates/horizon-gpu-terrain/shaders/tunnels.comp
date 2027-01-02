@@ -1,0 +1,115 @@
+// One invocation per tunnel: walk it, keep its path, and write each ellipsoid once per chunk it may touch.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "carve.glsl"
+layout(local_size_x = 64) in;
+const uint STEPS = 112u;
+
+// Production gives up on a tunnel for one chunk at the first step (not skipped by its random) that
+// cannot reach that chunk, so a later ellipsoid only counts where no earlier step gave up. `far` blocks from the
+// middle at step `now`, it was at most `now - s` farther at step `s` (a step is at most one block, a child makes one
+// more at the split), so the earlier steps need no look where that worst case still reaches: most ellipsoids.
+bool alive(uint id, Tunnel t, uint checked[4], int until, dvec2 middle, vec2 near, int now, float far) {
+    float left = float(t.end - now), reach = t.thickness + 18.0;
+    if (far * far - left * left + 2.0 * float(now - t.start + 1) * max(far - left, 0.0) < reach * reach - 1.0) return true;
+    for (int s = t.start; s <= until; s++)
+        if ((checked[s >> 5] >> (s & 31) & 1u) != 0u && !can_reach(middle, near, path[id * STEPS + s], s, t.end, t.thickness)) return false;
+    return true;
+}
+void main() {
+    uint id = tunnel_first + gl_GlobalInvocationID.x;
+    if (id >= tunnel_end) return;
+    Tunnel t = tunnels[id];
+    bool is_canyon = t.canyon >= 0;
+    Legacy r;
+    int split = -1;
+    bool gentle = false;
+    if (is_canyon) {
+        r = Legacy(t.seed);
+    } else {
+        r = legacy(t.seed);
+        split = next_int_bound(r, t.end / 2) + t.end / 4;
+        gentle = next_int_bound(r, 6) == 0;
+    }
+    Tunnel parent;
+    uint parent_checked[4] = uint[](0u, 0u, 0u, 0u);
+    if (t.parent >= 0) {
+        parent = tunnels[t.parent];
+        for (uint i = 0u; i < 4u; i++) parent_checked[i] = checks[uint(t.parent) * 4u + i];
+    }
+    uint checked[4] = uint[](0u, 0u, 0u, 0u);
+    float yaw = t.yaw, pitch = t.pitch, yaw_change = 0.0, pitch_change = 0.0;
+    dvec3 at = dvec3(t.x, t.y, t.z);
+    dvec2 region = dvec2(ivec2(chunk_x, chunk_z) * 16);
+    Canyon c = canyon_numbers();
+    for (int s = t.start; s < t.end; s++) {
+        double horizontal, vertical;
+        if (is_canyon) {
+            horizontal = 1.5lf + widen(table_sin(divide(float(s) * PI32, float(t.end))) * t.thickness);
+            vertical = horizontal * t.vertical;
+            horizontal *= widen(uniform_float(r, c.horizontal));
+            float middle = 1.0 - absolute(0.5 - divide(float(s), float(t.end))) * 2.0;
+            float multiplier = c.default_factor + c.center_factor * middle;
+            vertical = widen(multiplier) * vertical * widen(next_float(r) * 0.25 + 0.75);
+        }
+        float sin_pitch, cos_pitch, sin_yaw, cos_yaw;
+        sin_cos(pitch, sin_pitch, cos_pitch);
+        sin_cos(yaw, sin_yaw, cos_yaw);
+        at.x += widen(cos_yaw * cos_pitch);
+        at.y += widen(sin_pitch);
+        at.z += widen(sin_yaw * cos_pitch);
+        path[id * STEPS + s] = Step(at.xz, vec2(at.xz - region));
+        pitch *= gentle ? F0_92 : F0_7;
+        pitch += pitch_change * (is_canyon ? F0_05 : F0_1);
+        yaw += yaw_change * (is_canyon ? F0_05 : F0_1);
+        pitch_change *= is_canyon ? F0_8 : F0_9;
+        yaw_change *= is_canyon ? 0.5 : 0.75;
+        float a = next_float(r);
+        float b = next_float(r);
+        float d = next_float(r);
+        pitch_change += (a - b) * d * 2.0;
+        a = next_float(r);
+        b = next_float(r);
+        d = next_float(r);
+        yaw_change += (a - b) * d * 4.0;
+        if (s == split && less(1.0, t.thickness)) {
+            for (int side = 0; side < 2; side++) {
+                Tunnel child = t;
+                child.seed = uint64_t(next_long(r));
+                child.thickness = next_float(r) * 0.5 + 0.5;
+                child.x = at.x; child.y = at.y; child.z = at.z;
+                child.yaw = side == 0 ? yaw - HALF_PI32 : yaw + HALF_PI32;
+                child.pitch = divide(pitch, 3.0);
+                child.start = s;
+                child.parent = int(id);
+                child.scale = 1.0lf;
+                uint slot = atomicAdd(tunnel_count, 1u);
+                if (slot < MAX_TUNNELS) tunnels[slot] = child;
+                else atomicOr(overflow, 2u);
+            }
+            break;
+        }
+        if (next_int_bound(r, 4) == 0) continue;
+        checked[s >> 5] |= 1u << (s & 31);
+        if (!is_canyon) {
+            double radius = 1.5lf + widen(table_sin(divide(PI32 * float(s), float(t.end))) * t.thickness);
+            horizontal = radius * t.horizontal;
+            vertical = radius * t.scale * t.vertical;
+        }
+        // A chunk is carved from the origins up to 8 chunks away, however far a tunnel goes.
+        ivec4 box_ = touched(at, horizontal);
+        ivec2 origin = ivec2(chunk_x + (t.origin >> 16), chunk_z + (t.origin & 65535)) - 8;
+        box_ = ivec4(max(box_.xy, origin - 8), min(box_.zw, origin + 8));
+        for (int cx = box_.x; cx <= box_.z; cx++)
+            for (int cz = box_.y; cz <= box_.w; cz++) {
+                dvec2 middle = chunk_middle(cx, cz);
+                if (!in_reach(middle, at, horizontal)) continue;
+                vec2 near = vec2(ivec2(cx - chunk_x, cz - chunk_z) * 16 + 8);
+                float far = length(vec2(at.xz - middle)) + 2.5;  // and a margin for rounding
+                if (!alive(id, t, checked, s, middle, near, s, far)) continue;
+                if (t.parent >= 0 && !alive(uint(t.parent), parent, parent_checked, t.start - 1, middle, near, s, far)) continue;
+                emit(chunk_index(cx, cz), at, horizontal, vertical, t.floor_, t.canyon);
+            }
+    }
+    for (uint i = 0u; i < 4u; i++) checks[id * 4u + i] = checked[i];
+}

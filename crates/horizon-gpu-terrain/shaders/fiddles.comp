@@ -1,0 +1,20 @@
+// BiomeManager's jitter of every quart's middle: three 10-bit numbers.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+int64_t next(int64_t v, int64_t mixed) { return mixed * (mixed * 6364136223846793005L + 1442695040888963407L) + v; }
+void main() {
+    uint at = gl_GlobalInvocationID.x + first, wide = uint(4 * chunks_nz + 2);
+    if (at >= 98u * wide * uint(4 * chunks_nx + 2)) return;
+    uint column = at / 98u;
+    ivec3 q = ivec3(chunk_x * 4 - 1 + int(column / wide), int(at % 98u) + (MIN_Y >> 2) - 1, chunk_z * 4 - 1 + int(column % wide));
+    int64_t mixed = zoom_seed;
+    for (int i = 0; i < 6; i++) mixed = next(int64_t(q[i % 3]), mixed);
+    uint word = 0u;
+    for (int i = 0; i < 3; i++) {
+        word |= (uint(mixed >> 24) & 1023u) << (i * 10);
+        mixed = next(zoom_seed, mixed);
+    }
+    fiddles[at] = word;
+}

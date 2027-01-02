@@ -1,0 +1,51 @@
+// One workgroup per chunk, one invocation per column: carve_ellipsoid into the mask, for the chunk's list of them.
+// f32 decides unless the sum is within `CLOSE` of 1, which is a hundred times its error: every difference is of
+// coordinates under 40 blocks apart, so off by 4e-6 of 1.5 or more, and all other steps are off by a few 1e-7.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 16, local_size_y = 16) in;
+const float CLOSE = 0.001;
+ivec2 local;
+uint chunk;
+bool exact_skip(uint id, int y) {
+    Ellipsoid e = ellipsoids[id];
+    ivec2 corner_ = ivec2(chunk_x + int(chunk) / chunks_nz, chunk_z + int(chunk) % chunks_nz) * 16;
+    double nx = (double(corner_.x + local.x) + 0.5lf - e.x) / e.horizontal;
+    double nz = (double(corner_.y + local.y) + 0.5lf - e.z) / e.horizontal;
+    double ny = (double(y) - 0.5lf - e.y) / e.vertical;
+    if (nx * nx + nz * nz >= 1.0lf) return true;
+    return e.canyon >= 0
+        ? (nx * nx + nz * nz) * widen(widths[uint(e.canyon) * 384u + uint(y - MIN_Y - 1)]) + ny * ny / 6.0lf >= 1.0lf
+        : ny <= e.floor_ || nx * nx + ny * ny + nz * nz >= 1.0lf;
+}
+void main() {
+    chunk = gl_WorkGroupID.x + first;
+    local = ivec2(gl_LocalInvocationID.yx);
+    vec2 middle = vec2(local) + 0.5;
+    uint base = chunk * 3072u + gl_LocalInvocationIndex * 12u;
+    for (uint at = heads[chunk]; at != 0u;) {
+        uint id = at - 1u, box_ = ellipsoids[id].box_;
+        at = ellipsoids[id].next;
+        if (local.x < int(box_ & 15u) || local.x > int(box_ >> 4 & 15u) || local.y < int(box_ >> 8 & 15u) || local.y > int(box_ >> 12)) continue;
+        float across = 1.0 / ellipsoids[id].near_horizontal, along = 1.0 / ellipsoids[id].near_vertical;
+        float nx = (middle.x - ellipsoids[id].near_x) * across, nz = (middle.y - ellipsoids[id].near_z) * across;
+        float flat_ = nx * nx + nz * nz;
+        if (flat_ > 1.0 + CLOSE) continue;
+        int low = ellipsoids[id].low, high = ellipsoids[id].high, canyon = ellipsoids[id].canyon;
+        float center = ellipsoids[id].near_y + 0.5, floor_ = ellipsoids[id].near_floor;
+        uint word = 0u;
+        for (int y = high; y > low; y--) {
+            float ny = (float(y - low) - center) * along;
+            float sum = canyon >= 0 ? flat_ * widths[uint(canyon) * 384u + uint(y - MIN_Y - 1)] + ny * ny * uintBitsToFloat(0x3e2aaaabu) : flat_ + ny * ny;
+            bool skip = sum > 1.0 || (canyon < 0 && ny < floor_);
+            if (absolute(sum - 1.0) < CLOSE || flat_ > 1.0 - CLOSE || (canyon < 0 && absolute(ny - floor_) < CLOSE)) skip = exact_skip(id, y);
+            uint bit = uint(y - MIN_Y);
+            if (!skip) word |= 1u << (bit & 31u);
+            if ((bit & 31u) == 0u || y == low + 1) {
+                if (word != 0u) mask[base + (bit >> 5)] |= word;
+                word = 0u;
+            }
+        }
+    }
+}

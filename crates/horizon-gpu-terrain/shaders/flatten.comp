@@ -1,0 +1,11 @@
+// The three different heightmaps, 10 bits each: one word a column.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    uint column = gl_GlobalInvocationID.x + first;
+    if (column >= uint(chunks_nx * chunks_nz) * 256u) return;
+    uint at = (column >> 8) * 1536u + (column & 255u);
+    flat_heights[column] = heights[at + HEIGHT_MAPS.x * 256u] | heights[at + HEIGHT_MAPS.y * 256u] << 10 | heights[at + HEIGHT_MAPS.z * 256u] << 20;
+}

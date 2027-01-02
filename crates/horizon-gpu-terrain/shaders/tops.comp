@@ -1,0 +1,24 @@
+// Per column: the solid blocks as bits, and one above the highest block that isn't air.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "code.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    uint column = gl_GlobalInvocationID.x + first;
+    if (column >= uint(chunks_nx * chunks_nz) * 256u) return;
+    uint top = 0u;
+    for (uint k = 0u; k < 12u; k++) {
+        uint solid = 0u;
+        for (uint i = 0u; i < 8u; i++) {
+            uint word = codes[column * 96u + k * 8u + i];
+            for (uint j = 0u; j < 4u; j++) {
+                uint there = (word >> (j * 8u) & 255u) % 6u;
+                if (there == SOLID) solid |= 1u << (i * 4u + j);
+                if (there != IS_AIR) top = k * 32u + i * 4u + j + 1u;
+            }
+        }
+        tops[column * 13u + k] = solid;
+    }
+    tops[column * 13u + 12u] = top;
+}

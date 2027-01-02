@@ -1,0 +1,14 @@
+// Each chunk's `skip_above_y`, from the highest surface its aquifer cells can see.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    uint chunk = gl_GlobalInvocationID.x + first;
+    if (chunk >= uint(chunks_nx * chunks_nz)) return;
+    int x = int(chunk) / chunks_nz * 4, z = int(chunk) % chunks_nz * 4, highest = -0x7fffffff;
+    for (int qx = x - 4; qx <= x + 6; qx++)
+        for (int qz = z - 4; qz <= z + 6; qz++) highest = max(highest, surface[quart_column(qx, qz)]);
+    info[chunk * 2] = (floor_div(highest + 20, 12) + 1) * 12 + 10;
+    info[chunk * 2 + 1] = 0;
+}

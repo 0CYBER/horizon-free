@@ -1,0 +1,13 @@
+// Everything that depends on X and Z alone, at every fourth block of the region and its border.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+void columns_at(const ivec3 p, const uint column) { keep(p); }  // generated
+void main() {
+    uint wide = uint(4 * chunks_nz + BORDER_LOW + BORDER_HIGH);
+    uint column = gl_GlobalInvocationID.x + first;
+    if (column >= wide * uint(4 * chunks_nx + BORDER_LOW + BORDER_HIGH)) return;
+    columns_at(ivec3(chunk_x * 16 + (int(column / wide) - BORDER_LOW) * 4, 0,
+        chunk_z * 16 + (int(column % wide) - BORDER_LOW) * 4), column);
+}

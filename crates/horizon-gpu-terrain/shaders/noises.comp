@@ -1,0 +1,34 @@
+// The surface's 2D noises of every column (`column_noise`): one workgroup per chunk. A layer's place along an axis
+// is worked out once for the 16 columns that share it.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 16, local_size_y = 16) in;
+const uint LAYERS = 12u;
+shared Entry along_x[16u * LAYERS], along_z[16u * LAYERS], level[LAYERS];
+// Generated: a noise's first row and how many it has, and what X and Z are scaled by.
+uvec2 noise_rows(const uint k) { return uvec2(k); }
+double noise_scale(const uint k) { return double(k); }
+void main() {
+    uint chunk = gl_WorkGroupID.x + first, id = gl_LocalInvocationIndex;
+    uvec2 at = gl_LocalInvocationID.yx;  // X, Z: Z fastest as in every column buffer
+    ivec2 corner_ = ivec2(chunk_x + int(chunk / uint(chunks_nz)), chunk_z + int(chunk % uint(chunks_nz))) * 16;
+    for (uint k = 0u; k < COLUMN_NOISES; k++) {
+        uint first_row = noise_rows(k).x, count = noise_rows(k).y;
+        double scale = noise_scale(k);
+        if (id < count * 16u) {
+            Row row = rows[first_row + (id >> 4)];
+            along_x[id] = coordinate(double(corner_.x + int(id & 15u)) * scale * row.scale_xz, row.offset_x, 0.0lf);
+            along_z[id] = coordinate(double(corner_.y + int(id & 15u)) * scale * row.scale_xz, row.offset_z, 0.0lf);
+            if ((id & 15u) == 0u) level[id >> 4] = coordinate(0.0lf, row.offset_y, row.fudge);
+        }
+        barrier();
+        float value = 0.0;
+        for (uint i = 0u; i < count; i++) {
+            Row row = rows[first_row + i];
+            value += row.amplitude * perlin(row.table * 256u, along_x[i * 16u + at.x], level[i], along_z[i * 16u + at.y]);
+        }
+        column_noises[(chunk * 256u + id) * COLUMN_NOISES + k] = value;
+        barrier();
+    }
+}

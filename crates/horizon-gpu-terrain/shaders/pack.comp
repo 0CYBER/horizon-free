@@ -1,0 +1,169 @@
+// One workgroup per section: what the CPU needs of it, in the layouts its containers have, so it only copies.
+// `sections`, 4 words each: which blocks it holds (bits 0-39 of two words), 40-47 its biome, 48 biomes differ,
+// 49 has fluid updates; where its data starts in `packed_`; its block biomes (`BlockBiomeSection`): bit 31 one
+// biome (bits 0-7), bit 30 too many for these shaders, else how many. The data, in this order:
+// - with 2 or more blocks an index into the blocks held (lowest first) of `bits` bits a block, X fastest, then Z,
+//   then Y, `64 / bits` in each 64-bit word, as the CPU's `PackedStorage`; then how often each block comes;
+// - the fluid updates, a bit a block, Y fastest, then Z, then X;
+// - the biomes, a byte a quart in the same order, if they differ;
+// - with 2 or more block biomes their bytes (4 words), then an index a block of 1, 2 or 4 bits, packed as bytes.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 16, local_size_y = 16) in;
+shared uint cells_[1024];  // the blocks as `result` has them: a byte each, Y fastest
+shared uint held[2], start, any_update, biome_low, biome_high;
+shared uint tally[64];
+shared uint zoomed[1024];  // each block's biome as an index into `near`, a byte, X fastest
+shared uint near[16], near_count, near_held, near_uniform;
+#include "zoom.glsl"
+
+// The biomes of the 6x6x6 quarts around the section, in the order the CPU numbers them (X, Z, Y). Sets
+// `near_uniform` to the one biome of all, or 255; `near_count` above 16 means too many.
+void corners(uint section, ivec2 quart) {
+    near_count = 0u;
+    near_uniform = 0u;
+    for (int x = 0; x < 6; x++) {
+        for (int z = 0; z < 6; z++) {
+            uint column = biome_column(quart.x - 1 + x, quart.y - 1 + z) * 24u;
+            for (int y = 0; y < 6; y++) {
+                int qy = clamp(int(section) * 4 - 1 + y, 0, int(QUARTS) - 1);
+                uint biome = biomes[column + uint(qy >> 2)] >> ((qy & 3) * 8) & 255u;
+                uint k = 0u;
+                while (k < near_count && near[k] != biome) k++;
+                if (k == near_count) {
+                    if (near_count == 16u) {
+                        near_count = 17u;
+                        near_uniform = 255u;
+                        return;
+                    }
+                    near[near_count++] = biome;
+                }
+            }
+        }
+    }
+    near_uniform = near_count == 1u ? near[0] : 255u;
+}
+
+uint rank(uint block) {
+    return block < 32u ? bitCount(held[0] & ((1u << block) - 1u)) : bitCount(held[0]) + bitCount(held[1] & ((1u << (block - 32u)) - 1u));
+}
+void main() {
+    uint section = gl_WorkGroupID.x, chunk = gl_WorkGroupID.y + first, id = gl_LocalInvocationIndex;
+    ivec2 place = ivec2(chunk / uint(chunks_nz), chunk % uint(chunks_nz)) * 4;
+    if (id == 0u) {
+        held[0] = held[1] = any_update = biome_high = near_held = 0u;
+        biome_low = 255u;
+        for (uint k = 0u; k < 64u; k++) tally[k] = 0u;
+        corners(section, place);
+    }
+    zoomed[id * 4u] = zoomed[id * 4u + 1u] = zoomed[id * 4u + 2u] = zoomed[id * 4u + 3u] = 0u;
+    barrier();
+    uint base = chunk * 24576u + id * 96u + section * 4u, seen[2] = uint[](0u, 0u);
+    for (uint k = 0u; k < 4u; k++) {
+        uint word = result_blocks[base + k];
+        cells_[id * 4u + k] = word;
+        if (k == 0u || word != cells_[id * 4u + k - 1u])
+            for (uint j = 0u; j < 32u; j += 8u) seen[word >> (j + 5u) & 1u] |= 1u << (word >> j & 31u);
+    }
+    if (seen[0] != 0u) atomicOr(held[0], seen[0]);
+    if (seen[1] != 0u) atomicOr(held[1], seen[1]);
+    uint update_word = updates[chunk * 3072u + id * 12u + (section >> 1)];
+    if ((update_word >> ((section & 1u) * 16u) & 0xffffu) != 0u) atomicOr(any_update, 1u);
+    #define QUARTS(q) biomes[biome_column(place.x + int(q >> 2), place.y + int(q & 3u)) * 24u + section]
+    if (id < 16u) {
+        uint word = QUARTS(id);
+        for (uint j = 0u; j < 32u; j += 8u) {
+            atomicMin(biome_low, word >> j & 255u);
+            atomicMax(biome_high, word >> j & 255u);
+        }
+    }
+    barrier();
+    uint count = bitCount(held[0]) + bitCount(held[1]);
+    if (count >= 2u)
+        for (uint y = 0u; y < 16u; y++) atomicAdd(tally[rank(cells_[id * 4u + (y >> 2)] >> ((y & 3u) * 8u) & 255u)], 1u);
+    // The block biomes of this invocation's column: here `id` is Z, then X.
+    if (near_uniform == 255u && near_count <= 16u) {
+        ivec2 xz = ivec2(id & 15u, id >> 4);
+        ivec2 local = place * 4 + xz;
+        uint seen_near = 0u;
+        for (uint y = 0u; y < 16u; y++) {
+            uint biome = biome_at(local, int(section * 16u + y)), k = 0u;
+            while (near[k] != biome) k++;
+            uint i = y << 8 | id;
+            atomicOr(zoomed[i >> 2], k << ((i & 3u) * 8u));
+            seen_near |= 1u << k;
+        }
+        atomicOr(near_held, seen_near);
+    }
+    barrier();
+    uint bits = count < 2u ? 0u : max(4u, uint(findMSB(count - 1u)) + 1u);
+    uint per = bits == 0u ? 1u : 64u / bits;
+    uint block_words = bits == 0u ? 0u : (4096u + per - 1u) / per * 2u;
+    bool mixed = biome_low != biome_high;
+    uint kinds = near_uniform != 255u ? 1u : near_count > 16u ? 0u : bitCount(near_held);
+    uint index_bits = kinds < 3u ? 1u : kinds < 5u ? 2u : 4u;
+    uint biome_words = kinds < 2u ? 0u : 4u + index_bits * 128u;
+    uint words = block_words + (bits == 0u ? 0u : count) + any_update * 128u + (mixed ? 16u : 0u) + biome_words;
+    if (id == 0u) {
+        start = words == 0u ? 0u : atomicAdd(packed_words, words);
+        if (start + words > MAX_PACKED) atomicOr(overflow, 16u);
+        uint at = (chunk * 24u + section) * 4u;
+        sections[at] = held[0];
+        sections[at + 1u] = held[1] | biome_low << 8 | uint(mixed) << 16 | any_update << 17;
+        sections[at + 2u] = start;
+        uint one = near_uniform != 255u ? near_uniform : kinds == 1u ? near[findLSB(near_held)] : 0u;
+        sections[at + 3u] = kinds == 1u ? 0x80000000u | one : kinds == 0u ? 0x40000000u : kinds;
+    }
+    barrier();
+    if (start + words > MAX_PACKED) return;
+    uint at = start;
+    if (bits != 0u) {
+        for (uint w = id; w < block_words; w += 256u) {
+            uint64_t word = 0ul;
+            uint base_block = (w >> 1) * per;
+            for (uint j = 0u; j < per && base_block + j < 4096u; j++) {
+                uint i = base_block + j;  // Y, Z, X
+                uint column = (i & 15u) * 16u + (i >> 4 & 15u), y = i >> 8;
+                word |= uint64_t(rank(cells_[column * 4u + (y >> 2)] >> ((y & 3u) * 8u) & 255u)) << (j * bits);
+            }
+            packed_[at + w] = unpackUint2x32(word)[w & 1u];
+        }
+        at += block_words;
+        if (id < count) packed_[at + id] = tally[id];
+        at += count;
+    }
+    if (any_update != 0u) {
+        if ((id & 1u) == 0u) {
+            uint next = updates[chunk * 3072u + (id + 1u) * 12u + (section >> 1)];
+            uint shift = (section & 1u) * 16u;
+            packed_[at + id / 2u] = (update_word >> shift & 0xffffu) | (next >> shift & 0xffffu) << 16;
+        }
+        at += 128u;
+    }
+    if (mixed) {
+        if (id < 16u) packed_[at + id] = QUARTS(id);
+        at += 16u;
+    }
+    if (kinds < 2u) return;
+    // The biomes some block got, in their order.
+    if (id < 4u) {
+        uint word = 0u, k = 0u;
+        for (uint n = 0u; n < near_count; n++) {
+            if ((near_held >> n & 1u) == 0u) continue;
+            if (k >> 2 == id) word |= near[n] << ((k & 3u) * 8u);
+            k++;
+        }
+        packed_[at + id] = word;
+    }
+    at += 4u;
+    uint each = 32u / index_bits;
+    for (uint w = id; w < index_bits * 128u; w += 256u) {
+        uint word = 0u;
+        for (uint j = 0u; j < each; j++) {
+            uint i = w * each + j, n = zoomed[i >> 2] >> ((i & 3u) * 8u) & 255u;
+            word |= bitCount(near_held & ((1u << n) - 1u)) << (j * index_bits);
+        }
+        packed_[at + w] = word;
+    }
+}

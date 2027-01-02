@@ -1,0 +1,237 @@
+// Each column from its top down: the surface rules, the carvers' holes and their repair, badlands pillars, the
+// heightmaps and the fluid updates (`build_terrain_fused`).
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "code.glsl"
+layout(local_size_x = 64) in;
+#include "zoom.glsl"
+
+const uint NONE = 255u;
+const int NO_WATER = int(0x80000000u);
+ivec2 local;                   // blocks from the region's corner
+ivec3 p;                       // the block
+int above, below, water;       // stone above it, stone below it, one above the fluid's top
+int surface_depth, gradient_x, gradient_z, minimum_surface;
+uint chunk, column;
+float column_noise(const uint k) { return column_noises[column * COLUMN_NOISES + k]; }
+int secondary_depth(double range) { return to_i32(0.0lf + ((widen(column_noise(K_SURFACE_SECONDARY)) + 1.0lf) / 2.0lf) * range); }
+bool on_gradient(uint64_t random[2], int low, int high) {
+    if (p.y <= low) return true;
+    if (p.y >= high) return false;
+    float drawn;
+    if (LEGACY) {
+        Legacy r = legacy_at(random, p);
+        drawn = next_float(r);
+    } else {
+        Xoroshiro r = random_at(random, p);
+        drawn = next_float(r);
+    }
+    double chance = 1.0lf + ((double(p.y) - double(low)) / (double(high) - double(low))) * -1.0lf;
+    return widen(drawn) < chance;
+}
+uint band() {
+    int bands_offset = floor_i32(widen(column_noise(K_CLAY_BANDS_OFFSET) * 4.0) + 0.5lf);
+    int at = (p.y + bands_offset + 192) % 192;
+    return bands[at];
+}
+bool within(float v, float low, float high) { return less_equal(low, v) && less_equal(v, high); }
+uint ore;
+uint here;          // the block's biome
+float solid_noise;  // the 3D noise that biome's rules read (`solid_noise_rows`)
+
+// What the generated `rule` asks (`src/rules.rs`), one function a condition type.
+bool is_biome(const uint biome) { return here == biome; }
+bool noise_between(const uint k, const float low, const float high) { return within(column_noise(k), low, high); }
+bool solid_noise_between(const float low, const float high) { return within(solid_noise, low, high); }
+bool first_gradient(const int low, const int high) { return on_gradient(bedrock_random, low, high); }
+bool second_gradient(const int low, const int high) { return on_gradient(deepslate_random, low, high); }
+bool y_above(const int anchor, const int multiplier, const bool add_stone) {
+    return p.y + (add_stone ? above : 0) >= anchor + surface_depth * multiplier;
+}
+bool above_water(const int offset, const int multiplier, const bool add_stone) {
+    return water == NO_WATER || p.y + (add_stone ? above : 0) >= water + offset + surface_depth * multiplier;
+}
+bool stone_depth(const bool ceiling, const int offset, const bool add_surface, const double secondary_range) {
+    return (ceiling ? below : above) <= 1 + offset + (add_surface ? surface_depth : 0) + (secondary_range == 0.0lf ? 0 : secondary_depth(secondary_range));
+}
+bool above_preliminary_surface() { return p.y >= minimum_surface; }
+bool is_steep() { return gradient_x <= -4 || gradient_z >= 4; }
+bool is_hole() { return surface_depth <= 0; }
+bool is_vein(const uint first_) { return ore >= first_ && ore < first_ + 3u; }
+uint vein_blocks(const uint k) { return k; }  // generated: the palette's number of each of `vein`'s
+uint vein_block() { return vein_blocks(ore); }
+uint keep_rule() {
+    return uint(is_biome(0u)) + uint(noise_between(0u, 0.0, 0.0)) + uint(solid_noise_between(0.0, 0.0)) + uint(first_gradient(0, 0))
+        + uint(second_gradient(0, 0)) + uint(y_above(0, 0, false)) + uint(above_water(0, 0, false)) + uint(stone_depth(false, 0, false, 0.0lf))
+        + uint(above_preliminary_surface()) + uint(is_steep()) + uint(is_hole()) + uint(is_vein(0u)) + vein_block() + band();
+}
+// Generated.
+uint rule() { return keep_rule(); }
+uvec2 solid_noise_rows() { return uvec2(keep_rule()); }
+
+double java_min_f64(double a, double b) {
+    if (nan64(a)) return a;
+    if (nan64(b)) return b;
+    return a <= b ? a : b;  // no zero reaches this with its sign used
+}
+bool is_solid(int i) { return (tops[column * 13u + uint(i >> 5)] >> (i & 31) & 1u) != 0u; }
+uint codes_word;
+int codes_at = -1;
+uint code(int i) {
+    if (i >> 2 != codes_at) {
+        codes_at = i >> 2;
+        codes_word = codes[column * 96u + uint(codes_at)];
+    }
+    return codes_word >> ((i & 3) * 8) & 255u;
+}
+// eroded_badlands_column: solid from the pillar's top down through the air.
+int pillar(int top) {
+    double amplitude = java_min_f64(abs(widen(column_noise(K_BADLANDS_SURFACE)) * 8.25lf),
+        widen(column_noise(K_BADLANDS_PILLAR) * 15.0));
+    if (amplitude <= 0.0lf) return top;
+    double roof = abs(widen(column_noise(K_BADLANDS_PILLAR_ROOF)) * 1.5lf);
+    int high = floor_i32(64.0lf + java_min_f64(amplitude * amplitude * 2.5lf, ceil(roof * 50.0lf) + 24.0lf));
+    high = min(high, MIN_Y + int(NOISE_HEIGHT) - 1) - MIN_Y;  // a row, no higher than the CPU's column reaches
+    if (top + 1 > high) return top;
+    for (int i = high; i >= 0 && !is_solid(i); i--)
+        if (i <= top && (code(i) % 6u == IS_WATER || code(i) % 6u == UPDATE_WATER)) return top;
+    int raised = top;
+    for (int i = high; i >= 0 && !is_solid(i) && (i > top || code(i) % 6u == IS_AIR); i--) {
+        tops[column * 13u + uint(i >> 5)] |= 1u << (i & 31);
+        raised = max(raised, i);
+    }
+    return raised;
+}
+int column_top(int x, int z) { return int(tops[(chunk * 256u + uint(x * 16 + z)) * 13u + 12u]); }
+float level_at(int qx, int qz) { return float(surface[quart_column(qx, qz)]); }
+
+uint unset;  // heightmaps still without a block
+void height(int i, uint block) {
+    uint found = palette[block] & unset;
+    while (found != 0u) {
+        uint k = uint(findLSB(found));
+        found &= found - 1u;
+        heights[chunk * 1536u + k * 256u + (column & 255u)] = uint(i + 1);
+    }
+    unset &= ~palette[block];
+}
+#include "iceberg.glsl"
+
+void main() {
+    column = gl_GlobalInvocationID.x + first;
+    if (column >= uint(chunks_nx * chunks_nz) * 256u) return;
+    chunk = column / 256u;
+    ivec2 at = ivec2(column >> 4 & 15u, column & 15u);
+    ivec2 place = ivec2(chunk / uint(chunks_nz), chunk % uint(chunks_nz));
+    local = place * 16 + at;
+    p = ivec3(chunk_x * 16 + local.x, 0, chunk_z * 16 + local.y);
+    int top = int(tops[column * 13u + 12u]) - 1;
+    gradient_x = column_top(min(at.x + 1, 15), at.y) - column_top(max(at.x - 1, 0), at.y);
+    gradient_z = column_top(at.x, min(at.y + 1, 15)) - column_top(at.x, max(at.y - 1, 0));
+
+    double drawn;
+    if (LEGACY) {
+        Legacy r = legacy_at(root, p);
+        drawn = next_double(r);
+    } else {
+        Xoroshiro r = random_at(root, p);
+        drawn = next_double(r);
+    }
+    surface_depth = to_i32((widen(column_noise(K_SURFACE)) * 2.75lf + 3.0lf) + drawn * 0.25lf);
+    // The interpolated surface level: whole numbers and sixteenths, so f32 holds every step.
+    vec2 part = vec2(at) * 0.0625;
+    float near = level_at(place.x * 4, place.y * 4) * (1.0 - part.x) + level_at(place.x * 4 + 4, place.y * 4) * part.x;
+    float far = level_at(place.x * 4, place.y * 4 + 4) * (1.0 - part.x) + level_at(place.x * 4 + 4, place.y * 4 + 4) * part.x;
+    minimum_surface = floor_i32(widen(near + (far - near) * part.y)) + surface_depth - 8;
+
+    int old_top = top;
+    uint top_biome = biome_at(local, top + 1);
+    if (top_biome == B_ERODED_BADLANDS) top = pillar(top);
+
+    uint base = column * 96u, word = 0u, update = 0u;
+    unset = 63u;
+    for (uint k = 0u; k < 6u; k++) heights[chunk * 1536u + k * 256u + (column & 255u)] = 0u;
+    int start = top < 0 ? -1 : top | 31;
+    for (int k = start + 1; k < 384; k += 4) result_blocks[base + uint(k >> 2)] = 0u;
+    for (int k = start + 1; k < 384; k += 32) updates[chunk * 3072u + (column & 255u) * 12u + uint(k >> 5)] = 0u;
+    above = 0;
+    water = NO_WATER;
+    int ceiling = 0x7fffffff;
+    bool found_surface = false;
+    uint carved_word = 0u, solid_word = 0u;
+    for (int i = start; i >= 0; i--) {
+        if ((i & 31) == 31) {
+            carved_word = mask[chunk * 3072u + (column & 255u) * 12u + uint(i >> 5)];
+            solid_word = tops[column * 13u + uint(i >> 5)];
+        }
+        uint block = AIR;
+        bool mark = false;
+        if (i <= top) {
+            bool carved = (carved_word >> (i & 31) & 1u) != 0u;
+            uint c = code(i);
+            if ((solid_word >> (i & 31) & 1u) != 0u) {
+                if (i <= ceiling) {
+                    // The lowest block of this run of stone.
+                    int k = i >> 5;
+                    uint gaps = ~solid_word & ((1u << (i & 31)) - 1u);
+                    while (gaps == 0u && k > 0) gaps = ~tops[column * 13u + uint(--k)];
+                    ceiling = gaps == 0u ? -32512 : k * 32 + findMSB(gaps) + 1;
+                }
+                above++;
+                below = i - ceiling + 1;
+                p.y = i + MIN_Y;
+                ore = c / 36u;
+                here = biome_at(local, i);
+                uvec2 of = solid_noise_rows();
+                if (of.y != 0u) solid_noise = NOISE(of, double(p.x), double(p.y), double(p.z));
+                uint hole = c / 6u % 6u, result;
+                bool hollow = false, again = false;  // dirt under a carved surface is ruled again, as the top block
+                int kept = above;
+                while (true) {
+                    result = rule();
+                    if (again) break;
+                    hollow = carved && hole != SOLID && (result == NONE || (palette[result] & 64u) == 0u);
+                    again = !hollow && found_surface && result != NONE && (palette[result] & 128u) != 0u;
+                    if (!again) break;
+                    above = 1;
+                }
+                above = kept;
+                if (hollow) {
+                    found_surface = found_surface || above == 1;
+                    block = hole == IS_AIR ? AIR : hole == IS_WATER || hole == UPDATE_WATER ? WATER : LAVA;
+                    mark = hole >= UPDATE_WATER;
+                } else {
+                    found_surface = false;
+                    if (result != NONE) {
+                        block = result;
+                        mark = (palette[result] & 256u) != 0u;
+                    }
+                }
+            } else {
+                uint there = c % 6u;
+                if (there == IS_AIR) {
+                    above = 0;
+                    water = NO_WATER;
+                } else {
+                    if (water == NO_WATER) water = i + MIN_Y + 1;
+                    block = there == IS_WATER || there == UPDATE_WATER ? WATER : LAVA;
+                    mark = there >= UPDATE_WATER;
+                }
+                found_surface = found_surface && carved;
+            }
+        }
+        if (unset != 0u && block != AIR) height(i, block);
+        word |= block << ((i & 3) * 8);
+        if (mark) update |= 1u << (i & 31);
+        if ((i & 3) == 0) {
+            result_blocks[base + uint(i >> 2)] = word;
+            word = 0u;
+        }
+        if ((i & 31) == 0) {
+            updates[chunk * 3072u + (column & 255u) * 12u + uint(i >> 5)] = update;
+            update = 0u;
+        }
+    }
+    if (top_biome == B_FROZEN_OCEAN || top_biome == B_DEEP_FROZEN_OCEAN) iceberg(top_biome, old_top + 1 + MIN_Y);
+}

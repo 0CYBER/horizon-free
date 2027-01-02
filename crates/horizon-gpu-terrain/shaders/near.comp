@@ -1,0 +1,18 @@
+// The layers that the blocks pass samples block by block, at every X, Y and Z of the region: their only f64 work.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+// Generated: a layer's row, and what its node scales X, Y and Z by.
+uint near_row(const uint k) { return k; }
+dvec3 near_scale(const uint k) { return dvec3(k); }
+void main() {
+    uint xs = uint(chunks_nx) * 16u, span = xs + 384u + uint(chunks_nz) * 16u;
+    uint at = gl_GlobalInvocationID.x + first, k = at / span, i = at % span;
+    if (k >= NEAR_COUNT) return;
+    Row row = rows[near_row(k)];
+    dvec3 scale = near_scale(k);
+    if (i < xs) near_axes[at] = coordinate(double(chunk_x * 16 + int(i)) * scale.x * row.scale_xz, row.offset_x, 0.0lf);
+    else if (i < xs + 384u) near_axes[at] = coordinate(double(int(i - xs) + MIN_Y) * scale.y * row.scale_y, row.offset_y, row.fudge);
+    else near_axes[at] = coordinate(double(chunk_z * 16 + int(i - xs - 384u)) * scale.z * row.scale_xz, row.offset_z, 0.0lf);
+}

@@ -1,0 +1,112 @@
+// One invocation per origin chunk: which carvers start there, and every tunnel they send out.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "carve.glsl"
+layout(local_size_x = 64) in;
+
+void add(Tunnel t) {
+    uint slot = atomicAdd(tunnel_count, 1u);
+    if (slot < MAX_TUNNELS) tunnels[slot] = t;
+    else atomicOr(overflow, 2u);
+}
+int numbered(ivec2 origin) { return (origin.x - chunk_x + 8) << 16 | (origin.y - chunk_z + 8); }
+int very_biased(inout Legacy r, ivec2 range) {
+    int v = next_int_bound(r, range.y - range.x + 1);
+    v = next_int_bound(r, v + 1);
+    v = next_int_bound(r, v + 1);
+    return range.x + v;
+}
+void cave(inout Legacy r, Cave c, ivec2 origin) {
+    int count = very_biased(r, c.count);
+    for (int k = 0; k < count; k++) {
+        double x = double(origin.x * 16 + next_int_bound(r, 16));
+        double y = double(next_between(r, c.y.x, c.y.y));
+        double z = double(origin.y * 16 + next_int_bound(r, 16));
+        double horizontal = widen(sample_float(r, c.horizontal, (c.drawn & 1u) != 0u));
+        double vertical = widen(sample_float(r, c.vertical, (c.drawn & 2u) != 0u));
+        double floor_ = widen(sample_float(r, c.floor_, (c.drawn & 4u) != 0u));
+        int count_tunnels = 1;
+        if (next_int_bound(r, 4) == 0) {
+            double multiplier = widen(sample_float(r, c.room, (c.drawn & 8u) != 0u));
+            float thickness = 1.0 + next_float(r) * 6.0;
+            double radius = 1.5lf + widen(table_sin(HALF_PI32) * thickness);
+            dvec3 at = dvec3(x + 1.0lf, y, z);
+            ivec4 box_ = touched(at, radius);
+            for (int cx = box_.x; cx <= box_.z; cx++)
+                for (int cz = box_.y; cz <= box_.w; cz++)
+                    if (in_reach(chunk_middle(cx, cz), at, radius))
+                        emit(chunk_index(cx, cz), at, radius, radius * multiplier, floor_, -1);
+            count_tunnels += next_int_bound(r, 4);
+        }
+        for (int i = 0; i < count_tunnels; i++) {
+            Tunnel t;
+            t.x = x; t.y = y; t.z = z;
+            t.horizontal = horizontal; t.vertical = vertical; t.floor_ = floor_; t.scale = widen(c.start_vertical);
+            t.yaw = next_float(r) * TAU32;
+            t.pitch = (next_float(r) - 0.5) * 0.25;
+            t.thickness = trapezoid(r, c.thickness);
+            if (c.weird && next_int_bound(r, 10) == 0) {
+                float a = next_float(r);
+                float b = next_float(r);
+                t.thickness *= a * b * 3.0 + 1.0;
+            }
+            t.start = 0;
+            t.end = 112 - next_int_bound(r, 28);
+            t.seed = uint64_t(next_long(r));
+            t.parent = -1;
+            t.canyon = -1;
+            t.origin = numbered(origin);
+            add(t);
+        }
+    }
+}
+void canyon(inout Legacy r, Canyon c, ivec2 origin) {
+    Tunnel t;
+    t.x = double(origin.x * 16 + next_int_bound(r, 16));
+    t.y = double(next_between(r, c.y.x, c.y.y));
+    t.z = double(origin.y * 16 + next_int_bound(r, 16));
+    t.yaw = next_float(r) * TAU32;
+    t.pitch = uniform_float(r, c.rotation);
+    t.vertical = widen(c.y_scale);
+    t.thickness = trapezoid(r, c.thickness);
+    t.start = 0;
+    t.end = to_i32(112.0 * uniform_float(r, c.distance_));
+    Legacy local = legacy(uint64_t(next_long(r)));
+    uint row = atomicAdd(canyon_count, 1u);
+    if (row >= MAX_CANYONS) {
+        atomicOr(overflow, 4u);
+        return;
+    }
+    float factor = 1.0;
+    for (uint i = 0u; i < NOISE_HEIGHT; i++) {
+        if (i == 0u || next_int_bound(local, c.smoothness) == 0) {
+            float a = next_float(local);
+            float b = next_float(local);
+            factor = 1.0 + a * b;
+        }
+        widths[row * 384u + i] = factor * factor;
+    }
+    t.seed = local.state;  // not a seed: the generator as it stands
+    t.horizontal = 0.0lf; t.floor_ = 0.0lf; t.scale = 1.0lf;
+    t.parent = -1;
+    t.canyon = int(row);
+    t.origin = numbered(origin);
+    add(t);
+}
+void main() {
+    uint at = gl_GlobalInvocationID.x + first, wide = uint(chunks_nz + 16);
+    if (at >= uint(chunks_nx + 16) * wide) return;
+    ivec2 origin = ivec2(chunk_x - 8 + int(at / wide), chunk_z - 8 + int(at % wide));
+    for (int i = 0; i < int(CAVES + CANYONS); i++) {
+        int64_t seed = world_seed + int64_t(i);
+        Legacy r = legacy(uint64_t(seed));
+        int64_t mx = next_long(r);
+        int64_t mz = next_long(r);
+        r = legacy(uint64_t((int64_t(origin.x) * mx) ^ (int64_t(origin.y) * mz) ^ seed));
+        float chance = next_float(r);
+        bool is_cave = i < int(CAVES);
+        if (!less_equal(chance, number(is_cave ? uint(i) * 16u : 32u))) continue;
+        if (is_cave) cave(r, cave_numbers(uint(i) * 16u), origin);
+        else canyon(r, canyon_numbers(), origin);
+    }
+}

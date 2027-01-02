@@ -1,0 +1,76 @@
+// NoiseBasedAquifer: each 16x12x16 grid cell's point and the fluid there. A chunk needs its own column of
+// cells and the ones around it, so the region has one more column on every side.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 64) in;
+// Generated.
+float exclusion_a(const ivec3 p) { return keep(p); }
+float exclusion_b(const ivec3 p) { return keep(p); }
+float floodedness(const ivec3 p) { return keep(p); }
+float spread(const ivec3 p) { return keep(p); }
+float lava(const ivec3 p) { return keep(p); }
+
+const ivec2 OFFSETS[13] = ivec2[](ivec2(0, 0), ivec2(-2, -1), ivec2(-1, -1), ivec2(0, -1), ivec2(1, -1), ivec2(-3, 0),
+    ivec2(-2, 0), ivec2(-1, 0), ivec2(1, 0), ivec2(-2, 1), ivec2(-1, 1), ivec2(0, 1), ivec2(1, 1));
+const int WAY_BELOW = -32512;
+uint status(int level, bool lava) { return uint(level + 32768) | uint(lava) << 16; }
+
+uint fluid(ivec3 p) {
+    // The global fluid at p: lava under -54, else water to sea level.
+    bool deep = p.y < -54;
+    uint global = deep ? status(-54, true) : status(SEA_LEVEL, false);
+    int low = 0x7fffffff;
+    bool center_fluid = false;
+    for (int i = 0; i < 13; i++) {
+        ivec2 at = p.xz + OFFSETS[i] * 16;
+        int level = surface[quart_column((at.x >> 2) - chunk_x * 4, (at.y >> 2) - chunk_z * 4)];
+        int adjusted = level + 8;
+        if (i == 0 && p.y - 12 > adjusted) return global;
+        bool above = p.y + 12 > adjusted;
+        if ((above || i == 0) && adjusted < SEA_LEVEL) {  // not air at `adjusted`
+            if (i == 0) center_fluid = true;
+            if (above) return adjusted < -54 ? status(-54, true) : status(SEA_LEVEL, false);
+        }
+        low = min(low, level);
+    }
+    int level = WAY_BELOW;
+    double dry = -1.0lf, flooded = -1.0lf;
+    if (!(less(0.0, exclusion_a(p)) && less(0.0, exclusion_b(p)))) {
+        double factor = 0.0lf;
+        if (center_fluid) {
+            double alpha = double(low + 8 - p.y) / 64.0lf;
+            factor = alpha < 0.0lf ? 1.0lf : alpha > 1.0lf ? 0.0lf : 1.0lf + alpha * -1.0lf;
+        }
+        double value = clamp(widen(floodedness(p)), -1.0lf, 1.0lf);
+        double alpha = (factor - 1.0lf) / -1.0lf;
+        double threshold_flooded = F64_M0_3 + alpha * (F64_0_8 - F64_M0_3);
+        double threshold_dry = F64_M0_8 + alpha * (F64_0_4 - F64_M0_8);
+        dry = value - threshold_dry;
+        flooded = value - threshold_flooded;
+    }
+    if (flooded > 0.0lf) {
+        level = deep ? -54 : SEA_LEVEL;
+    } else if (dry > 0.0lf) {
+        ivec3 q = ivec3(p.x >> 4, floor_div(p.y, 40), p.z >> 4);
+        double wide = widen(spread(q) * 10.0);
+        level = min(low, q.y * 40 + 20 + floor_i32(wide / 3.0lf) * 3);
+    }
+    bool is_lava = deep;
+    if (level <= -10 && level != WAY_BELOW && !deep)
+        is_lava = widen(absolute(lava(ivec3(p.x >> 6, floor_div(p.y, 40), p.z >> 6)))) > F64_0_3;
+    return status(level, is_lava);
+}
+void main() {
+    uint at = gl_GlobalInvocationID.x + first;
+    uint wide = uint(chunks_nz + 2);
+    if (at >= CELL_LEVELS * wide * uint(chunks_nx + 2)) return;
+    uint column = at / CELL_LEVELS;
+    ivec3 cell = ivec3(chunk_x - 1 + int(column / wide), int(at % CELL_LEVELS) + CELL_LOW, chunk_z - 1 + int(column % wide));
+    Xoroshiro r = random_at(aquifer_random, cell);
+    uint x = next_int_bound(r, 10u);
+    uint y = next_int_bound(r, 9u);
+    uint z = next_int_bound(r, 10u);
+    uint fluid_there = fluid(cell * ivec3(16, 12, 16) + ivec3(x, y, z));
+    cells[at] = x | y << 4 | z << 8 | fluid_there << 12;
+}

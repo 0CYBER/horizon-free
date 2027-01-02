@@ -1,0 +1,248 @@
+// Density, aquifer and ore veins of every block. One workgroup is 4x8x4 blocks: a density cell of the Overworld,
+// or a quarter of two of the End's across.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "code.glsl"
+layout(local_size_x = 4, local_size_y = 8, local_size_z = 4) in;
+// The cell's 16 columns' bottom value and slope along Y, worked out once and shared.
+// (twice over, as the End's cells are half as high as a workgroup)
+shared float bottoms[LATTICES * 32u], slopes[LATTICES * 32u];
+shared uint bytes[32];
+uint column;
+float interpolate(const uint index) {
+    uint up = gl_LocalInvocationID.y, k = (up / uint(CELL_Y)) * LATTICES * 16u + index * 16u + column;
+    return bottoms[k] + slopes[k] * float(up % uint(CELL_Y));
+}
+uint chunk;
+const float F0_4 = uintBitsToFloat(0x3ecccccdu), F0_8 = uintBitsToFloat(0x3f4ccccdu);
+
+// fast_inverse_sqrt, on f64.
+double inverse_root(double v) {
+    double half_ = 0.5lf * v;
+    double guess = packDouble2x32(unpackUint2x32(6910469410427058090UL - (packUint2x32(unpackDouble2x32(v)) >> 1)));
+    return guess * (1.5lf - half_ * guess * guess);
+}
+float beard_factor(int dx, int dy, int dz, int kernel_y) {
+    float vertical = float(dy) + 0.5;
+    float squared = float(dx) * float(dx) + vertical * vertical + float(dz) * float(dz);
+    float factor = negate(vertical) * float(inverse_root(widen(squared * 0.5))) * 0.5;
+    return factor * beard_kernel[((dz + 12) * 24 + dx + 12) * 24 + kernel_y + 12];
+}
+// Beardifier: the terrain's shape around structures, summed piece by piece in the CPU's order.
+float beard(const ivec3 p) {
+    Beard b = beards[chunk];
+    float sum = 0.0;
+    if (b.any == 0u || any(lessThan(p, b.low)) || any(greaterThan(p, b.high))) return sum;
+    for (uint i = b.first; i < b.first + b.pieces; i++) {
+        Piece piece = pieces[i];
+        ivec3 d = max(ivec3(0), max(piece.low - p, p - piece.high));
+        int ground = piece.low.y + piece.ground, dy = p.y - ground;
+        if (piece.kind == 1u) {
+            float up = float(dy) * 0.5;
+            float squared = float(d.x) * float(d.x) + up * up + float(d.z) * float(d.z);
+            if (squared < 36.0) sum += 1.0 - divide(float(sqrt(widen(squared))), 6.0);
+        } else if (piece.kind == 4u) {
+            vec3 h = vec3(d) * 0.5;
+            float squared = h.x * h.x + h.y * h.y + h.z * h.z;
+            if (squared < 36.0) sum += (1.0 - divide(float(sqrt(widen(squared))), 6.0)) * F0_8;
+        } else if (piece.kind != 0u) {
+            int kernel_y = piece.kind == 2u ? dy : max(0, max(ground - p.y, p.y - piece.high.y));
+            if (d.x < 12 && d.z < 12 && kernel_y >= -12 && kernel_y < 12)
+                sum += beard_factor(d.x, dy, d.z, kernel_y) * F0_8;
+        }
+    }
+    for (uint i = b.first + b.pieces; i < b.first + b.pieces + b.junctions; i++) {
+        ivec3 d = p - pieces[i].low;
+        if (all(greaterThanEqual(d, ivec3(-12))) && all(lessThan(d, ivec3(12))))
+            sum += beard_factor(d.x, d.y, d.z, d.y) * F0_4;
+    }
+    return sum;
+}
+uvec3 near_at;  // the block's places in each layer's stretch of `near_axes`
+uint near_row(const uint k) { return k; }  // generated
+float stack_near(const uint first_, const uint count) {
+    uint span = uint(chunks_nx + chunks_nz) * 16u + 384u;
+    float value = 0.0;
+    for (uint k = first_; k < first_ + count; k++) {
+        Row row = rows[near_row(k)];
+        value += row.amplitude * perlin(row.table * 256u, near_axes[k * span + near_at.x], near_axes[k * span + near_at.y], near_axes[k * span + near_at.z]);
+    }
+    return value;
+}
+float keep_blocks(const ivec3 p) { return keep(p) + interpolate(0u) + stack_near(0u, 0u) + beard(p); }
+// Generated.
+float final_density(const ivec3 p) { return keep_blocks(p); }
+float vein_density_0(const ivec3 p) { return keep_blocks(p); }
+float vein_density_1(const ivec3 p) { return keep_blocks(p); }
+float vein_richness(const ivec3 p) { return keep_blocks(p); }
+float vein_gap(const ivec3 p) { return keep_blocks(p); }
+float barrier(const ivec3 p) { return keep_blocks(p); }
+
+// An ore vein's block at p: 1 ore, 2 raw ore, 3 filler, or 0.
+uint vein_part(ivec3 p, float density, float raw_chance) {
+    if (!less(0.0, density)) return 0u;
+    Xoroshiro r = random_at(ore_random, p);
+    if (less(density, next_float(r))) return 0u;
+    if (less(next_float(r), vein_richness(p)) && less(vein_gap(p), 0.0)) return less(next_float(r), raw_chance) ? 2u : 1u;
+    return 3u;
+}
+uint vein(ivec3 p) {
+    uint part = vein_part(p, vein_density_0(p), VEIN_CHANCE_0);
+    if (part != 0u) return part;
+    part = vein_part(p, vein_density_1(p), VEIN_CHANCE_1);
+    return part == 0u ? 0u : part + 3u;
+}
+
+uint fluid_at(uint status_, int y) { return y < int(status_ & 0xffffu) - 32768 ? 2u + (status_ >> 16) : 1u; }
+uint global_at(int y) { return y < -54 ? IS_LAVA : y < SEA_LEVEL ? FLUID : IS_AIR; }
+
+bool barrier_known;
+float barrier_value;
+double pressure(ivec3 p, uint a, uint b) {
+    uint sa = fluid_at(a, p.y), sb = fluid_at(b, p.y);
+    if ((sa == IS_LAVA && sb == IS_WATER) || (sa == IS_WATER && sb == IS_LAVA)) return 2.0lf;
+    int la = int(a & 0xffffu) - 32768, lb = int(b & 0xffffu) - 32768;
+    int gap = abs(la - lb);
+    if (gap == 0) return 0.0lf;
+    double middle = 0.5lf * double(la + lb);
+    double dy = double(p.y) + 0.5lf - middle;
+    double edge = double(gap) * 0.5lf - abs(dy);
+    double q;
+    if (dy > 0.0lf) q = edge > 0.0lf ? edge / 1.5lf : edge / 2.5lf;
+    else {
+        double n = 3.0lf + edge;
+        q = n > 0.0lf ? n / 3.0lf : n / 10.0lf;
+    }
+    double wall = 0.0lf;
+    if (!(q < -2.0lf || q > 2.0lf)) {
+        if (!barrier_known) {
+            barrier_known = true;
+            barrier_value = barrier(p);
+        }
+        wall = widen(barrier_value);
+    }
+    return 2.0lf * (wall + q);
+}
+double similarity(int gap) { return 1.0lf - double(gap) / 25.0lf; }
+// density + similarity(gap) * similarity(other) * pressure(p, a, b) > 0. In f32 where that can't change the answer:
+// the levels, their middle and the edge are halves and exact, every other step is off by a few 1e-7 of its value.
+bool walled(ivec3 p, float density, int gap, int other, uint a, uint b) {
+    uint sa = fluid_at(a, p.y), sb = fluid_at(b, p.y);
+    int la = int(a & 0xffffu) - 32768, lb = int(b & 0xffffu) - 32768;
+    float push = 0.0;
+    bool close = false;
+    if ((sa == IS_LAVA && sb == IS_WATER) || (sa == IS_WATER && sb == IS_LAVA)) push = 2.0;
+    else if (la != lb) {
+        float dy = float(p.y) + 0.5 - 0.5 * float(la + lb);
+        float edge = float(abs(la - lb)) * 0.5 - absolute(dy);
+        float n = 3.0 + edge;
+        float q = dy > 0.0 ? (edge > 0.0 ? edge / 1.5 : edge / 2.5) : (n > 0.0 ? n / 3.0 : n / 10.0);
+        close = absolute(absolute(q) - 2.0) < 0.001;
+        if (!close && absolute(q) < 2.0) {
+            if (!barrier_known) {
+                barrier_known = true;
+                barrier_value = barrier(p);
+            }
+            q += barrier_value;
+        }
+        push = 2.0 * q;
+    }
+    float value = density + (1.0 - float(gap) / 25.0) * (1.0 - float(other) / 25.0) * push;
+    if (!close && absolute(value) > 0.0001 * (1.0 + absolute(push))) return value > 0.0;
+    return widen(density) + similarity(gap) * similarity(other) * pressure(p, a, b) > 0.0lf;
+}
+
+// compute_substance for a density at or below zero.
+uint substance(ivec3 p, float density) {
+    if (p.y > info[chunk * 2u]) return global_at(p.y);
+    if (!AQUIFERS) return global_at(p.y);
+    if (p.y < -54) return IS_LAVA;
+    ivec3 grid = ivec3((p.x - 5) >> 4, floor_div(p.y + 1, 12), (p.z - 5) >> 4);
+    uint near[4] = uint[](~0u, ~0u, ~0u, ~0u), found[4];
+    uint wide = uint(chunks_nz + 2);
+    uint slot = 0u;
+    for (int dx = 0; dx <= 1; dx++) {
+        for (int k = 0; k < 6; k++, slot++) {
+            ivec3 cell = grid + ivec3(dx, k / 2 - 1, k & 1);
+            uint c = cells[(uint(cell.x - chunk_x + 1) * wide + uint(cell.z - chunk_z + 1)) * CELL_LEVELS + uint(cell.y - CELL_LOW)];
+            ivec3 d = cell * ivec3(16, 12, 16) + ivec3(c & 15u, c >> 4 & 15u, c >> 8 & 15u) - p;
+            // Nearest first; of two as near, the later slot.
+            uint key = uint(d.x * d.x + d.y * d.y + d.z * d.z) << 4 | (15u - slot);
+            uint value = c >> 12;
+            for (uint i = 0u; i < 4u; i++) {
+                if (key < near[i]) {
+                    uint k2 = near[i], v2 = found[i];
+                    near[i] = key;
+                    found[i] = value;
+                    key = k2;
+                    value = v2;
+                }
+            }
+        }
+    }
+    int d0 = int(near[0] >> 4), d1 = int(near[1] >> 4), d2 = int(near[2] >> 4), d3 = int(near[3] >> 4);
+    uint a = found[0], b = found[1], c = found[2];
+    uint there = fluid_at(a, p.y);
+    int gap = d1 - d0;
+    bool update;
+    if (gap >= 25) {
+        update = gap <= 44 && a != b;
+    } else if (there == IS_WATER && p.y - 1 < -54) {
+        update = true;
+    } else {
+        barrier_known = false;
+        if (a != b && walled(p, density, gap, 0, a, b)) return SOLID;
+        int gap02 = d2 - d0, gap12 = d2 - d1;
+        if (a != c && gap02 < 25 && walled(p, density, gap, gap02, a, c)) return SOLID;
+        if (b != c && gap12 < 25 && walled(p, density, gap, gap12, b, c)) return SOLID;
+        update = a != b || (gap12 <= 44 && b != c) || (gap02 <= 44 && a != c) || (gap02 <= 44 && d3 - d0 <= 44 && a != found[3]);
+    }
+    return there != IS_AIR && update ? there + 2u : there;
+}
+
+void main() {
+    uint high = NOISE_HEIGHT / 8u, id = gl_WorkGroupID.x;
+    uvec3 at = uvec3(id / (4u * high), id % high, id / high % 4u);  // its place in the chunk, in workgroups
+    chunk = gl_WorkGroupID.y + first;
+    if (chunk >= uint(chunks_nx * chunks_nz)) return;
+    uvec3 i = gl_LocalInvocationID;
+    uvec2 group_xz = at.xz + uvec2(chunk / uint(chunks_nz), chunk % uint(chunks_nz)) * 4u;
+    // InterpolatedSampler::fill_whole_cells: X, then Z, then a slope along Y. A workgroup is within one cell
+    // across, `wide / 4` of them a side.
+    uint wide = uint(CELL_XZ), up = uint(CELL_Y), layers = 8u / up > 0u ? 8u / up : 1u;
+    uvec2 cell_xz = group_xz * 4u / wide, inside = group_xz * 4u % wide;
+    uint corner_0 = (cell_xz.x * size.z + cell_xz.y) * size.y + at.y * 8u / up;
+    uint z = size.y, x = size.y * size.z;
+    float step_xz = 1.0 / float(CELL_XZ), step_y = 1.0 / float(CELL_Y);
+    for (uint k = gl_LocalInvocationIndex; k < layers * LATTICES * 16u; k += 128u) {
+        uint layer = k / (LATTICES * 16u), j = k % (LATTICES * 16u);
+        uint o = j / 16u * size.x * size.y * size.z + corner_0 + layer;
+        float ax = float(inside.x + j / 4u % 4u) * step_xz, az = float(inside.y + j % 4u) * step_xz, bx = 1.0 - ax, bz = 1.0 - az;
+        float bottom = bz * (bx * lattice[o] + ax * lattice[o + x]) + az * (bx * lattice[o + z] + ax * lattice[o + z + x]);
+        o++;
+        float top = bz * (bx * lattice[o] + ax * lattice[o + x]) + az * (bx * lattice[o + z] + ax * lattice[o + z + x]);
+        bottoms[k] = bottom;
+        slopes[k] = (top - bottom) * step_y;
+    }
+    if (gl_LocalInvocationIndex < 32u) bytes[gl_LocalInvocationIndex] = 0u;
+    barrier();
+    column = i.x * 4u + i.z;
+    uvec3 block = at * uvec3(4, 8, 4) + i;
+    ivec3 p = ivec3((chunk_x * 4 + int(group_xz.x)) * 4 + int(i.x), int(block.y) + MIN_Y, (chunk_z * 4 + int(group_xz.y)) * 4 + int(i.z));
+    near_at = uvec3(p.x - chunk_x * 16, chunks_nx * 16 + int(block.y), chunks_nx * 16 + 384 + p.z - chunk_z * 16);
+    float density = final_density(p);
+    uint carved = 0u, there = SOLID, ore = 0u;
+    bool in_mask = (mask[chunk * 3072u + (block.x * 16u + block.z) * 12u + (block.y >> 5)] >> (block.y & 31u) & 1u) != 0u;
+    if (!less(0.0, density)) there = p.y > max(info[chunk * 2u], SEA_LEVEL) ? IS_AIR : substance(p, density);
+    if (in_mask) carved = substance(p, 0.0);
+    if (there == SOLID && p.y < VEIN_TOP) ore = vein(p);
+    uint byte = there + 6u * carved + 36u * ore;
+    atomicOr(bytes[column * 2u + (i.y >> 2)], byte << ((i.y & 3u) * 8u));
+    barrier();
+    if (gl_LocalInvocationIndex < 32u) {
+        uint c = gl_LocalInvocationIndex >> 1;
+        uint base = chunk * 24576u + ((at.x * 4u + c / 4u) * 16u + at.z * 4u + c % 4u) * 96u + at.y * 2u;
+        codes[base + (gl_LocalInvocationIndex & 1u)] = bytes[gl_LocalInvocationIndex];
+    }
+}

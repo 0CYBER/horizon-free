@@ -1,0 +1,25 @@
+// The axis pass: every table row at every X, Z and Y coordinate of every volume.
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "density.glsl"
+layout(local_size_x = 64) in;
+void main() {
+    uint at = gl_GlobalInvocationID.x, i = gl_WorkGroupID.y;
+    uint xs = volumes * size.x, zs = volumes * size.z, ys = volumes * size.y;
+    if (at >= xs + zs + ys) return;
+    Row row = rows[i];
+    Entry entry;
+    if (at < xs) {
+        int x = origins[at / size.x].x + int(at % size.x) * cell.x;
+        entry = coordinate(double(x) * row.scale_xz, row.offset_x, 0.0lf);
+    } else if (at < xs + zs) {
+        uint k = at - xs;
+        int z = origins[k / size.z].z + int(k % size.z) * cell.z;
+        entry = coordinate(double(z) * row.scale_xz, row.offset_z, 0.0lf);
+    } else {
+        uint k = at - xs - zs;
+        int y = origins[k / size.y].y + int(k % size.y) * cell.y;
+        entry = coordinate(double(y) * row.scale_y, row.offset_y, row.fudge);
+    }
+    axes[at * table_rows + i] = entry;
+}
