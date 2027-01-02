@@ -1,0 +1,1 @@
+horizon-client game::potions::arrow_kill_effect_tests::a_spectral_arrow_makes_the_body_of_its_kill_glow lib daily resources

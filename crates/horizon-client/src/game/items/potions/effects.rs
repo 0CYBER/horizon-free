@@ -240,7 +240,9 @@ impl Game<'_> {
     /// at the stack's duration scale (a tipped arrow's default is an eighth);
     /// a mob's arrow without such an item (a stray's) carries its own effect.
     /// Instant effects act at once: harming hurts and healing heals, the
-    /// other way round for the undead.
+    /// other way round for the undead. `AbstractArrow.onHitEntity` asks no
+    /// `isAlive`: a target this arrow killed takes them too, for its body's
+    /// removal (`LivingEntity.triggerOnDeathMobEffects`).
     pub(super) fn arrow_post_hurt_effects(&mut self, p: &Projectile, who: Who) {
         let from_item = p.arrow.as_ref().map(|a| &a.pickup_item);
         let mut effects: Vec<EffectInstance> = match from_item {
@@ -286,7 +288,18 @@ impl Game<'_> {
                 }
             }
             Who::Mob(id) => {
-                let Some(i) = self.mobs.iter().position(|m| m.id == id && m.alive()) else {
+                // `LivingEntity.die` ran inside the hurt: the loot and the kill's
+                // advancements do not see this arrow's effects on the body.
+                if let Some(dying) = self
+                    .mobs
+                    .iter()
+                    .find(|m| m.id == id && !m.alive() && !m.removed)
+                    .cloned()
+                    && self.died.insert(id)
+                {
+                    self.mob_died(&dying);
+                }
+                let Some(i) = self.mobs.iter().position(|m| m.id == id && !m.removed) else {
                     return;
                 };
                 let inverted = self
