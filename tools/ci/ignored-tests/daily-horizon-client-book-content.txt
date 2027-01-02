@@ -1,0 +1,1 @@
+horizon-client game::books::lectern_signal_tests::a_book_without_its_content_opens_no_screen lib daily resources

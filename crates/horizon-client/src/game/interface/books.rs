@@ -301,7 +301,7 @@ impl Game<'_> {
             stack
         };
         if self.lan_acting.is_some() {
-            if written {
+            if written && stack.data().is_some_and(|d| d.written.is_some()) {
                 let hand = i32::from(self.hand == Hand::Off);
                 self.guest_packets
                     .push(C::OpenBook(play::OpenBook { hand }));
@@ -453,14 +453,16 @@ impl Game<'_> {
         }
     }
     /// The screen a book in hand opens: `BookEditScreen` for a book and
-    /// quill, `BookViewScreen` for a written book.
+    /// quill, `BookViewScreen` for a written book, each only with its content
+    /// component: a written book has none by default.
     fn book_screen(&self, stack: &ItemStack) -> Option<BookScreen> {
         Some(match &*stack.item {
             "minecraft:writable_book" => {
-                let mut pages = stack
-                    .data()
-                    .map(|d| d.writable_pages.clone())
-                    .unwrap_or_default();
+                let data = stack.data();
+                if data.is_some_and(|d| d.other("!minecraft:writable_book_content").is_some()) {
+                    return None;
+                }
+                let mut pages = data.map(|d| d.writable_pages.clone()).unwrap_or_default();
                 if pages.is_empty() {
                     pages.push(String::new());
                 }
@@ -476,7 +478,7 @@ impl Game<'_> {
                     page_edit,
                 }
             }
-            "minecraft:written_book" => BookScreen::View {
+            "minecraft:written_book" if stack.data()?.written.is_some() => BookScreen::View {
                 pages: view_pages(stack.data()),
                 page: 0,
                 lectern: None,
@@ -2263,7 +2265,7 @@ mod lectern_signal_tests {
         item_data::WrittenBook,
         items::ItemStack,
     };
-    use horizon_core::position::BlockPos;
+    use horizon_core::{nbt::Tag, position::BlockPos};
     use horizon_world::level::LevelAccess;
     use horizon_world::registry::BlockStateId;
 
@@ -2379,6 +2381,26 @@ mod lectern_signal_tests {
             "page 0"
         );
         assert_eq!(signal(&mut game, true, Some(written), 1), 15, "last page");
+    }
+
+    /// `Player.openItemGui` asks for the content component; only the book and
+    /// quill has one by default.
+    #[test]
+    #[ignore = "daily"]
+    fn a_book_without_its_content_opens_no_screen() {
+        let mut resources = None;
+        let game = server_game(&mut resources);
+        let mut written = ItemStack::new("minecraft:written_book", 1);
+        assert!(game.book_screen(&written).is_none());
+        written.data_mut().written = Some(WrittenBook::default());
+        assert!(game.book_screen(&written).is_some());
+        let mut writable = ItemStack::new("minecraft:writable_book", 1);
+        assert!(game.book_screen(&writable).is_some());
+        writable.data_mut().set_other(
+            "!minecraft:writable_book_content",
+            Some(Tag::compound(Vec::<(&str, Tag)>::new())),
+        );
+        assert!(game.book_screen(&writable).is_none());
     }
 }
 impl BookScreen {
