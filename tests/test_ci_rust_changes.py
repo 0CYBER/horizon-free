@@ -102,10 +102,33 @@ class RustChangesTests(unittest.TestCase):
         self.assertTrue(needs_rust(["tools/ci/install_rust.sh"]))
         self.assertEqual(selections([("M", "tools/ci/install_rust.sh")])["rust_required"], True)
 
+    def test_required_rust_jobs_follow_the_ci_helpers_they_execute(self):
+        # These helpers are direct inputs to required jobs, even though they are Python tooling files.
+        for path in ["tools/ci/cargo_jobs.py", "tools/ci/check_warnings.py", "tools/ci/format_scan.py",
+                     "tools/ci/network_guard.py", "tools/ci/platform_cache.py", "tools/ci/prune_test_build.py",
+                     "tools/ci/run_test_binaries.py", "tools/ci/source_mtimes.py"]:
+            with self.subTest(path=path):
+                self.assertTrue(needs_rust([path]))
+                self.assertTrue(selections([("M", path)])["rust_required"])
+
+        # platform_cache.py is also a direct input to the Android workflow, and source_mtimes.py is its imported helper.
+        for path in ["tools/ci/platform_cache.py", "tools/ci/source_mtimes.py"]:
+            with self.subTest(path=path):
+                self.assertTrue(needs_android([path]))
+
+        # build_folder.sh runs source_mtimes.py in these jobs, so its Python helper must preserve each job's selector.
+        for path in ["tools/ci/build_folder.sh", "tools/ci/source_mtimes.py"]:
+            with self.subTest(path=path):
+                self.assertTrue(needs_launcher([path]))
+                self.assertTrue(needs_sdk([path]))
+                self.assertTrue(needs_mod_api([path]))
+                self.assertTrue(needs_extension_pair([path]))
+
     def test_staged_sdk_follows_game_sources_generator_inputs_and_toolchain(self):
         for path in ("crates/horizon-client-render/src/gfx/pack_post/terrain.rs", "crates/horizon-core/Cargo.toml",
                      "crates/horizon-mod-api-gen/internals.txt", "crates/horizon-mod-vocab/changes/hook.toml",
-                     "tools/prebuilt_game.py", "tools/sdk_api_source.py", "tools/ci/rust-version", "Cargo.toml", UNKNOWN_CHANGE):
+                     "tools/layering/mod_vocab_state.json", "tools/prebuilt_game.py", "tools/sdk_api_source.py",
+                     "tools/ci/rust-version", "Cargo.toml", UNKNOWN_CHANGE):
             self.assertTrue(needs_sdk([path]), path)
         self.assertFalse(needs_sdk(["docs/ci-runners.md", "crates/horizon-core/README.md", "launcher/src/lib.rs",
                                     "launcher/Cargo.toml", "tools/lab.py", "tests/test_prebuilt_game.py"]))

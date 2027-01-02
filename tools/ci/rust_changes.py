@@ -18,9 +18,13 @@ from tools import release_train  # noqa: E402
 # The root workspace's manifest and toolchain files: the launcher's path crates inherit from them.
 ROOT_RUST = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml", ".clippy.toml",
              "rust-toolchain"}
+# Shared build-folder inputs used by the launcher, staged SDK and mod API jobs through build_folder.sh.
+BUILD_FOLDER_INPUTS = {"tools/ci/build_folder.sh", "tools/ci/source_mtimes.py"}
+# platform_cache.py imports source_mtimes.py and both are run by the native-clippy and Android jobs.
+PLATFORM_CACHE_INPUTS = {"tools/ci/platform_cache.py", "tools/ci/source_mtimes.py"}
 # The check itself: a change to it runs it. install_rust.sh sets the job up (needs_rust already counts it: tools/ shell).
 LAUNCHER_CHECK = {".github/workflows/ci.yml", "tools/ci/rust_changes.py", "tools/release_train.py",
-                  "tools/ci/install_rust.sh"}
+                  "tools/ci/install_rust.sh", *BUILD_FOLDER_INPUTS}
 # Cargo reads the parent configuration and the launcher's local mimalloc patch.
 LAUNCHER_CHECK_PREFIXES = (*release_train.LAUNCHER_PATHS, ".cargo/", "third_party/libmimalloc-sys/")
 # Verification builds integration tests and reads their fixtures.
@@ -28,9 +32,14 @@ LAUNCHER_CHECK_IGNORED = ("launcher/docs/",)
 
 
 # The Python under tools/ and tests/: verify's Python steps and the parity jobs run it, and no Rust build or test reads
-# it (Rust does read tools/ci/*.sh, so those still count). This script and the
-# module it imports decide whether Rust runs at all, so a change to them runs it.
-RUST_DECIDES = {"tools/ci/rust_changes.py", "tools/ci/scope_history.py", "tools/release_train.py"}
+# it (Rust does read tools/ci/*.sh, so those still count). These are exceptions: this script and the
+# module it imports decide whether Rust runs at all, and the required Rust jobs execute the CI helpers below directly.
+CI_RUST_HELPERS = {
+    "tools/ci/cargo_jobs.py", "tools/ci/check_warnings.py", "tools/ci/format_scan.py", "tools/ci/network_guard.py",
+    "tools/ci/platform_cache.py", "tools/ci/prune_test_build.py", "tools/ci/run_test_binaries.py",
+    "tools/ci/source_mtimes.py",
+}
+RUST_DECIDES = {"tools/ci/rust_changes.py", "tools/ci/scope_history.py", "tools/release_train.py", *CI_RUST_HELPERS}
 
 
 # Files needs_rust's rules would skip that Rust compiles in (include_str!, include_bytes!, include!), each with the
@@ -138,7 +147,7 @@ def needs_windows_wasm_cache(paths):
 EXTENSION_PAIR_PREFIXES = ("crates/horizon-mod-", "crates/cargo-horizon-mod/", "crates/horizon-guest-stack/", ".cargo/")
 EXTENSION_PAIR_FILES = {".github/workflows/ci.yml", "tools/ci/rust_changes.py", "tools/ci/extension_pair.sh",
                         "tools/ci/rust-version", "crates/horizon-core/src/nbt.rs",
-                        "crates/horizon-client-core/src/block_entity_types.rs", *ROOT_RUST}
+                        "crates/horizon-client-core/src/block_entity_types.rs", *ROOT_RUST, *BUILD_FOLDER_INPUTS}
 
 
 def needs_extension_pair(paths):
@@ -148,7 +157,7 @@ def needs_extension_pair(paths):
 
 
 ANDROID_CHECK = {".github/workflows/android-arm64.yml", ".github/workflows/ci.yml",
-                 "tools/ci/rust_changes.py", "tools/ci/rust-version"}
+                 "tools/ci/rust_changes.py", "tools/ci/rust-version", *PLATFORM_CACHE_INPUTS}
 ANDROID_CHECK_PREFIXES = ("crates/horizon-threads/", "crates/horizon-system/", "crates/horizon-client-input/",
                           "crates/horizon-client-render/", "crates/horizon-client/", "crates/horizon-client-lib/",
                           "crates/horizon-client-debug/", "crates/horizon-client-services/", ".cargo/", "third_party/")
@@ -194,6 +203,7 @@ MOD_API_FILES = {"crates/horizon-client/src/game.rs", "crates/horizon-client/src
                  "tools/ci/mod_api_baseline.py", "tools/ci/api_lifecycle.py", "tools/ci/api-lifecycle.json",
                  "tools/ci/pr_mod_compat.py", "tools/ci/mod_catalog.py", "crates/horizon-stage/examples/catalog_fit.rs",
                  "tools/ci/surface.toml", "tools/layering/mod_vocab_state.json", "crates/horizon-core/src/nbt.rs",
+                 *BUILD_FOLDER_INPUTS,
                  # The toolchain the generator parses with and the layouts are compiled by.
                  "rust-toolchain", "rust-toolchain.toml", ".cargo/config.toml"}
 # The lower-crate internals a native mod may declare, one path per line (internals.json lists them): a file that
@@ -310,8 +320,8 @@ def needs_sdk(paths):
     """The staged client libraries, their generator inputs and the compiler they ship with."""
     inputs = {"Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo/config.toml",
               "tools/ci/rust-version", "tools/prebuilt_game.py", "tools/sdk_api_source.py",
-              "tools/ci/install_rust.sh", "tools/ci/build_folder.sh", "tools/ci/rust_changes.py",
-              ".github/workflows/ci.yml"}
+              "tools/ci/install_rust.sh", *BUILD_FOLDER_INPUTS, "tools/ci/rust_changes.py",
+              "tools/layering/mod_vocab_state.json", ".github/workflows/ci.yml"}
     # Crates and patched dependencies also compile shaders, data and other non-Rust files.
     return any(path in inputs for path in paths) or needs_rust_alone(
         path for path in with_embedders(paths)
