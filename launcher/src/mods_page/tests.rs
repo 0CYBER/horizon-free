@@ -1,5 +1,6 @@
 use super::install::{
-    current_offers, go_back_question, goes_forward, install_asking, pack_install_notice,
+    current_offers, go_back_question, goes_forward, install_asking, offer_after,
+    pack_install_notice,
 };
 use super::view::world_picker_folder;
 use super::*;
@@ -150,6 +151,16 @@ fn an_open_launcher_looks_for_updates_again_once_the_last_check_is_old(
     });
 }
 
+#[test]
+fn an_offer_stays_while_its_site_cannot_be_asked() {
+    let shown = || Some(offer("1.1.0", false));
+    let failed = || Err("offline".to_string());
+    assert_eq!(offer_after(SourceId::Modrinth, failed(), shown()), shown());
+    assert_eq!(offer_after(SourceId::Modrinth, Ok(None), shown()), None);
+    // A mod the registry took down is not offered any more.
+    assert_eq!(offer_after(SourceId::Horizon, failed(), shown()), None);
+}
+
 #[gpui::test]
 fn a_notice_of_a_waiting_update_looks_for_it_again(cx: &mut gpui::TestAppContext) {
     const CHILD: &str = "HORIZON_WAITING_UPDATE_TEST";
@@ -170,6 +181,14 @@ fn a_notice_of_a_waiting_update_looks_for_it_again(cx: &mut gpui::TestAppContext
         this.mods.tx.send(Event::AutoUpdated(vec![line])).unwrap();
         this.mods_tick(window, cx);
         assert_ne!(this.mods.update_check, check);
+
+        // The registry list is read after the check is asked for: the next one counts from the
+        // answer, or it would still find that list fresh.
+        let (asked, check) = (this.mods.update_checked, this.mods.update_check);
+        let none = Event::Updates(check, HashMap::new());
+        this.mods.tx.send(none).unwrap();
+        this.mods_tick(window, cx);
+        assert!(this.mods.update_checked > asked);
     });
 }
 

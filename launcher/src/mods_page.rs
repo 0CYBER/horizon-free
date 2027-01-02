@@ -173,7 +173,7 @@ pub(super) struct Mods {
     report: Option<String>,
     updates: HashMap<(SourceId, String), installed::Offer>,
     update_check: u64,
-    /// When the last check was asked for.
+    /// When the last check was asked for, then when it was answered.
     update_checked: Instant,
     /// Clear stale offers now, then start one check on the next tick.
     update_pending: bool,

@@ -15,6 +15,16 @@ pub(super) fn current_offers(
         .collect()
 }
 
+/// The offer a lookup leaves. A site that can't be asked now says nothing about the one it gave
+/// before; Horizon's list is read from its copy, so there a failure can be a mod taken down.
+pub(super) fn offer_after(
+    source: SourceId,
+    newer: Result<Option<installed::Offer>, String>,
+    shown: Option<installed::Offer>,
+) -> Option<installed::Offer> {
+    newer.unwrap_or_else(|_| shown.filter(|_| source != SourceId::Horizon))
+}
+
 /// Whether Update all updates `entry`.
 pub(super) fn goes_forward(
     updates: &HashMap<(SourceId, String), installed::Offer>,
@@ -101,6 +111,7 @@ impl Launcher {
         let tx = self.mods.tx.clone();
         let java = self.mods.java.clone();
         let home = self.mods.home();
+        let mut shown = self.mods.updates.clone();
         std::thread::spawn(move || {
             // One for all of them: each would read the game's mod calls again.
             let _game = java
@@ -121,9 +132,11 @@ impl Launcher {
                     None => installed::update_for(&*source, &home, &e)
                         .map(|v| v.map(|v| installed::Offer::new(&e, &v))),
                 };
-                if let Ok(Some(offer)) = newer {
+                let key = (e.source, e.project);
+                let shown = shown.remove(&key).filter(|o| o.number != e.number);
+                if let Some(offer) = offer_after(e.source, newer, shown) {
                     found.insert(
-                        (e.source, e.project),
+                        key,
                         UpdateOffer {
                             installed_version: e.version,
                             offer,

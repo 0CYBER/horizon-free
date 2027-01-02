@@ -132,6 +132,8 @@ impl Launcher {
                     }
                 }
                 Event::Updates(check, found) if check == m.update_check => {
+                    // From when the registry list was read, so the next check finds it old.
+                    m.update_checked = Instant::now();
                     // The checked load waits for the home lock, which an
                     // install holds across its download: read it in the
                     // background and apply only if home and generation
