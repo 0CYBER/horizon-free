@@ -73,8 +73,21 @@ macro_rules! arch {
         }
     };
 }
+const FAST_SLIDING: Archetype = arch!(
+    "fast_sliding",
+    false,
+    None,
+    None,
+    0.5,
+    0.5,
+    (0.1, 0.05, 0.01),
+    0.6625,
+    0.09,
+    1.0,
+    0.05
+);
 /// `data/minecraft/sulfur_cube_archetype/*.json`.
-pub const ARCHETYPES: [Archetype; 12] = [
+pub const ARCHETYPES: [Archetype; 13] = [
     arch!(
         "bouncy",
         true,
@@ -88,6 +101,11 @@ pub const ARCHETYPES: [Archetype; 12] = [
         0.7,
         0.3
     ),
+    // Its physics and sounds are `fast_sliding`'s; its location effects come with the data.
+    Archetype {
+        name: "cold",
+        ..FAST_SLIDING
+    },
     arch!(
         "explosive",
         true,
@@ -114,19 +132,7 @@ pub const ARCHETYPES: [Archetype; 12] = [
         0.9,
         0.03
     ),
-    arch!(
-        "fast_sliding",
-        false,
-        None,
-        None,
-        0.5,
-        0.5,
-        (0.1, 0.05, 0.01),
-        0.6625,
-        0.09,
-        1.0,
-        0.05
-    ),
+    FAST_SLIDING,
     arch!(
         "high_resistance",
         false,
@@ -397,6 +403,19 @@ pub fn adopt_body(m: &mut Mob) {
             });
         }
     }
+}
+/// Whether the body item's archetypes have `location_based_effects`.
+pub fn has_location_effects(m: &Mob) -> bool {
+    m.species() == super::Species::SulfurCube
+        && m.extra.body_id().is_some_and(|item| {
+            registry::current().is_some_and(|t| t.location_effects(item, None).next().is_some())
+        })
+}
+/// The `location_based_effects` of `item`'s archetypes that `previous` is not in.
+pub fn location_effects(item: &str, previous: Option<&str>) -> Vec<serde_json::Value> {
+    registry::current().map_or_else(Vec::new, |t| {
+        t.location_effects(item, previous).cloned().collect()
+    })
 }
 /// `isSwallowableItem`: the `sulfur_cube_swallowable` tag.
 pub fn swallowable(m: &Mob, item: &str) -> bool {

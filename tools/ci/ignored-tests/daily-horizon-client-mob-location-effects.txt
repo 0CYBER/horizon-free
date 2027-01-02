@@ -1,7 +1,9 @@
-# A mob's worn Frost Walker and Soul Speed run their location effects (#20827), with prepared vanilla resources.
+# A mob's worn Frost Walker and Soul Speed (#20827) and a sulfur cube's blue ice run their location effects, with prepared vanilla resources.
+# Leaving spectator runs a player's worn armor location effects at once.
+horizon-client game::enchant_effects::tests::leaving_spectator_applies_soul_speed_at_once lib daily resources
+horizon-client game::enchant_effects::tests::leaving_spectator_runs_the_worn_armor_location_effects_at_once lib daily resources
+horizon-client game::mob_location_effects_tests::a_sulfur_cube_freezes_nothing_in_the_air_or_without_mob_griefing_or_with_packed_ice lib daily resources
+horizon-client game::mob_location_effects_tests::a_sulfur_cube_with_blue_ice_freezes_the_water_it_moves_over lib daily resources
 horizon-client game::mob_location_effects_tests::broken_frost_walker_boots_newly_worn_freeze_nothing lib daily resources
 horizon-client game::mob_location_effects_tests::frost_walker_boots_freeze_the_water_under_a_zombie lib daily resources
 horizon-client game::mob_location_effects_tests::soul_speed_boots_speed_a_zombie_on_soul_sand_until_they_come_off lib daily resources
-# Leaving spectator runs a player's worn armor location effects at once.
-horizon-client game::enchant_effects::tests::leaving_spectator_runs_the_worn_armor_location_effects_at_once lib daily resources
-horizon-client game::enchant_effects::tests::leaving_spectator_applies_soul_speed_at_once lib daily resources

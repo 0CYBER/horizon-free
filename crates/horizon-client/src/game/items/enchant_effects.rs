@@ -23,8 +23,8 @@ pub(in crate::game) use horizon_gameplay::enchant_effects::{
     untargeted_enchanted_damage,
 };
 pub(super) use horizon_gameplay::enchant_effects::{
-    MobWeapon, location_disks, look_impulse, soul_speed_modifiers, soul_speed_tick,
-    stack_enchanted_damage,
+    MobWeapon, location_disks, location_requirements, look_impulse, soul_speed_modifiers,
+    soul_speed_tick, stack_enchanted_damage,
 };
 #[cfg(test)]
 use horizon_gameplay::enchant_effects::{

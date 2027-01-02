@@ -24,6 +24,8 @@ struct Entry {
     body: Archetype,
     modifiers: Vec<(String, Modifier)>,
     contact: Option<Contact>,
+    /// `location_based_effects`: each an `effect` and its `requirements`.
+    location_effects: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -62,6 +64,15 @@ fn sound(value: &Value, items: &Items) -> Option<&'static str> {
         return None;
     }
     mod_api::wire::intern(id.strip_prefix("minecraft:").unwrap_or(&id)).ok()
+}
+
+/// The optional `location_based_effects` of an archetype; `None` when they are malformed.
+fn location_effects(v: &Value) -> Option<Vec<Value>> {
+    let Some(list) = v.get("location_based_effects") else {
+        return Some(Vec::new());
+    };
+    let list = list.as_array()?;
+    (list.iter().all(|e| e["effect"]["type"].is_string())).then(|| list.clone())
 }
 
 fn decode(
@@ -139,6 +150,7 @@ fn decode(
         body,
         modifiers,
         contact,
+        location_effects: location_effects(v)?,
     })
 }
 
@@ -213,6 +225,20 @@ impl Archetypes {
             .flat_map(|&i| &self.entries[i].modifiers)
     }
 
+    pub(super) fn location_effects(
+        &self,
+        item: &str,
+        previous: Option<&str>,
+    ) -> impl Iterator<Item = &Value> {
+        let previous = previous.and_then(|item| self.by_item.get(item));
+        self.by_item
+            .get(item)
+            .into_iter()
+            .flatten()
+            .filter(move |i| !previous.is_some_and(|p| p.contains(i)))
+            .flat_map(|&i| &self.entries[i].location_effects)
+    }
+
     pub fn body(&self, item: &str) -> Option<Archetype> {
         self.bodies.get(item).copied()
     }
@@ -285,3 +311,7 @@ pub(super) fn contacts(m: &mut Mob, mut apply: impl FnMut(f32, Damage, &'static 
         apply(c.amount.sample(&mut m.random), source, c.kind.name);
     }
 }
+
+#[cfg(test)]
+#[path = "location_effects_tests.rs"]
+mod location_effects_tests;

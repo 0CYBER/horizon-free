@@ -2,13 +2,17 @@
 //! runs them for every living entity, not only players and armor stands. Frost Walker
 //! freezes the water around a mob's feet (`minecraft:replace_disk`), and Soul Speed gives
 //! it its speed on soul sand and soil, wears its boots there and throws up soul particles.
+//! A sulfur cube runs those of its body item's archetype (`location_based_effects`) too:
+//! blue ice freezes the water around it.
 use super::Game;
-use super::enchant_effects::{location_disks, soul_speed_modifiers, soul_speed_tick};
+use super::enchant_effects::{
+    location_disks, location_requirements, soul_speed_modifiers, soul_speed_tick,
+};
 use horizon_client::items::ItemStack;
-use horizon_client::mobs::{MobEvent, Who, finalize, gear::LocationEffects};
+use horizon_client::mobs::{MobEvent, Species, Who, finalize, gear::LocationEffects, sulfur_cube};
 use horizon_core::position::BlockPos;
 use horizon_core::random::RandomSource;
-use horizon_items::equipment::{FEET, HEAD, SLOT_NAMES};
+use horizon_items::equipment::{BODY, FEET, HEAD, SLOT_NAMES};
 
 const SOUL_SPEED: &str = "minecraft:soul_speed";
 
@@ -48,7 +52,7 @@ impl Game<'_> {
                     && !lazy_passengers.contains(&m.id)
             }) {
                 let (x, z) = (m.position.x.floor() as i32, m.position.z.floor() as i32);
-                if !(m.extra.location_effects.is_some() || wears_location_effects(enchantments, m))
+                if !(m.extra.location_effects.is_some() || has_location_effects(enchantments, m))
                     || !self.world.loaded(x, z)
                     || !ticking(x, z)
                 {
@@ -93,10 +97,12 @@ impl Game<'_> {
         let all = [true; 8];
         if landed {
             self.mob_location_changed(wearer, &mut state, all);
+            self.cube_location_changed(wearer, None);
         }
         self.mob_tick_effects(wearer, index);
         if moved && alive {
             self.mob_location_changed(wearer, &mut state, all);
+            self.cube_location_changed(wearer, None);
         }
         // collectEquipmentChanges, after baseTick: a slot whose stack changed (boots
         // Soul Speed has just worn too) stops the effects of what it held, then runs
@@ -107,6 +113,9 @@ impl Game<'_> {
         wearer.stacks = worn_stacks(&self.mobs[index]);
         let changed: [bool; 8] = std::array::from_fn(|i| wearer.stacks[i] != state.seen[i]);
         if changed.iter().any(|c| *c) {
+            if changed[BODY] {
+                self.cube_location_changed(wearer, state.seen[BODY].as_ref());
+            }
             if changed[FEET] && state.seen[FEET].is_some() {
                 self.stop_mob_soul_speed(&mut state);
             }
@@ -124,7 +133,7 @@ impl Game<'_> {
         };
         // Nothing left to remember once it wears no such piece and Soul Speed is off.
         let keep = state.soul_speed > 0
-            || wears_location_effects(&self.stations().enchantments, &self.mobs[index]);
+            || has_location_effects(&self.stations().enchantments, &self.mobs[index]);
         self.mobs[index].extra.location_effects = keep.then_some(state);
     }
 
@@ -154,7 +163,7 @@ impl Game<'_> {
         let disks = location_disks(enchantments, worn, on_ground, riding);
         let level = soul_speed_level(enchantments, &wearer.stacks, run);
         for (effect, level) in disks {
-            self.replace_disk(&effect, level, at, Who::Mob(wearer.id));
+            self.mob_replace_disk(&effect, level, at, wearer.id);
         }
         if level == 0 {
             return;
@@ -184,6 +193,38 @@ impl Game<'_> {
             if broke {
                 self.stop_mob_soul_speed(state);
             }
+        }
+    }
+
+    /// `SulfurCube.onChangedBlock`, and its `collectEquipmentChanges` for a body item that was
+    /// `previous`: the archetype's `replace_disk` effects, at enchantment level 1. Vanilla also
+    /// tracks which are active, but `ReplaceDisk` runs either way and does nothing when deactivated.
+    fn cube_location_changed(&mut self, wearer: &Wearer, previous: Option<&ItemStack>) {
+        let Some(body) = &wearer.stacks[BODY] else {
+            return;
+        };
+        let Some(index) = self.mob_index.find(&self.mobs, wearer.id) else {
+            return;
+        };
+        let m = &self.mobs[index];
+        if m.species() != Species::SulfurCube {
+            return;
+        }
+        let at = [m.position.x, m.position.y, m.position.z];
+        let (on_ground, riding) = (m.on_ground, m.extra.mount.is_some());
+        for effect in sulfur_cube::location_effects(&body.item, previous.map(|s| &*s.item)) {
+            if effect["effect"]["type"] == "minecraft:replace_disk"
+                && location_requirements(&effect["requirements"], on_ground, riding)
+            {
+                self.mob_replace_disk(&effect["effect"], 1, at, wearer.id);
+            }
+        }
+    }
+
+    /// `ReplaceDisk.apply` for a mob, which needs the `mob_griefing` rule.
+    fn mob_replace_disk(&mut self, effect: &serde_json::Value, level: u32, at: [f64; 3], id: u32) {
+        if (self.ui.rules).bool_at(horizon_client::gamerules::vanilla::MOB_GRIEFING) {
+            self.replace_disk(effect, level, at, Who::Mob(id));
         }
     }
 
@@ -335,6 +376,14 @@ fn slot_matches(groups: &[String], slot: &str) -> bool {
     groups
         .iter()
         .any(|g| g == slot || g == "any" || (g == "armor" && armor) || (g == "hand" && hand))
+}
+
+/// Whether the mob has location effects to run: its enchantments' or its archetype's.
+fn has_location_effects(
+    enchantments: &horizon_client::enchant::Enchantments,
+    m: &horizon_client::mobs::Mob,
+) -> bool {
+    wears_location_effects(enchantments, m) || sulfur_cube::has_location_effects(m)
 }
 
 /// Whether the mob wears or holds an enchantment with `location_changed` or `tick`
