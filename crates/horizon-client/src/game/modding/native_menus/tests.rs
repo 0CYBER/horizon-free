@@ -1167,6 +1167,52 @@ fn a_block_menu_opened_in_the_guests_turn_shows_their_own_items() {
     });
 }
 
+/// `handleContainerClick` runs before the `handleContainerClose` behind it: a click whose menu
+/// the player closes in the same tick still reaches the mod with the menu open.
+#[test]
+#[ignore = "daily"]
+fn a_click_before_a_close_in_one_tick_finds_its_menu_open() {
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+    use mod_api::{Hooks, MenuClickedEvent, MenuClosedEvent, ModEntry};
+    use std::sync::Mutex;
+
+    struct Watch(Arc<Mutex<Vec<&'static str>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Watch {
+        fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
+            let open = host.menu(event.uuid, event.window).is_some();
+            let heard = if open { "click" } else { "click on nothing" };
+            self.0.lock().unwrap().push(heard);
+        }
+        fn menu_closed(&self, _: &mut dyn ServerHost, _: &mut MenuClosedEvent) {
+            self.0.lock().unwrap().push("close");
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let watch = ModEntry::new("clicks", Box::new(Watch(seen.clone())));
+    mod_platform::testing::with_mods(vec![watch].into(), || {
+        with_game(|game| {
+            let _rx = watched_guest(game);
+            let window = open(game, 1, "clicks", MenuReplace::CloseFirst);
+            let click = play::ContainerClick {
+                container: window,
+                state: 0,
+                slot: 4,
+                button: 0,
+                input: 0,
+                changed: Vec::new(),
+                carried: None,
+            };
+            let close = play::ContainerClose { container: window };
+            game.lan_guest_packet(1, S::ContainerClick(click));
+            game.lan_guest_packet(1, S::ContainerClose(close));
+            game.run_native_menu_events();
+        });
+    });
+    assert_eq!(*seen.lock().unwrap(), ["click", "close"]);
+}
+
 /// A close can arrive after another menu has reused the same window number. The
 /// old contents are observable, but neither old slots nor the number can edit the new menu.
 #[test]

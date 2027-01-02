@@ -113,7 +113,23 @@ impl Game<'_> {
         }
     }
 
-    pub(super) fn handle_guest_container_close(&mut self, conn: u32, gi: usize, container: i32) {
+    pub(super) fn handle_guest_container_close(
+        &mut self,
+        conn: u32,
+        mut gi: usize,
+        container: i32,
+    ) {
+        // `handleContainerClick` answers a click before the next packet: the mods hear the clicks
+        // that came in this tick while their menu is still open.
+        if let Some(host) = self.lan.as_ref()
+            && !host.hub.native_menu_events.is_empty()
+        {
+            self.run_native_menu_events();
+            let Some(still) = self.guest_index(conn) else {
+                return;
+            };
+            gi = still;
+        }
         if self.lan_merchant_closed(conn, Some(container))
             || self.lan_crafting_closed(conn, Some(container))
             || self.lan_station_closed(conn, Some(container))
