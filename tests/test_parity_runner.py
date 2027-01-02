@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 from tools import fast_bins, parity, parity_shard
+from tools.ci import oracle_cache_inventory
 from tools.parity_shim import UNKEYED as UNKEYED_VARIABLES  # the JVM's and javac's own variables, never keyed
 from tests.environment import patched_environment
 
@@ -27,6 +28,38 @@ def untimed(line):
 
 
 class ParityRunnerTests(unittest.TestCase):
+    def test_oracle_cache_inventory_is_bounded_and_does_not_read_or_print_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "private"
+            cache.mkdir()
+            self.assertEqual(oracle_cache_inventory.inventory(cache),
+                             "records=ok (json=0, stdout=0, stderr=0, file-triples=0); calls=missing")
+            (cache / "calls").mkdir()
+            (cache / "calls" / ("a" * 64 + ".json")).write_text("private payload")
+            for suffix in ("json", "stdout", "stderr"):
+                (cache / ("b" * 64 + "." + suffix)).write_text("private payload")
+            (cache / ("c" * 64 + ".json")).mkdir()
+            if os.name != "nt":
+                (cache / ("d" * 64 + ".stdout")).symlink_to(cache / ("b" * 64 + ".stdout"))
+            (cache / ("e" * 64 + ".json.123.tmp")).write_text("private payload")
+            self.assertEqual(oracle_cache_inventory.inventory(cache),
+                             "records=ok (json=1, stdout=1, stderr=1, file-triples=1); calls=ok (1)")
+            partial = oracle_cache_inventory.inventory(cache, limit=1)
+            self.assertTrue(partial.startswith("records=limited ("))
+            self.assertTrue(partial.endswith("; calls=ok (1)"))
+            state, sampled = oracle_cache_inventory.scan(cache, oracle_cache_inventory.RECORD, limit=1)
+            self.assertEqual(state, "limited")
+            self.assertLessEqual(sum(bits.bit_count() for bits in sampled.values()), 1)
+            if os.name != "nt":
+                link = Path(tmp) / "linked-cache"
+                link.symlink_to(cache, target_is_directory=True)
+                self.assertEqual(oracle_cache_inventory.inventory(link),
+                                 "records=unreadable; calls=not-scanned")
+            with mock.patch.object(oracle_cache_inventory.os, "scandir",
+                                   side_effect=PermissionError("private path")):
+                self.assertEqual(oracle_cache_inventory.inventory(cache),
+                                 "records=unreadable; calls=not-scanned")
+
     def test_overlapping_checkpoints_publish_only_complete_files(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
                 parity, STATE_DIR=Path(tmp), STATE=Path(tmp, "state.json")):
@@ -1629,6 +1662,33 @@ class OracleReuseTests(unittest.TestCase):
 
     def last(self):
         return json.loads(self.decisions.read_text().splitlines()[-1])
+
+    def test_cache_inventory_distinguishes_lost_records_from_replayed_calls(self):
+        root = Path(self.temp.name)
+        cache = root / oracle_cache_inventory.CACHE
+        self.env["PARITY_SHIM_CACHE"] = str(cache)
+        script = Path(oracle_cache_inventory.__file__).resolve()
+
+        def report(phase):
+            result = self.subprocess.run([sys.executable, str(script), phase],
+                                         cwd=root, capture_output=True, text=True, check=True)
+            self.assertEqual(result.stderr, "")
+            return result.stdout.strip()
+
+        self.assertEqual(report("start"),
+                         "Oracle cache inventory (start): records=missing; calls=not-scanned")
+        self.assertFalse(cache.exists())
+        self.assertEqual(self.oracle(), 1)
+        self.assertEqual(self.reasons(), ["no-record"])
+        self.assertEqual(self.oracle(), 1)
+        self.assertEqual(self.reasons(), ["hit"])
+        self.assertEqual(report("end"), "Oracle cache inventory (end): records=ok "
+                         "(json=1, stdout=1, stderr=1, file-triples=1); calls=ok (1)")
+        next(cache.glob("*.json")).rename(root / "lost-record")
+        self.assertEqual(report("start"), "Oracle cache inventory (start): records=ok "
+                         "(json=0, stdout=1, stderr=1, file-triples=0); calls=ok (1)")
+        self.assertEqual(self.oracle(), 2)
+        self.assertEqual(self.reasons(), ["no-record"])
 
     def test_each_call_says_why_it_was_replayed_or_not(self):
         extra = self.input.parent / "extra"

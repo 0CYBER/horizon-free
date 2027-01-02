@@ -61,6 +61,11 @@ jobs:
           toolchain: stable
       - name: Tools from the runner
         run: bash tools/ci/runner-env.sh
+      # Count files only, without reading or uploading the private cache. These observations never decide the run.
+      - name: Oracle cache inventory at start
+        continue-on-error: true
+        timeout-minutes: 1
+        run: python3 tools/ci/oracle_cache_inventory.py start
       - name: Vanilla data, and resources prepared by this preparer
         run: bash tools/ci/vanilla-data.sh
       - name: Unit tests that need the vanilla data
@@ -144,3 +149,8 @@ jobs:
         # run's verdict.
         continue-on-error: true
         run: python3 tools/parity_main.py history
+      - name: Oracle cache inventory at end
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        run: python3 tools/ci/oracle_cache_inventory.py end

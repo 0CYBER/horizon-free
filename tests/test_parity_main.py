@@ -352,6 +352,25 @@ class ParityMainTests(unittest.TestCase):
             self.assertEqual(parity_main.run_harnesses(["not_a_harness_yet"], 60), [])
             run.assert_not_called()
 
+    def test_oracle_cache_inventory_is_best_effort_and_only_in_parity_main(self):
+        root = Path(__file__).resolve().parents[1]
+        with mock.patch("sys.path", [str(root / "tools/ci/vendor/pyyaml-6.0.3.zip"), *sys.path]):
+            import yaml
+        command = "python3 tools/ci/oracle_cache_inventory.py"
+        workflows = root / ".github/workflows"
+        self.assertEqual([path.name for path in workflows.glob("*.yml")
+                          if command in path.read_text(encoding="utf-8")], ["parity-main.yml"])
+        job = yaml.safe_load((workflows / "parity-main.yml").read_text(encoding="utf-8"))["jobs"]["parity-main"]
+        steps = job["steps"]
+        start, end = [next(i for i, step in enumerate(steps) if step.get("run") == f"{command} {phase}")
+                      for phase in ("start", "end")]
+        self.assertLess(start, next(i for i, step in enumerate(steps) if step.get("id") == "harnesses"))
+        self.assertGreater(end, next(i for i, step in enumerate(steps)
+                                     if "tools/parity_main.py verdict" in step.get("run", "")))
+        self.assertTrue(all(steps[i]["continue-on-error"] and steps[i]["timeout-minutes"] == 1
+                            for i in (start, end)))
+        self.assertEqual(steps[end]["if"], "${{ !cancelled() }}")
+
     def test_only_parity_mains_harness_step_keeps_the_prebuild_timings(self):
         root = Path(__file__).resolve().parents[1]
         with mock.patch("sys.path", [str(root / "tools/ci/vendor/pyyaml-6.0.3.zip"), *sys.path]):
