@@ -318,9 +318,15 @@ crate::wire::wire_handlers::handler!(dyn EntityRenderer, "EntityRenderer");
 pub trait EntityRenderers {
     /// `registerEntityRenderer(type, provider)`: `renderer` draws every entity of the type
     /// `entity_type` (`mymod:bolt`). A later registration for a type replaces the earlier one,
-    /// whichever mod made it. A type the game does not know is logged with its id when resources
-    /// load, and nothing is drawn by it.
+    /// whichever mod made it. When the two mods are known and differ, the log names both.
+    /// A type the game does not know is logged with its id when resources load, and nothing is
+    /// drawn by it.
     fn register(&mut self, entity_type: String, renderer: Arc<dyn EntityRenderer>);
+}
+
+struct RegisteredRenderer {
+    owner: Option<&'static str>,
+    renderer: Arc<dyn EntityRenderer>,
 }
 
 // no wire: process-local listener or callback storage; trait objects are invoked through host dispatch, not serialized.
@@ -328,12 +334,33 @@ pub trait EntityRenderers {
 #[derive(Default)]
 // exhaustive: its field is private; the game builds it
 pub struct EntityRendererRegistry {
-    renderers: BTreeMap<String, Arc<dyn EntityRenderer>>,
+    renderers: BTreeMap<String, RegisteredRenderer>,
 }
 
 impl EntityRenderers for EntityRendererRegistry {
     fn register(&mut self, entity_type: String, renderer: Arc<dyn EntityRenderer>) {
-        self.renderers.insert(entity_type, renderer);
+        use std::collections::btree_map::Entry;
+        let later = crate::content::crash::current_native_mod();
+        let registration = RegisteredRenderer {
+            owner: later,
+            renderer,
+        };
+        match self.renderers.entry(entity_type) {
+            Entry::Vacant(slot) => {
+                slot.insert(registration);
+            }
+            Entry::Occupied(mut slot) => {
+                let earlier = slot.insert(registration).owner;
+                if let (Some(earlier), Some(later)) = (earlier, later)
+                    && earlier != later
+                {
+                    log::warn!(
+                        "Horizon: entity renderer for {} registered by {earlier} is replaced by {later}'s registration",
+                        slot.key()
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -341,6 +368,9 @@ impl EntityRendererRegistry {
     /// Each type's renderer, the last registration for a type winning.
     pub fn into_renderers(self) -> BTreeMap<String, Arc<dyn EntityRenderer>> {
         self.renderers
+            .into_iter()
+            .map(|(kind, entry)| (kind, entry.renderer))
+            .collect()
     }
 }
 

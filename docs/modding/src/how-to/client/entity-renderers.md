@@ -143,8 +143,9 @@ registrations and resolves each type's renderer on every resource load, the firs
 reload (F3+T, a resource pack change), so a frame dispatches by slot, with no lookup by name and no
 scan over the mods.
 
-- A later registration for a type replaces the earlier one silently, whichever mod made it, as in
-  NeoForge, also for a vanilla type.
+- A later registration for a type wins, including for vanilla types. If it replaces a renderer from
+  another known mod, the startup log names the entity type and both mods. Registering twice from
+  the same mod does not warn.
 - A type the game does not know is logged with its id and left out; nothing panics.
 - `submit` returns `Ok(())` to keep what it drew. A renderer that returns an `Err`, panics, or (in a
   wasm mod) has its call refused or trapped is logged once and asked no more until the next resource
