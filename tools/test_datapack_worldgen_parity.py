@@ -17,6 +17,7 @@ usage: test_datapack_worldgen_parity.py [--seed N] [--sites K] [--phase terrain|
 import argparse
 import os
 import random
+import shutil
 import sys
 from pathlib import Path
 
@@ -43,6 +44,13 @@ def main():
     names = chunks.state_names()
     build = chunks.build_dir() / 'datapacks'
     build.mkdir(exist_ok=True)
+    # As zips, the form a downloaded pack takes: the probe once skipped those.
+    datapacks = build / 'packs'
+    shutil.rmtree(datapacks, ignore_errors=True)
+    shutil.copytree(DATAPACKS, datapacks)
+    for folder in [p for p in datapacks.iterdir() if p.is_dir()]:
+        shutil.make_archive(str(folder), 'zip', folder)
+        shutil.rmtree(folder)
     differing = 0
     pack_effect = 0
     for phase in args.phase or ['terrain', 'full']:
@@ -53,7 +61,7 @@ def main():
             rects = [f'{x},{z},{x},{z}' for x, z in sites]
             tag = f'{seed}-{phase}'
             vanilla_path, rust_path, plain_path = (build / f'{side}-{tag}.txt' for side in ('vanilla', 'rust', 'plain'))
-            os.environ['HORIZON_DATAPACKS'] = str(DATAPACKS)
+            os.environ['HORIZON_DATAPACKS'] = str(datapacks)
             oracle.run(vanilla_path, ['dump', seed, 'overworld', *rects])
             stderr = chunks.run_rust(binary, rust_path, seed, 'overworld', rects)
             del os.environ['HORIZON_DATAPACKS']

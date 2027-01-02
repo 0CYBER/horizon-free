@@ -3,7 +3,7 @@
 //! `chunkgen_bench --datapack` and the chunk_dump probe's `HORIZON_DATAPACKS`.
 use horizon_world::worldgen::overrides::{PackFile, WorldgenOverrides, template_id};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read as _,
     path::{Path, PathBuf},
@@ -53,6 +53,8 @@ struct Pack {
     /// `file/<name>` in `/datapack` and level.dat.
     id: String,
     source: Source,
+    /// Overlay directories that apply, lowest first.
+    overlays: Vec<String>,
 }
 enum Source {
     Dir(PathBuf),
@@ -82,38 +84,80 @@ impl Pack {
             }
             Source::Zip(zip)
         };
-        Ok(Self {
+        let mut pack = Self {
             id: format!("file/{name}"),
             source,
-        })
-    }
-    /// Every file under `data/`, in the order the game lists a pack's
-    /// (`DataPack::list`: a folder walked, a zip's names as its directory
-    /// holds them, both sorted).
-    fn names(&self) -> Vec<String> {
-        match &self.source {
-            Source::Dir(root) => {
-                let mut out = Vec::new();
-                walk(root, &root.join("data"), &mut out);
-                out
-            }
-            Source::Zip(zip) => zip
-                .entries
-                .keys()
-                .filter(|n| n.starts_with("data/"))
-                .cloned()
-                .collect(),
+            overlays: Vec::new(),
+        };
+        if let Some(meta) = pack.stored("pack.mcmeta") {
+            pack.overlays = overlays(&serde_json::from_slice(&meta)?);
         }
+        Ok(pack)
+    }
+    /// Every file under `data/`, here or in an overlay that applies, by its
+    /// `data/` path and sorted as the game lists a pack's (`DataPack::list`).
+    fn names(&self) -> Vec<String> {
+        let mut names = BTreeSet::new();
+        for root in std::iter::once("").chain(self.overlays.iter().map(String::as_str)) {
+            let prefix = match root {
+                "" => "data/".to_owned(),
+                root => format!("{root}/data/"),
+            };
+            let files = match &self.source {
+                Source::Dir(dir) => {
+                    let mut out = Vec::new();
+                    walk(dir, &dir.join(&prefix), &mut out);
+                    out
+                }
+                Source::Zip(zip) => (zip.entries.keys())
+                    .filter(|n| n.starts_with(&prefix))
+                    .cloned()
+                    .collect(),
+            };
+            names.extend(
+                files
+                    .iter()
+                    .filter_map(|n| Some(format!("data/{}", n.strip_prefix(&prefix)?))),
+            );
+        }
+        names.into_iter().collect()
     }
     fn read(&self, file: &str) -> Option<String> {
         String::from_utf8(self.bytes(file)?).ok()
     }
+    /// `file` from the highest overlay that has it, else the pack itself.
     fn bytes(&self, file: &str) -> Option<Vec<u8>> {
+        (self.overlays.iter().rev())
+            .find_map(|overlay| self.stored(&format!("{overlay}/{file}")))
+            .or_else(|| self.stored(file))
+    }
+    fn stored(&self, path: &str) -> Option<Vec<u8>> {
         match &self.source {
-            Source::Dir(root) => fs::read(root.join(file)).ok(),
-            Source::Zip(zip) => zip.read(file),
+            Source::Dir(root) => fs::read(root.join(path)).ok(),
+            Source::Zip(zip) => zip.read(path),
         }
     }
+}
+/// `pack.mcmeta`'s `overlays.entries` for this data format, in its order:
+/// `min_format`..`max_format`, or the older `formats`.
+fn overlays(meta: &serde_json::Value) -> Vec<String> {
+    use serde_json::Value;
+    let major = |v: &Value| v.as_i64().or_else(|| v[0].as_i64());
+    let current = horizon_core::version::DATA_PACK_FORMAT.0;
+    (meta["overlays"]["entries"].as_array().into_iter().flatten())
+        .filter(|entry| {
+            let formats = &entry["formats"];
+            let older = |i: usize, key| {
+                (formats.as_i64())
+                    .or_else(|| formats[i].as_i64())
+                    .or_else(|| formats[key].as_i64())
+            };
+            let min = major(&entry["min_format"]).or_else(|| older(0, "min_inclusive"));
+            let max = major(&entry["max_format"]).or_else(|| older(1, "max_inclusive"));
+            min.is_some_and(|v| v <= current) && max.is_some_and(|v| v >= current)
+        })
+        .filter_map(|entry| entry["directory"].as_str().map(str::to_owned))
+        .collect()
 }
 fn not_a_pack(path: &Path) -> Error {
     format!("{}: not a data pack (missing pack.mcmeta)", path.display()).into()
