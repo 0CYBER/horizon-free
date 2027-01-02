@@ -2374,3 +2374,166 @@ fn mining_destroy_delay_reads_five_after_a_creative_attack_then_counts_down() {
         assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 0);
     });
 }
+
+/// `MultiPlayerGameMode.attack` sets `destroyDelay` to 5 with `instabuild` only.
+#[test]
+#[ignore = "daily"]
+fn mining_destroy_delay_reads_five_after_a_creative_entity_hit_only() {
+    with_interaction_game(true, |game| {
+        for (mode, delay) in [(0, 0), (1, 5)] {
+            game.set_mode_id(mode);
+            assert!(game.remote_attack_entity(42, 1.0));
+            assert_eq!(game.remote.as_ref().unwrap().destroy_delay, delay);
+        }
+    });
+}
+
+/// A client in play on a server, in creative beside the stone at (0, 64, 0) it looks at, and the
+/// server's end of the connection.
+fn creative_client_at_stone(
+    game: &mut Game<'_>,
+) -> (
+    horizon_protocol::connection::ConnReader,
+    horizon_protocol::connection::ConnWriter,
+) {
+    let peer = crate::game::remote::tests::connect_menu_test(game);
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 3.5)).unwrap());
+    game.set_mode_id(1);
+    game.world
+        .chunks
+        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+    place_stone(game);
+    game.forced_hit = Some(hit());
+    peer
+}
+
+/// The next `ServerboundPlayerActionPacket` the client sent: its action and block.
+fn next_player_action(reader: &mut horizon_protocol::connection::ConnReader) -> (i32, [i32; 3]) {
+    use horizon_protocol::packets::play::Serverbound;
+    loop {
+        let (id, body) = reader.recv().expect("no player action was sent");
+        if let Ok(Serverbound::PlayerAction(a)) = Serverbound::decode(id, &body) {
+            return (a.action, a.pos);
+        }
+    }
+}
+
+/// `MultiPlayerGameMode.startDestroyBlock` sends START_DESTROY_BLOCK in creative whatever
+/// `destroyBlock` returned; `Item.canDestroyBlock` keeps the block for these three.
+#[test]
+#[ignore = "daily"]
+fn a_creative_click_with_a_weapon_sends_the_start_and_keeps_the_block() {
+    with_game(|game| {
+        let (mut reader, _writer) = creative_client_at_stone(game);
+        let stone = game.world.block(0, 64, 0);
+        for item in [
+            "minecraft:iron_sword",
+            "minecraft:trident",
+            "minecraft:mace",
+        ] {
+            game.inventory[game.selected] = Some(ItemStack::new(item, 1));
+            game.remote.as_mut().unwrap().destroy_delay = 0;
+            game.remote_start_attack();
+            assert_eq!(next_player_action(&mut reader), (0, [0, 64, 0]), "{item}");
+            assert_eq!(game.world.block(0, 64, 0), stone, "{item}");
+            assert_eq!(game.remote.as_ref().unwrap().destroy_delay, 5, "{item}");
+        }
+    });
+}
+
+/// `ServerPlayerGameMode.destroyBlock`: that START breaks nothing on the server either, unlike
+/// the same one with a stick.
+#[test]
+#[ignore = "daily"]
+fn a_creative_start_with_a_sword_breaks_nothing_on_the_server() {
+    use horizon_protocol::packets::play;
+
+    with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 3.5)).unwrap());
+        game.set_mode_id(1);
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let _receiver = setup_interaction_guest(game);
+        let stone = place_stone(game);
+        for (item, stays) in [("minecraft:iron_sword", true), ("minecraft:stick", false)] {
+            game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                g.abilities.update_for_mode(1);
+                g.inventory[g.selected] = Some(ItemStack::new(item, 1));
+            });
+            game.lan_guest_packet(
+                12,
+                play::Serverbound::PlayerAction(play::PlayerAction {
+                    action: 0,
+                    pos: [0, 64, 0],
+                    direction: 1,
+                    sequence: 1,
+                }),
+            );
+            assert_eq!(game.world.block(0, 64, 0) == stone, stays, "{item}");
+        }
+    });
+}
+
+/// `Minecraft.pauseGame`: Escape, F3+Escape and a lost focus end a drawn bow's use with
+/// CANCEL_USE_ITEM (7), never RELEASE_USE_ITEM (6), a lost focus behind an open screen too.
+#[test]
+#[ignore = "daily"]
+fn pausing_cancels_the_item_in_use() {
+    use super::super::Screen;
+    use horizon_client::debug_keys::KeyAction;
+    use std::time::{Duration, Instant};
+    use winit::keyboard::KeyCode;
+    type Pause = fn(&mut Game<'_>);
+
+    with_game(|game| {
+        let (mut reader, _writer) = creative_client_at_stone(game);
+        game.remote.as_mut().unwrap().level_load.finish();
+        game.title = None;
+        game.options.no_pause = false;
+        let pauses: [(&str, Screen, Pause); 4] = [
+            ("escape", Screen::Playing, |game| {
+                game.key_pressed(KeyCode::Escape, KeyCode::Escape).unwrap();
+            }),
+            ("f3+escape", Screen::Playing, |game| {
+                game.debug_keys.modifier_down = true;
+                game.debug_key(KeyCode::Escape, KeyAction::Press);
+                game.debug_keys.modifier_down = false;
+            }),
+            ("focus", Screen::Playing, |game| {
+                game.focus_lost = Some(Instant::now() - Duration::from_secs(1));
+                game.pause_if_inactive();
+                game.focus_lost = None;
+            }),
+            ("focus behind a container", Screen::Inventory, |game| {
+                game.focus_lost = Some(Instant::now() - Duration::from_secs(1));
+                game.pause_if_inactive();
+                game.focus_lost = None;
+            }),
+        ];
+        for (name, screen, pause) in pauses {
+            game.screen = screen;
+            game.inventory[game.selected] = Some(ItemStack::new("minecraft:bow", 1));
+            game.using = Some((game.selected, 20));
+            pause(game);
+            let shown = match screen {
+                Screen::Playing => Screen::Paused,
+                _ => screen,
+            };
+            assert_eq!(game.screen, shown, "{name}");
+            assert_eq!(game.using, None, "{name}");
+            assert_eq!(next_player_action(&mut reader), (7, [0; 3]), "{name}");
+        }
+    });
+}
+
+/// The 26.3 client had no `cancelUsingItem`: its use ran on behind the menu until released.
+#[test]
+fn pausing_cancels_the_use_only_from_26_4() {
+    use horizon_protocol::adapter::ServerVersion;
+    assert!(super::input::pause_cancels_use(ServerVersion::Current));
+    assert!(super::input::pause_cancels_use(ServerVersion::V26_4));
+    assert!(!super::input::pause_cancels_use(ServerVersion::V26_3));
+    assert!(!super::input::pause_cancels_use(ServerVersion::V26_2));
+}

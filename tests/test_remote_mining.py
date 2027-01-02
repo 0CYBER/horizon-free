@@ -228,19 +228,20 @@ fn main() {
     game.remote_mining(false);
     assert_eq!(game.world.broken.len(), 2);
     assert_eq!(game.remote.as_ref().unwrap().destroy_delay, 5);
-    // A restricted tool must neither predict a break nor send START in Creative.
+    // A restricted tool predicts no break in Creative, but the click still sends its START
+    // (MultiPlayerGameMode.startDestroyBlock).
     let mut game = Game::new(1.0, 1.0, true);
     game.res.tool_allows_creative = false;
     game.remote_mining(true);
     game.remote_mining(false);
     assert!(game.world.broken.is_empty());
-    assert!(game.packets.is_empty());
-    // Survival still mines with the same tool. Switching to Creative aborts the crack.
+    assert_eq!(game.packets.len(), 1);
+    assert_eq!(game.packets.remove(0).action, 0);
+    // Survival still mines with the same tool. Releasing the button aborts the crack.
     game.creative = false;
     game.remote_mining(true);
     assert_eq!(game.packets[0].action, 0);
-    game.creative = true;
-    game.remote_mining(false);
+    game.stop_remote_mining();
     assert_eq!(game.packets.iter().map(|p| p.action).collect::<Vec<_>>(), [0, 2]);
     // stopDestroyBlock keeps destroyBlockPos and the item and zeroes only the progress, so a
     // resumed dig on the same block sends no new START (#4124).
@@ -250,7 +251,6 @@ fn main() {
         Some((game.hit.pos, 0.0))
     );
     assert!(!stopped.is_destroying);
-    assert!(game.mining.is_none());
     assert!(game.world.broken.is_empty());
     // An adventure player without can_break (#3027): startDestroyBlock
     // refuses before predicting, so nothing breaks, cracks or is sent.

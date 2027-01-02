@@ -121,15 +121,18 @@ impl Game<'_> {
     }
 
     fn open_focus_pause(&mut self) {
-        if self.control.is_none()
-            && self.screen == Screen::Playing
-            && !self.remote_screen_up()
+        if self.control.is_some()
             // A replay plays on whatever the window's focus.
-            && !self.replay.playing()
+            || self.replay.playing()
+            || self.options.no_pause
+            || !self.settings.file.bool("pauseOnLostFocus")
+            || self.pad_keeps_playing_unfocused()
+        {
+            return;
+        }
+        if self.screen == Screen::Playing
+            && !self.remote_screen_up()
             && self.player.is_some()
-            && !self.options.no_pause
-            && self.settings.file.bool("pauseOnLostFocus")
-            && !self.pad_keeps_playing_unfocused()
             && self.book.is_none()
             && self.sign_edit.is_none()
             && self.server_packs.prompt.is_none()
@@ -139,6 +142,8 @@ impl Game<'_> {
             self.pause_focus = None;
             self.set_screen(Screen::Paused);
         }
+        // Minecraft.pauseGame cancels the use behind a screen that stayed too.
+        self.cancel_use_for_pause();
     }
     /// Apply the screen's pause policy and let native hooks observe the change.
     pub(super) fn update_pause_state(&mut self) {

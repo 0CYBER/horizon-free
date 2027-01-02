@@ -34,18 +34,16 @@ impl Game<'_> {
 
     /// MultiPlayerGameMode.startDestroyBlock / continueDestroyBlock.
     pub(super) fn remote_mining_body(&mut self, start: bool) -> bool {
-        let debug_stick = self
+        // Item.canDestroyBlock: `MultiPlayerGameMode.destroyBlock` leaves the block standing for a
+        // debug stick, and in creative for a sword, trident or mace. The action is sent all the
+        // same: the server refuses the break too, and a debug stick selects its property there.
+        let can_destroy = self
             .held()
-            .is_some_and(|stack| &*stack.item == "minecraft:debug_stick");
-        if !self
-            .res
-            .items()
-            .can_destroy_block(self.held(), self.creative)
-        {
-            self.stop_remote_mining();
-            self.mining = None;
-            return true;
-        }
+            .is_none_or(|stack| &*stack.item != "minecraft:debug_stick")
+            && self
+                .res
+                .items()
+                .can_destroy_block(self.held(), self.creative);
         let Some(r) = self.remote.as_mut() else {
             return true;
         };
@@ -80,10 +78,11 @@ impl Game<'_> {
                 return false;
             }
             let seq = self.next_sequence();
-            // DebugStickItem.canDestroyBlock never lets the client break the
-            // block; the server only selects the property on this START.
-            if !debug_stick {
+            if can_destroy {
                 self.predict_break(hit.pos, state, seq);
+            } else {
+                // startDestroyBlock tells the tutorial before destroyBlock refuses.
+                self.tutorial_destroy(state, 1.0);
             }
             self.send(S::PlayerAction(play::PlayerAction {
                 action: 0,
@@ -152,7 +151,7 @@ impl Game<'_> {
             self.predict_redstone_ore_lit(hit.pos, state, seq);
             if progress >= 1.0 {
                 // startDestroyBlock: instant survival breaks have no destroy delay.
-                if !debug_stick {
+                if can_destroy {
                     // The break removes the state attack just lit: its sound,
                     // particles and block-change event start from lit, not from
                     // the unlit state captured above.
@@ -191,7 +190,7 @@ impl Game<'_> {
             let seq = self.next_sequence();
             // DebugStickItem.canDestroyBlock: the server selects the property
             // and sends the block update instead; never predict a break.
-            if !debug_stick {
+            if can_destroy {
                 self.predict_break(pos, state, seq);
             }
             self.send(S::PlayerAction(play::PlayerAction {

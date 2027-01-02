@@ -1,6 +1,14 @@
 //! Keys, clicks, attacks, drops and chat the player sends to the server.
 
 use super::*;
+use horizon_protocol::adapter::ServerVersion;
+
+/// Whether `Minecraft.pauseGame` cancels the use on a server of `version`. CANCEL_USE_ITEM is
+/// 26.4's: 26.3's `pauseGame` only opened the menu, the use ran on behind it and was released on
+/// the first tick after closing. Ending it here alone would leave such a server using the item.
+pub(super) fn pause_cancels_use(version: ServerVersion) -> bool {
+    !version.at_most(ServerVersion::V26_3)
+}
 
 impl Game<'_> {
     pub(super) fn request_remote_mining_stop_body(&mut self) {
@@ -404,9 +412,9 @@ impl Game<'_> {
     /// the same invocation then releases an active use
     /// (`player.isUsingItem() && !keyUse.isDown()` → `releaseUsingItem`).
     /// Only the screens opened from those keybinds do this (inventory, chat,
-    /// advancements); the pause menu, server containers, mount inventories and
-    /// dialogs release on the first tick after closing instead, as vanilla
-    /// does.
+    /// advancements); server containers, mount inventories and dialogs release
+    /// on the first tick after closing instead, as vanilla does. Pausing
+    /// cancels the use (`cancel_use_for_pause`).
     pub(super) fn release_use_for_keybind_screen_body(&mut self) {
         // Only a server's client holds a use to release.
         if self.remote.is_none() {
@@ -416,6 +424,43 @@ impl Game<'_> {
         // reads held and a use would start again on the first tick back.
         self.right = false;
         horizon_client::interaction_input::release_on_screen_open(&mut RemoteInputWorld(self));
+    }
+    /// `Minecraft.pauseGame`, after `Gui.setPauseScreen` and whether or not that opened the
+    /// menu: `LocalPlayer.cancelUsingItem` ends the use with no release (a drawn bow does not
+    /// shoot) and tells the server with CANCEL_USE_ITEM.
+    pub(super) fn cancel_use_for_pause_body(&mut self) {
+        // A replay's use is the recorded player's.
+        if self.replay.playing() {
+            return;
+        }
+        let Some(r) = self.remote.as_ref() else {
+            self.stop_active_item_use();
+            return;
+        };
+        let Some((slot, ticks)) = self.using else {
+            return;
+        };
+        if !pause_cancels_use(r.session.server_version()) {
+            return;
+        }
+        // A mod's claimed use is this client's alone.
+        if self.mod_use_tick(slot, ticks, true) {
+            return;
+        }
+        let hand = self.used_hand().unwrap_or(self.hand);
+        let time_left = super::super::item_use::ticks_left(self.use_duration, ticks);
+        // The stack the use began with, as `release_remote_use` notifies it.
+        let started = self
+            .remote
+            .as_mut()
+            .and_then(|r| r.use_item.take())
+            .or_else(|| self.use_start.item.clone());
+        self.using = None;
+        self.use_start = Default::default();
+        if let Some(stack) = self.stack_in(slot).cloned() {
+            self.stopped_using(&started.unwrap_or(stack), None, hand, time_left);
+        }
+        self.send_action(7);
     }
     /// `MultiPlayerGameMode.releaseUsingItem`: sends `RELEASE_USE_ITEM` and
     /// runs the client half of `Item.releaseUsing` (a Riptide launch moves the

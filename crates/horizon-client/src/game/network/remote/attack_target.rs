@@ -40,6 +40,12 @@ impl Game<'_> {
             }
         }
         self.reset_attack_strength();
+        // MultiPlayerGameMode.attack: a creative hit waits before the next block break.
+        if self.creative
+            && let Some(r) = self.remote.as_mut()
+        {
+            r.destroy_delay = 5;
+        }
         true
     }
 }

@@ -1,1 +1,5 @@
 horizon-client game::remote::interaction_event_tests::mining_destroy_delay_reads_five_after_a_creative_attack_then_counts_down lib daily resources
+horizon-client game::remote::interaction_event_tests::mining_destroy_delay_reads_five_after_a_creative_entity_hit_only lib daily resources
+horizon-client game::remote::interaction_event_tests::a_creative_click_with_a_weapon_sends_the_start_and_keeps_the_block lib daily resources
+horizon-client game::remote::interaction_event_tests::a_creative_start_with_a_sword_breaks_nothing_on_the_server lib daily resources
+horizon-client game::remote::interaction_event_tests::pausing_cancels_the_item_in_use lib daily resources

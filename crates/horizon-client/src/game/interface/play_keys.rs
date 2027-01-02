@@ -109,6 +109,7 @@ impl Game<'_> {
                     self.set_screen(Screen::Paused);
                     self.pause_menu = true;
                     self.capture(false);
+                    self.cancel_use_for_pause();
                 }
                 Screen::Paused | Screen::Inventory | Screen::Creative => {
                     // RecipeBookComponent.keyPressed: a narrow window's open

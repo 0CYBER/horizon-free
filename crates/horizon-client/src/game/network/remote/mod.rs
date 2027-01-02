@@ -1782,6 +1782,9 @@ impl Game<'_> {
     pub(super) fn release_use_for_keybind_screen(&mut self) {
         self.release_use_for_keybind_screen_body()
     }
+    pub(super) fn cancel_use_for_pause(&mut self) {
+        self.cancel_use_for_pause_body()
+    }
     fn release_remote_use(&mut self) {
         self.release_remote_use_body()
     }
