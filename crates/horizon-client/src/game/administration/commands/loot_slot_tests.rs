@@ -725,6 +725,24 @@ fn loot_replace_entity_skips_a_missing_slot() {
     });
 }
 
+/// `LootCommand.setSlots` counts on by slot id: `armor.chest` (102) refuses the apples, and the
+/// bread goes to 103, the head. 104 is no slot.
+#[test]
+#[ignore = "daily"]
+fn loot_replace_entity_goes_on_past_a_named_slot() {
+    with_game(|game| {
+        assert!(game.run_command("summon minecraft:cow 8.5 200 8.5 {NoAI:1b}"));
+        let (ok, feedback) = run(
+            game,
+            r#"loot replace entity @e[type=minecraft:cow,limit=1] armor.chest 3 loot {"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:apple"}]},{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:bread"}]}]}"#,
+        );
+        assert!(ok, "{feedback}");
+        assert!(feedback.contains("item.minecraft.bread"), "{feedback}");
+        assert!(game.run_command("execute if items entity @e[type=cow] armor.head bread"));
+        assert!(!game.run_command("execute if items entity @e[type=cow] armor.chest *"));
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn loot_mine_air_names_the_block_not_its_id() {

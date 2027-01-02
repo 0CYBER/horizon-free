@@ -402,15 +402,6 @@ impl LootHost for LootTargets<'_, '_> {
         };
         Ok(self.owners.len())
     }
-    fn replace_owner_uses_container_ids(&self, owner_idx: usize) -> bool {
-        matches!(
-            &self.owners[owner_idx],
-            Owner::Block(_)
-                | Owner::Entity(
-                    Target::Player | Target::Guest(_) | Target::Cart(_) | Target::Boat(_)
-                )
-        )
-    }
     fn replace_owner_block(&self, owner_idx: usize) -> Option<([i32; 3], bool)> {
         let Owner::Block(p) = self.owners[owner_idx] else {
             return None;

@@ -3,7 +3,10 @@
 use super::host::{CommandHost, R};
 use horizon_client::{
     chunk_map::ChunkMap,
-    command::{Arg, CommandError, Context, args::slot_range_ids},
+    command::{
+        Arg, CommandError, Context,
+        args::{SLOT_IDS_END, slot_id_name, slot_range_ids},
+    },
     items::{ItemStack, Items},
     scoreboard_cmd::{Holder, Tracker},
     text::Text,
@@ -61,9 +64,6 @@ pub trait LootHost: CommandHost {
     fn insert_drops(&mut self, pos: [i32; 3], drops: &[ItemStack]) -> R<Vec<ItemStack>>;
     /// Selects replace owners (one block or matching entities) and returns how many there are.
     fn select_replace_owners(&mut self, ctx: &Context, block: bool) -> R<usize>;
-    /// Whether the `owner_idx`th replace owner is a block, player, or vehicle container
-    /// (for advancing `hotbar.N` / `inventory.N` into `container.<id>`).
-    fn replace_owner_uses_container_ids(&self, owner_idx: usize) -> bool;
     /// If the `owner_idx`th replace owner is a block, returns its position and whether it is a container.
     fn replace_owner_block(&self, owner_idx: usize) -> Option<([i32; 3], bool)>;
     /// Whether `slot_name` resolves to at least one slot on `owner_idx`.
@@ -314,22 +314,14 @@ pub fn loot(host: &mut dyn LootHost, id: &str, ctx: &Context) -> R<i32> {
             Some(Arg::Int(c)) => *c as usize,
             _ => drops.len(),
         };
+        let start = slot_range_ids(&slot_name).and_then(|ids| ids.into_iter().next());
         for owner_idx in 0..owner_count {
-            // `prefix.N` continues by slot id (`prefix.N+1` within one
-            // alias, `container.<id>` across the hotbar/inventory seam), ...
-            let (prefix, start) = match slot_name.rsplit_once('.') {
-                Some((p, n)) if n.parse::<usize>().is_ok() => {
-                    (Some(p.to_owned()), n.parse::<usize>().unwrap_or(0))
-                }
-                // `contents` is slot id 0, and so is `container.0`.
-                _ if slot_name == "contents" => (Some("container".to_owned()), 0),
-                _ => (None, 0),
-            };
-            let has_first = host.replace_owner_has_slot(owner_idx, &slot_name);
-            // LootCommand.setSlots (entity): a missing slot is skipped
-            // per item, never an error. blockReplace: not-a-container,
-            // or inapplicable slot when the start is past the end.
-            if !has_first && let Some((p, is_container)) = host.replace_owner_block(owner_idx) {
+            let block = host.replace_owner_block(owner_idx);
+            // blockReplace: not-a-container, or inapplicable slot when the
+            // start is past the end.
+            if let Some((p, is_container)) = block
+                && !host.replace_owner_has_slot(owner_idx, &slot_name)
+            {
                 if !is_container {
                     return Err(host.error(
                         "commands.item.target.not_a_container",
@@ -337,40 +329,29 @@ pub fn loot(host: &mut dyn LootHost, id: &str, ctx: &Context) -> R<i32> {
                     ));
                 }
                 // LootCommand.blockReplace reports the numeric SlotArgument index.
-                let slot_id = slot_range_ids(&slot_name)
-                    .and_then(|ids| ids.into_iter().next())
-                    .map(|id| id.to_string());
+                let slot_id = start.map(|id| id.to_string());
                 return Err(host.error(
                     "commands.item.target.no_such_slot",
                     &[&slot_id.as_deref().unwrap_or(&slot_name)],
                 ));
             }
-            let container_ids = host.replace_owner_uses_container_ids(owner_idx);
-            for i in 0..count {
-                let target_slot: Option<String> = match &prefix {
-                    Some(p) => {
-                        // LootCommand advances the slot id (`slot + i`),
-                        // not the alias name: a counted `hotbar.8` reaches
-                        // id 9 (`inventory.0`). A block, player or
-                        // vehicle owner resolves that id by its canonical
-                        // container name.
-                        let name = match (p.as_str(), container_ids) {
-                            ("hotbar", true) => format!("container.{}", start + i),
-                            ("inventory", true) => format!("container.{}", 9 + start + i),
-                            _ => format!("{p}.{}", start + i),
-                        };
-                        Some(name)
-                    }
-                    // Slot id 499: a mount's chest, then what it holds (500 on).
-                    None if i > 0
-                        && matches!(slot_name.as_str(), "horse.chest" | "player.cursor") =>
-                    {
-                        Some(format!("horse.{}", i - 1))
-                    }
-                    None if i == 0 && has_first => Some(slot_name.clone()),
-                    None => None,
+            let Some(start) = start else { continue };
+            let end = start.saturating_add(i32::try_from(count).unwrap_or(i32::MAX));
+            // No entity has a slot past the named ones.
+            let end = if block.is_none() {
+                end.min(SLOT_IDS_END)
+            } else {
+                end
+            };
+            // LootCommand.setSlots and blockReplace advance the slot id
+            // (`slot + i`), not the name: `armor.chest` goes on to
+            // `armor.head`. An entity skips an id it has no slot for.
+            for (i, id) in (start..end).enumerate() {
+                let name = match block {
+                    Some(_) => Some(format!("container.{id}")),
+                    None => slot_id_name(id),
                 };
-                let Some(name) = target_slot else { continue };
+                let Some(name) = name else { continue };
                 let item = loot_replace_slot_item(&drops, i);
                 if host.replace_owner_set_slot(owner_idx, &name, item.clone()) {
                     used.push(item.unwrap_or_else(|| ItemStack::new("minecraft:air", 0)));

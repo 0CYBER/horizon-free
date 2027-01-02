@@ -317,6 +317,29 @@ pub fn slot_range_ids(name: &str) -> Option<Vec<i32>> {
     }
 }
 
+/// One past the last slot id a `SlotRanges` name reaches (`horse.14`).
+pub const SLOT_IDS_END: i32 = 515;
+/// The single-slot name that reaches slot `id`, the inverse of [`slot_range_ids`]. Where names
+/// share an id, such as `hotbar.0` and `container.0`, it is the one an entity of any kind takes.
+pub fn slot_id_name(id: i32) -> Option<String> {
+    Some(match id {
+        0..54 => format!("container.{id}"),
+        98 => "weapon.mainhand".to_owned(),
+        99 => "weapon.offhand".to_owned(),
+        100 => "armor.feet".to_owned(),
+        101 => "armor.legs".to_owned(),
+        102 => "armor.chest".to_owned(),
+        103 => "armor.head".to_owned(),
+        105 => "armor.body".to_owned(),
+        106 => "saddle".to_owned(),
+        200..227 => format!("enderchest.{}", id - 200),
+        300..308 => format!("mob.inventory.{}", id - 300),
+        499 => "horse.chest".to_owned(),
+        500..515 => format!("horse.{}", id - 500),
+        _ => return None,
+    })
+}
+
 pub fn integer(min: i32) -> ArgType {
     ArgType::Integer { min, max: i32::MAX }
 }
