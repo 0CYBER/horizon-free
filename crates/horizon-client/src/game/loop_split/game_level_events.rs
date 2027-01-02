@@ -944,6 +944,17 @@ impl Game<'_> {
         }
         Ok(())
     }
+    /// The statistic that the block's `useWithoutItem` awards after `openMenu`,
+    /// whether or not the menu opened.
+    fn award_open_stat(&mut self, key: (i32, i32, i32), name: &str) {
+        let state = self.world.block(key.0, key.1, key.2);
+        let is_anvil = self.res.behaviours().is_anvil(state);
+        if let Some(stat) =
+            storage::open_stat(name).or_else(|| stations::station_open_stat(name, is_anvil))
+        {
+            self.award_custom_stat(stat, 1);
+        }
+    }
     /// Menus opened by PlayerEffect::OpenMenu.
     pub(super) fn open_block_effect_menu(&mut self, pos: [i32; 3]) {
         if self.fake_blocks(mod_api::FakeEffect::Menu) {
@@ -976,16 +987,7 @@ impl Game<'_> {
             None => {}
             Some(storage::ContainerRefusal::CarrierFence) => return,
             Some(storage::ContainerRefusal::Locked) => {
-                if let Some(stat) = storage::open_stat(&name).or_else(|| {
-                    stations::station_open_stat(
-                        &name,
-                        self.res
-                            .behaviours()
-                            .is_anvil(self.world.block(key.0, key.1, key.2)),
-                    )
-                }) {
-                    self.award_custom_stat(stat, 1);
-                }
+                self.award_open_stat(key, &name);
                 if self.guarded_by_piglins(&name) {
                     self.anger_piglins(true);
                 }
@@ -1027,6 +1029,7 @@ impl Game<'_> {
         let menu = &*self.menu_block_at(pos).to_owned();
         if menu == "minecraft:crafting_table" {
             self.use_table_grid(pos);
+            self.award_open_stat(key, menu);
         } else if &*name == "minecraft:ender_chest" {
             self.open_ender_chest(key);
             // EnderChestBlock.useWithoutItem
@@ -1065,9 +1068,7 @@ impl Game<'_> {
                     self.container_edge_sound(key, true);
                 }
             }
-            if let Some(stat) = storage::open_stat(&name) {
-                self.award_custom_stat(stat, 1);
-            }
+            self.award_open_stat(key, &name);
             // Opening a piglin-guarded container angers the piglins who see it.
             if self.guarded_by_piglins(&name) {
                 self.anger_piglins(true);

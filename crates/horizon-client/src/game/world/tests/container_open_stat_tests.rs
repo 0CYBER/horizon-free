@@ -4,11 +4,14 @@
 //! (`TrappedChestBlock.getOpenChestStat` is the only override). A barrel,
 //! hopper, dropper, dispenser and shulker box award their own block's stat.
 use super::Game;
+use crate::game::native_guest_turn_tests::with_guests;
 use crate::game::native_machines::tests::server_game;
+use horizon_client::chunk::Chunk;
 use horizon_client::containers::BlockEntity;
 use horizon_client::mobs::{Species, Who};
 use horizon_core::geometry::Vec3;
 use horizon_core::nbt::Tag;
+use std::sync::Arc;
 
 /// Puts `block` at `pos` with its block entity, as a player's click finds it.
 fn place(game: &mut Game<'_>, pos: [i32; 3], block: &str) {
@@ -114,6 +117,52 @@ fn a_copper_chest_counts_as_a_chest_opened() {
         game.stats.get("custom", "minecraft:trigger_trapped_chest"),
         1
     );
+}
+
+/// `CraftingTableBlock.useWithoutItem`, `BrewingStandBlock.useWithoutItem` and
+/// the furnaces' `openContainer` award their statistic after `openMenu`, to the
+/// player who opened the menu.
+#[test]
+#[ignore = "daily"]
+fn a_crafting_table_furnace_or_brewing_stand_counts_for_the_player_who_opens_it() {
+    const BLOCKS: [(&str, &str); 5] = [
+        (
+            "minecraft:crafting_table",
+            "minecraft:interact_with_crafting_table",
+        ),
+        ("minecraft:furnace", "minecraft:interact_with_furnace"),
+        (
+            "minecraft:blast_furnace",
+            "minecraft:interact_with_blast_furnace",
+        ),
+        ("minecraft:smoker", "minecraft:interact_with_smoker"),
+        (
+            "minecraft:brewing_stand",
+            "minecraft:interact_with_brewingstand",
+        ),
+    ];
+    with_guests(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        for (i, (block, stat)) in BLOCKS.into_iter().enumerate() {
+            let pos = [i as i32, 64, 8];
+            let state = game.pack.assets.registry.default_state(block).unwrap();
+            game.world.set(pos[0], pos[1], pos[2], state).unwrap();
+            let guest = game
+                .as_guest(12, |guest| {
+                    for _ in 0..2 {
+                        guest.open_block_effect_menu(pos);
+                    }
+                    guest.stats.get("custom", stat)
+                })
+                .unwrap();
+            assert_eq!(guest, 2, "{block}: the guest's {stat}");
+            assert_eq!(game.stats.get("custom", stat), 0, "{block}: the host's");
+            game.open_block_effect_menu(pos);
+            assert_eq!(game.stats.get("custom", stat), 1, "{block}: the host's");
+        }
+    });
 }
 
 /// A refused `openMenu` does not stop the block's `useWithoutItem`: it awards
