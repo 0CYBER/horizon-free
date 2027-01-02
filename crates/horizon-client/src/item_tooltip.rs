@@ -458,7 +458,9 @@ pub fn firework_lines(
     let mut lines = Vec::new();
     let fireworks = match data.and_then(|d| d.fireworks.as_ref()) {
         Some((flight, explosions)) => Some((*flight, explosions.as_slice())),
-        None => (&*stack.item == "minecraft:firework_rocket").then_some((1, &[][..])),
+        None => (&*stack.item == "minecraft:firework_rocket"
+            && !removes(stack, "minecraft:fireworks"))
+        .then_some((1, &[][..])),
     };
     if let Some((flight, explosions)) = fireworks
         && display.shows("minecraft:fireworks")
