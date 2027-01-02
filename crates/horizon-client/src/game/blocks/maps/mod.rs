@@ -2305,21 +2305,18 @@ impl Game<'_> {
             })
             .collect()
     }
-    /// `renderTwoHandedMap`: map `id` held in both hands, in view space (the
-    /// arms under it: `first_person::map_arm_poses`).
+    /// `renderTwoHandedMap`: map `id` held in both hands, in view space, on its
+    /// `first_person::two_handed_map_base` (the arms under it: `map_arm_poses`).
     pub(super) fn two_handed_map_geometry(
         &mut self,
-        to_world: glam::Mat4,
+        base: glam::Mat4,
         attack: f32,
-        inverse_height: f32,
         id: i32,
         light: u32,
         out: &mut Vec<Vertex>,
     ) {
         use horizon_core::geometry::trig::Mth;
         let deg = |d: f32| d.to_radians();
-        let base = to_world
-            * horizon_client::first_person::two_handed_map_base(self.pitch, inverse_height, attack);
         let swing = (attack.sqrt() * std::f32::consts::PI).msin();
         let m = base
             * glam::Mat4::from_rotation_x(deg(swing * 20.0))

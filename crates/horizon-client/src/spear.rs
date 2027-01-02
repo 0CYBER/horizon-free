@@ -418,16 +418,23 @@ pub fn third_person_use_item(
 /// `SpearAnimations.firstPersonAttack`, after `applyItemArmTransform`: the
 /// jab (a STAB swing), `attack` into the swing.
 pub fn first_person_attack(attack: f32, right: bool) -> Mat4 {
+    first_person_attack_from(attack, right, 0.0, true)
+}
+
+/// `SpearAnimations.firstPersonAttack` with its last two arguments: the jab turned
+/// (if `rotate`) about a point moved up by `translation`.
+pub fn first_person_attack_from(attack: f32, right: bool, translation: f32, rotate: bool) -> Mat4 {
     let invert = if right { 1.0 } else { -1.0 };
     let start = in_out_sine(progress(attack, 0.0, 0.05));
     let middle = out_back(progress(attack, 0.05, 0.2));
     let end = in_out_expo(progress(attack, 0.4, 1.0));
+    let turn = if rotate { -70.0 * (start - end) } else { 0.0 };
     Mat4::from_translation(Vec3::new(
         invert * 0.1 * (start - middle),
-        -0.075 * (start - end),
+        -0.075 * (start - end) + translation,
         0.65 * (start - middle),
-    )) * Mat4::from_rotation_x((-70.0 * (start - end)).to_radians())
-        * Mat4::from_translation(Vec3::new(0.0, 0.0, -0.25 * (end - middle)))
+    )) * Mat4::from_rotation_x(turn.to_radians())
+        * Mat4::from_translation(Vec3::new(0.0, -translation, -0.25 * (end - middle)))
 }
 
 /// `SpearAnimations.thirdPersonAttackHand`: what a STAB swing adds to the

@@ -349,12 +349,17 @@ fn brush_transform(left: bool, remaining: f32, partial: f32) -> glam::Mat4 {
 }
 
 /// `renderPlayerArm` up to `renderPlayerHand`: the pose of the bare `left`
-/// or right arm.
-pub fn player_arm_pose(left: bool, inverse_height: f32, attack: f32) -> glam::Mat4 {
+/// or right arm. A `stab` swing jabs the resting arm.
+pub fn player_arm_pose(left: bool, inverse_height: f32, attack: f32, stab: bool) -> glam::Mat4 {
     use glam::{Mat4, Vec3};
     use horizon_core::geometry::trig::Mth;
     let f = if left { -1.0 } else { 1.0 };
     let pi = std::f32::consts::PI;
+    let (attack, jab) = if stab {
+        (0.0, crate::spear::first_person_attack(attack, !left))
+    } else {
+        (attack, Mat4::IDENTITY)
+    };
     let root = attack.sqrt();
     let x = -0.3 * (root * pi).msin();
     let y = 0.4 * (root * std::f32::consts::TAU).msin();
@@ -369,6 +374,7 @@ pub fn player_arm_pose(left: bool, inverse_height: f32, attack: f32) -> glam::Ma
     )) * Mat4::from_rotation_y(deg(f * 45.0))
         * Mat4::from_rotation_y(deg(f * y_rot * 70.0))
         * Mat4::from_rotation_z(deg(f * z_rot * -20.0))
+        * jab
         * Mat4::from_translation(Vec3::new(-f, 3.6, 3.5))
         * Mat4::from_rotation_z(deg(f * 120.0))
         * Mat4::from_rotation_x(deg(200.0))
@@ -378,15 +384,20 @@ pub fn player_arm_pose(left: bool, inverse_height: f32, attack: f32) -> glam::Ma
 
 /// `renderTwoHandedMap` up to its arms: the swing, the tilt from the view
 /// pitch (`calculateMapTilt`) and the turn towards the player.
-pub fn two_handed_map_base(pitch: f32, inverse_height: f32, attack: f32) -> glam::Mat4 {
+pub fn two_handed_map_base(pitch: f32, inverse_height: f32, attack: f32, stab: bool) -> glam::Mat4 {
     use glam::{Mat4, Vec3};
     use horizon_core::geometry::trig::Mth;
     let pi = std::f32::consts::PI;
-    let y_swing = -0.2 * (attack * pi).msin();
-    let z_swing = -0.4 * (attack.sqrt() * pi).msin();
+    let swing = if stab {
+        crate::spear::first_person_attack_from(attack, true, 0.0, false)
+    } else {
+        let y_swing = -0.2 * (attack * pi).msin();
+        let z_swing = -0.4 * (attack.sqrt() * pi).msin();
+        Mat4::from_translation(Vec3::new(0.0, -y_swing / 2.0, z_swing))
+    };
     let tilt = (1.0 - pitch / 45.0 + 0.1).clamp(0.0, 1.0);
     let tilt = -(tilt * pi).mcos() * 0.5 + 0.5;
-    Mat4::from_translation(Vec3::new(0.0, -y_swing / 2.0, z_swing))
+    swing
         * Mat4::from_translation(Vec3::new(
             0.0,
             0.04 + inverse_height * -1.2 + tilt * -0.5,
@@ -405,6 +416,7 @@ pub fn map_arm_poses(
     pitch: f32,
     inverse_height: f32,
     attack: f32,
+    stab: bool,
 ) -> Vec<(bool, glam::Mat4)> {
     use glam::{Mat4, Vec3};
     let deg = |d: f32| d.to_radians();
@@ -413,11 +425,11 @@ pub fn map_arm_poses(
             let f = if left { -1.0 } else { 1.0 };
             let m = Mat4::from_translation(Vec3::new(f * 0.125, -0.125, 0.0))
                 * Mat4::from_rotation_z(deg(f * 10.0))
-                * player_arm_pose(left, inverse_height, attack);
+                * player_arm_pose(left, inverse_height, attack, stab);
             vec![(left, m)]
         }
         MapHold::TwoHanded => {
-            let base = two_handed_map_base(pitch, inverse_height, attack)
+            let base = two_handed_map_base(pitch, inverse_height, attack, stab)
                 * Mat4::from_rotation_y(deg(90.0));
             [false, true]
                 .into_iter()
@@ -436,26 +448,30 @@ pub fn map_arm_poses(
 
 /// `renderOneHandedMap` up to `renderMap`: the pose of a map in the hand on
 /// the `left` or right arm (its arm: [`map_arm_poses`]).
-pub fn one_handed_map_pose(left: bool, inverse_height: f32, attack: f32) -> glam::Mat4 {
+pub fn one_handed_map_pose(left: bool, inverse_height: f32, attack: f32, stab: bool) -> glam::Mat4 {
     use glam::{Mat4, Vec3};
     use horizon_core::geometry::trig::Mth;
     let invert = if left { -1.0 } else { 1.0 };
     let pi = std::f32::consts::PI;
     let root = attack.sqrt();
     let x_swing = (root * pi).msin();
+    let swing = if stab {
+        crate::spear::first_person_attack_from(attack, !left, -0.3, true)
+    } else {
+        Mat4::from_translation(Vec3::new(
+            invert * -0.5 * x_swing,
+            0.4 * (root * std::f32::consts::TAU).msin() - 0.3 * x_swing,
+            -0.3 * (attack * pi).msin(),
+        )) * Mat4::from_rotation_x((x_swing * -45.0).to_radians())
+            * Mat4::from_rotation_y((invert * x_swing * -30.0).to_radians())
+    };
     Mat4::from_translation(Vec3::new(invert * 0.125, -0.125, 0.0))
         * Mat4::from_translation(Vec3::new(
             invert * 0.51,
             -0.08 + inverse_height * -1.2,
             -0.75,
         ))
-        * Mat4::from_translation(Vec3::new(
-            invert * -0.5 * x_swing,
-            0.4 * (root * std::f32::consts::TAU).msin() - 0.3 * x_swing,
-            -0.3 * (attack * pi).msin(),
-        ))
-        * Mat4::from_rotation_x((x_swing * -45.0).to_radians())
-        * Mat4::from_rotation_y((invert * x_swing * -30.0).to_radians())
+        * swing
 }
 
 /// `FirstPersonHandsAndItems.evaluateWhichHandsToRender`: whether the main
@@ -1191,7 +1207,7 @@ mod item_pose_tests {
             ),
         ];
         for (left, inverse_height, attack, want) in cases {
-            let got = one_handed_map_pose(left, inverse_height, attack).to_cols_array();
+            let got = one_handed_map_pose(left, inverse_height, attack, false).to_cols_array();
             for (g, w) in got.iter().zip(want) {
                 assert!(
                     (g - w).abs() < 1e-5,
@@ -1234,7 +1250,7 @@ mod item_pose_tests {
             ]),
         ];
         for (left, inverse_height, attack, want) in one {
-            let arms = map_arm_poses(MapHold::OneHanded, left, 0.0, inverse_height, attack);
+            let arms = map_arm_poses(MapHold::OneHanded, left, 0.0, inverse_height, attack, false);
             assert_eq!(arms.len(), 1, "one arm under a one-handed map");
             assert_eq!(arms[0].0, left, "the arm of the hand holding it");
             near(
@@ -1270,11 +1286,81 @@ mod item_pose_tests {
             ]),
         ];
         for (pitch, inverse_height, attack, right, left) in two {
-            let arms = map_arm_poses(MapHold::TwoHanded, false, pitch, inverse_height, attack);
+            let arms = map_arm_poses(
+                MapHold::TwoHanded,
+                false,
+                pitch,
+                inverse_height,
+                attack,
+                false,
+            );
             assert_eq!(arms.len(), 2, "both arms under a two-handed map");
             assert_eq!((arms[0].0, arms[1].0), (false, true), "right, then left");
             near(arms[0].1, right, &format!("two right {pitch}"));
             near(arms[1].1, left, &format!("two left {pitch}"));
+        }
+    }
+    /// Vanilla's PoseStack calls for a STAB swing, replayed (column-major).
+    fn assert_pose(got: glam::Mat4, want: [f32; 16], what: &str) {
+        let want = glam::Mat4::from_cols_array(&want);
+        assert!(got.abs_diff_eq(want, 1e-5), "{what}: {got:?}");
+    }
+    #[test]
+    fn a_stab_swing_jabs_the_empty_hand_and_a_one_handed_map() {
+        // (left, inverse height, attack, applyArmSwing's arm, submitOneHandedMap's map)
+        #[rustfmt::skip]
+        let cases: [(bool, f32, f32, [f32; 16], [f32; 16]); 2] = [
+            (false, 0.0, 0.1, [
+                0.4284513, -0.8751926, 0.2246495, 0.0,
+                0.1805306, -0.1606969, -0.9703531, 0.0,
+                0.8853464, 0.4563052, 0.0891482, 0.0,
+                0.8678447, -0.8313448, -0.2254845, 1.0,
+            ], [
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 0.3420201, -0.9396926, 0.0,
+                0.0, 0.9396926, 0.3420201, 0.0,
+                0.6394210, -0.2528568, -0.9214462, 1.0,
+            ]),
+            (true, 0.25, 0.7, [
+                0.0144349, 0.9818003, 0.1893669, 0.0,
+                -0.1867741, 0.1887009, -0.9641097, 0.0,
+                -0.9822968, -0.0214520, 0.1860987, 0.0,
+                -0.6533430, -1.2574196, -0.4337339, 1.0,
+            ], [
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 0.8191520, -0.5735764, 0.0,
+                0.0, 0.5735764, 0.8191520, 0.0,
+                -0.6350000, -0.5250573, -0.8196789, 1.0,
+            ]),
+        ];
+        for (left, height, attack, arm, map) in cases {
+            let got = player_arm_pose(left, height, attack, true);
+            assert_pose(got, arm, &format!("arm {attack}"));
+            let got = one_handed_map_pose(left, height, attack, true);
+            assert_pose(got, map, &format!("map {attack}"));
+        }
+    }
+    #[test]
+    fn a_stab_swing_moves_a_two_handed_map_without_turning_it() {
+        // (pitch, inverse height, attack, submitTwoHandedMap after applyTwoHandedMapTilt)
+        #[rustfmt::skip]
+        let cases: [(f32, f32, f32, [f32; 16]); 2] = [
+            (0.0, 0.0, 0.1, [
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 0.0871557, -0.9961947, 0.0,
+                0.0, 0.9961947, 0.0871557, 0.0,
+                0.0044210, -0.5350000, -0.4523159, 1.0,
+            ]),
+            (30.0, 0.2, 0.7, [
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 0.8323230, -0.5542910, 0.0,
+                0.0, 0.5542910, 0.8323230, 0.0,
+                0.0, -0.4355111, -0.5950000, 1.0,
+            ]),
+        ];
+        for (pitch, height, attack, want) in cases {
+            let got = two_handed_map_base(pitch, height, attack, true);
+            assert_pose(got, want, &format!("two-handed {attack}"));
         }
     }
     #[test]

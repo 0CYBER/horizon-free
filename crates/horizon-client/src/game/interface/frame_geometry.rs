@@ -375,6 +375,8 @@ impl Game<'_> {
             let none = (drawn.current).is_some_and(|c| c.animation.kind == 0);
             let progress = attack;
             let attack = if none { 0.0 } else { attack };
+            // SwingAnimationType.STAB: a swing of this hand jabs, whatever it holds now.
+            let stab = (drawn.current).is_some_and(|c| c.hand == hand && c.animation.kind == 2);
             // The main hand on its arm, the off hand on the other one.
             let left = self.settings.main_hand_left != (hand == Hand::Off);
             // A Legacy sword held up hides the off hand's shield.
@@ -390,7 +392,12 @@ impl Game<'_> {
                 }
                 // renderPlayerArm
                 let m = to_world
-                    * horizon_client::first_person::player_arm_pose(left, inverse_height, attack);
+                    * horizon_client::first_person::player_arm_pose(
+                        left,
+                        inverse_height,
+                        attack,
+                        stab,
+                    );
                 runs.push((out.len() as u32, 0));
                 self.mark_hand_material(out.len(), None);
                 self.first_person_arm(left, m, packed, a, &mut out);
@@ -398,14 +405,17 @@ impl Game<'_> {
             };
             let item_id = self.rendered_item_id(&stack.item);
             if let Some(id) = maps::map_id(&stack) {
-                use horizon_client::first_person::{MapHold, map_arm_poses, one_handed_map_pose};
+                use horizon_client::first_person::{
+                    MapHold, map_arm_poses, one_handed_map_pose, two_handed_map_base,
+                };
                 let hold = MapHold::of(hand, off_hand_empty);
                 // renderOneHandedMap and renderTwoHandedMap: the arms under
                 // the map, unless the player is invisible.
                 if !self.own_invisible() {
                     runs.push((out.len() as u32, 0));
                     self.mark_hand_material(out.len(), None);
-                    for (arm, pose) in map_arm_poses(hold, left, self.pitch, inverse_height, attack)
+                    for (arm, pose) in
+                        map_arm_poses(hold, left, self.pitch, inverse_height, attack, stab)
                     {
                         self.first_person_arm(arm, to_world * pose, packed, a, &mut out);
                     }
@@ -414,15 +424,14 @@ impl Game<'_> {
                 self.mark_hand_material(out.len(), Some(&stack.item));
                 match hold {
                     MapHold::TwoHanded => self.two_handed_map_geometry(
-                        to_world,
+                        to_world * two_handed_map_base(self.pitch, inverse_height, attack, stab),
                         attack,
-                        inverse_height,
                         id,
                         packed,
                         &mut out,
                     ),
                     MapHold::OneHanded => self.held_map(
-                        to_world * one_handed_map_pose(left, inverse_height, attack),
+                        to_world * one_handed_map_pose(left, inverse_height, attack, stab),
                         id,
                         packed,
                         &mut out,
@@ -483,13 +492,7 @@ impl Game<'_> {
                     a,
                 ),
                 _ if spinning => ItemPose::SpinAttack,
-                // ItemInHandRenderer: a STAB swing of this hand jabs.
-                _ if drawn
-                    .current
-                    .is_some_and(|c| c.hand == hand && c.animation.kind == 2) =>
-                {
-                    ItemPose::Stab
-                }
+                _ if stab => ItemPose::Stab,
                 _ => ItemPose::Swing,
             };
             let mut m = to_world
