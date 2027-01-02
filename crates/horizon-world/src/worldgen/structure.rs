@@ -407,6 +407,10 @@ impl StructureResources {
             {
                 let mut wet = state.clone();
                 wet.properties.insert("waterlogged".into(), "true".into());
+                // CandleBlock and CampfireBlock.placeLiquid put the flame out.
+                if state.name.ends_with("candle") || state.name.ends_with("campfire") {
+                    wet.properties.insert("lit".into(), "false".into());
+                }
                 if let Some(wet) = registry.id(&wet) {
                     waterlogged.insert(id, wet);
                 }
@@ -521,8 +525,31 @@ impl StructureResources {
 
 #[cfg(test)]
 mod tests {
-    use super::template_path;
+    use super::{StateTransforms, StructureResources, template_path};
+    use crate::registry::{BlockRegistry, BlockStateId};
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_flooded_candle_goes_out() {
+        let (mut tag, _) = horizon_core::nbt::parse_snbt(
+            r#"{DataVersion:0,states:[
+            {id:"minecraft:candle",properties:{lit:"true",waterlogged:"false"}},
+            {id:"minecraft:candle",properties:{lit:"true",waterlogged:"true"}},
+            {id:"minecraft:candle",properties:{lit:"false",waterlogged:"true"}}],
+            defaults:{"minecraft:candle":0}}"#,
+        )
+        .unwrap();
+        *tag.get_mut("DataVersion").unwrap() = horizon_core::nbt::Tag::Int(crate::DATA_VERSION);
+        let registry = BlockRegistry::from_nbt(&tag).unwrap();
+        let resources = StructureResources::new(
+            &registry,
+            StateTransforms::default(),
+            Path::new("unused"),
+            Default::default(),
+            &Default::default(),
+        );
+        assert_eq!(resources.waterlogged[&BlockStateId(0)], BlockStateId(2));
+    }
 
     #[test]
     fn template_paths_stay_inside_the_template_root() {
