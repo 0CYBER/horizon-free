@@ -1035,6 +1035,9 @@ pub(super) fn benchmark_candidates(req: BenchRequest<'_>) -> BenchmarkReport {
             &ring,
             deadline,
         );
+        // The culler outlives the run: left bound, it keeps this scene's depth and its
+        // pyramid until a world frame binds the window's, which MSAA never does.
+        cull_ref.forget_depth();
         report.hiz_on_ns = hiz_on;
         report.hiz_off_ns = hiz_off;
     }
