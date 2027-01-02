@@ -247,6 +247,7 @@ mod tests {
             vertical_collision: false,
             horizontal_collision: false,
             size_answer: None,
+            last_move: None,
         }
     }
 

@@ -234,6 +234,7 @@ pub fn item_entity_from_nbt(tag: &Tag, id: u32, bob_offset: f32) -> Option<ItemE
         // The caller gives it the own random that drew its UUID and bobOffs.
         random: horizon_core::random::EntityRandom::own(LegacyRandom::new(0)),
         size_answer: None,
+        last_move: None,
     })
 }
 

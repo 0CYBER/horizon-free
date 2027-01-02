@@ -150,3 +150,41 @@ fn an_item_expiring_in_a_cactus_is_hurt_before_it_despawns() {
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0].0, "minecraft:entity_damage");
 }
+
+/// `ItemEntity.tick` moves a resting item only when `(tickCount + getId()) % 4 == 0`; until then
+/// `applyEffectsFromBlocksForLastMovements` takes it through its last move again. The healths are
+/// the 26.4.1 server's for four ids in a row (`items landing past blocks`).
+#[test]
+#[ignore = "daily"]
+fn an_item_that_lands_past_cactuses_is_hurt_until_it_next_moves() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 70.0, 8.5)).unwrap());
+    game.update_chunk_tickets();
+    let registry = &game.pack.assets.registry;
+    let stone = registry.default_state("minecraft:stone").unwrap();
+    let cactus = registry.default_state("minecraft:cactus").unwrap();
+    for z in 4..8 {
+        game.world.set(11, 69, z, stone).unwrap();
+        game.world.set(10, 71, z, cactus).unwrap();
+        game.world.set(10, 72, z, cactus).unwrap();
+        let at = [11.07, 73.2, f64::from(z) + 0.5];
+        game.spawn_item(
+            ItemStack::new("minecraft:stone", 64),
+            at,
+            [0.0, -4.0, 0.0],
+            0,
+        );
+    }
+    for (rests, item) in (0..).zip(game.dropped.iter_mut()) {
+        item.id = rests;
+        // Its first tick lands it, and it moves again after resting for `rests` ticks.
+        item.ticks = 6 - 2 * rests;
+    }
+    game.ticked_entities_through = u32::MAX;
+    for _ in 0..5 {
+        game.tick_items();
+    }
+    let left: Vec<_> = game.dropped.iter().map(|i| (i.id, i.health)).collect();
+    assert_eq!(left, [(0, 3), (1, 1)]);
+}

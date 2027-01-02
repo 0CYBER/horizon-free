@@ -64,6 +64,7 @@ fn make_item(id: u32, kind: &str, count: u32, at: Vec3, age: i32, pickup_delay: 
         stuck: Vec3::ZERO,
         was_touching_water: false,
         size_answer: None,
+        last_move: None,
     }
 }
 

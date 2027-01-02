@@ -1,13 +1,11 @@
 use super::*;
-use horizon_world::registry::BlockRegistry;
+use horizon_world::{entity_move::MovementRecord, registry::BlockRegistry};
 
 /// What the block effects need to know besides the item and its blocks.
 #[derive(Clone, Copy, Default)]
 pub struct ItemSurroundings<'a> {
     /// `Entity.isInRain`.
     pub in_rain: bool,
-    /// The move the item asked for, whose axis order the walk follows.
-    pub original: Option<Vec3>,
     /// The states' own shapes, for the powder snow and the filled cauldrons that put the
     /// item out. None: they do not.
     pub registry: Option<&'a BlockRegistry>,
@@ -26,9 +24,17 @@ struct StepEffects {
 }
 
 impl ItemEntity {
+    /// The move whose blocks reach the item this tick: the one it just made or, at rest, its last.
+    pub fn contact_move(&self) -> MovementRecord {
+        self.last_move.unwrap_or(MovementRecord {
+            from: self.previous,
+            to: self.position,
+            original: None,
+        })
+    }
     /// `Entity.applyEffectsFromBlocks` after the move: lava, fire, cactus, water,
-    /// powder snow and cauldrons reach the item along the whole way from `previous` to
-    /// `position`, then rain (`in_rain`, `Entity.isInRain`) puts it out. Each hit posts `entity_damage` at the
+    /// powder snow and cauldrons reach the item along its whole [`ItemEntity::contact_move`],
+    /// then rain (`in_rain`, `Entity.isInRain`) puts it out. Each hit posts `entity_damage` at the
     /// item's position, and the hit that destroys it ends the pass. The burning of
     /// `Entity.baseTick` is [`ItemEntity::burning_tick`]'s.
     pub fn environment_tick(
@@ -85,10 +91,13 @@ impl ItemEntity {
         let was_on_fire = self.fire_ticks > 0;
         let (mut lava_hits, mut lava_killed) = (0, false);
         let mut put_out_by = Vec::new();
-        let (from, to, target) = (self.previous, self.position, self.bounds());
-        let bounds_at = move |p: Vec3| target.move_by(p.subtract(to));
+        let movement = self.contact_move();
+        let (from, to) = (movement.from, movement.to);
+        let (bounds, position) = (self.bounds(), self.position);
+        let bounds_at = move |p: Vec3| bounds.move_by(p.subtract(position));
         // Water, powder snow and cauldrons only matter to an item that burns already or catches fire on the way.
-        let near = crate::block_contact::contacts_moving(world, facts, bounds_at(from), target);
+        let near =
+            crate::block_contact::contacts_moving(world, facts, bounds_at(from), bounds_at(to));
         let harmful = near & (FIRE | SOUL_FIRE | CACTUS | LAVA | LAVA_CAULDRON) != 0;
         let mut steps: Vec<StepEffects> = Vec::new();
         if harmful || was_on_fire {
@@ -97,7 +106,7 @@ impl ItemEntity {
                 bounds_at,
                 from,
                 to,
-                around.original,
+                movement.original,
                 |at, _, start, end, step| {
                     let state = world.block(at.x, at.y, at.z);
                     let contact = facts.contact(state);

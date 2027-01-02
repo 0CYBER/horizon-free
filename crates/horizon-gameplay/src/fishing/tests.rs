@@ -161,6 +161,7 @@ fn reeling_an_item_requests_an_immediate_motion_update() {
         stuck: Vec3::ZERO,
         was_touching_water: false,
         size_answer: None,
+        last_move: None,
     };
 
     pull_item(&mut item, Vec3::new(0.5, 0.1, -0.2));

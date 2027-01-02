@@ -110,6 +110,7 @@ mod tests {
                 horizon_core::random::LegacyRandom::new(0),
             ),
             size_answer: None,
+            last_move: None,
         };
         let step = item.tick_move(
             &game.world,

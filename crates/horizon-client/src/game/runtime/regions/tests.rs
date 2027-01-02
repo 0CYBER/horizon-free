@@ -2758,6 +2758,7 @@ fn worker_region_resolves_end_gateway_travel_and_arrivals() {
             was_touching_water: false,
             support: Default::default(),
             size_answer: None,
+            last_move: None,
         };
         game.dropped.push(item);
 
@@ -3765,6 +3766,7 @@ fn dropped_item(id: u32, pos: horizon_core::geometry::Vec3, item: &str) -> crate
         was_touching_water: false,
         support: Default::default(),
         size_answer: None,
+        last_move: None,
     }
 }
 

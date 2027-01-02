@@ -340,6 +340,8 @@ impl Game<'_> {
                         new.support = slot.support;
                     }
                     new.random = slot.random.clone();
+                    new.ticks = slot.ticks;
+                    new.last_move = slot.last_move;
                     new.needs_sync = slot.needs_sync || slot.no_gravity != new.no_gravity;
                     // The item keeps its place in its section; a `Pos` into another
                     // section files it there after the items already in it.

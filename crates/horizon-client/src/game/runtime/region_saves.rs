@@ -1371,6 +1371,7 @@ mod tests {
                 was_touching_water: false,
                 support: Default::default(),
                 size_answer: None,
+                last_move: None,
             };
             item.stack
                 .data_mut()

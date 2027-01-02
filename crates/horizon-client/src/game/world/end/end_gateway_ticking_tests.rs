@@ -48,6 +48,7 @@ fn item(id: u32, at: Vec3) -> ItemEntity {
         stuck: Vec3::ZERO,
         was_touching_water: false,
         size_answer: None,
+        last_move: None,
     }
 }
 

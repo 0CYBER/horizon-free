@@ -207,9 +207,8 @@ impl Game<'_> {
         let mut effects = mod_api::InsideEffects::default();
         let mut inside = ItemInside { game: self, item };
         let movement = horizon_world::entity_move::MovementRecord {
-            from: inside.item.previous,
-            to: inside.item.position,
             original: None,
+            ..inside.item.contact_move()
         };
         let mut visited = crate::fast_hash::FxHashSet::default();
         let _ = horizon_client::block_contact::sweep_movements(

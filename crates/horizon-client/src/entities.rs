@@ -281,6 +281,9 @@ pub struct ItemEntity {
     /// What `entity_size` answered for its standing pose and vanilla size (`EntityEvent.Size`):
     /// `dims` and `bounds` use it while it holds.
     pub size_answer: Option<crate::pose::SizeAnswer>,
+    /// `Entity.finalMovementsThisTick`: the last move, whose blocks reach the item again in each
+    /// tick it rests (`applyEffectsFromBlocksForLastMovements`). None before its first move.
+    pub last_move: Option<horizon_world::entity_move::MovementRecord>,
 }
 /// What `Entity.doWaterSplashEffect` asks the level to do for a dropped item.
 /// Particles are drawn on the client (`Level.addParticle` is empty on the
@@ -912,6 +915,7 @@ fn dropped_item(at: Vec3, stack: ItemStack) -> ItemEntity {
         stuck: Vec3::ZERO,
         was_touching_water: false,
         size_answer: None,
+        last_move: None,
     }
 }
 

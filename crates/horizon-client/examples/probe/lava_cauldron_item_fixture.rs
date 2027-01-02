@@ -89,6 +89,7 @@ pub fn main() -> horizon_client::Result<()> {
             vertical_collision: false,
             horizontal_collision: false,
             size_answer: None,
+            last_move: None,
         };
         output.push_str(f[0]);
         for _ in 0..2 {

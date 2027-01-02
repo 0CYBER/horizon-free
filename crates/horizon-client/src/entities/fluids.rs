@@ -520,6 +520,7 @@ mod tests {
             stuck: Vec3::ZERO,
             was_touching_water: false,
             size_answer: None,
+            last_move: None,
         };
         let mut still = item.clone();
         assert!(still.tick(

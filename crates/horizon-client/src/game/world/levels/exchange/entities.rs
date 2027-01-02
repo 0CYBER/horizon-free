@@ -602,6 +602,7 @@ impl Travellers {
             relocate!(item);
             item.section_order = 0;
             item.support.supporting_block = None;
+            item.last_move = None;
             item.needs_sync = true;
         }
         for m in &mut self.mobs {

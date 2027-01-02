@@ -775,7 +775,6 @@ impl Game<'_> {
                         &resolver,
                         horizon_client::entities::ItemSurroundings {
                             in_rain,
-                            original,
                             registry: Some(&self.pack.assets.registry),
                         },
                         |world, damage| item_refuses!(self, item_id, saved, world, damage),

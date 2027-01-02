@@ -34,6 +34,7 @@ fn item(id: u32, x: f64, y: f64, z: f64) -> ItemEntity {
         stuck: Vec3::ZERO,
         was_touching_water: false,
         size_answer: None,
+        last_move: None,
     }
 }
 /// `hopper_suck`'s test: some item box meets the hopper's SUCK_AABB.

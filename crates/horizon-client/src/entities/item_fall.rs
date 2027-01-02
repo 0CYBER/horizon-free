@@ -51,6 +51,7 @@ impl ItemEntity {
                 horizon_core::random::LegacyRandom::new(0),
             ),
             size_answer: None,
+            last_move: None,
         }
     }
     /// `Entity.updateFallDistanceAndCheckFallDamage` after the item's move: `reset_clip` is the cast
