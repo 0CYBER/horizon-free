@@ -62,6 +62,7 @@ fn humanoid_mobs_draw_the_elytra_they_wear() {
         "minecraft:piglin",
         "minecraft:piglin_brute",
         "minecraft:zombified_piglin",
+        "minecraft:mannequin",
     ] {
         let drawn = wings(&game, &wearing(&game, id, elytra()));
         assert!(!drawn.is_empty(), "{id} draws its elytra");
@@ -91,6 +92,14 @@ fn humanoid_mobs_draw_the_elytra_they_wear() {
         (ratio - 0.5).abs() < 0.01,
         "baby wings are half size: {ratio}"
     );
+
+    // `AvatarRenderer` animates them: a crouching mannequin's wings move with its pose.
+    let mut mannequin = wearing(&game, "minecraft:mannequin", elytra());
+    let standing = wings(&game, &mannequin);
+    mannequin.extra.crouching = true;
+    mannequin.tick_avatar_pose(false);
+    let crouching = wings(&game, &mannequin);
+    assert!(standing.iter().zip(&crouching).any(|(a, b)| a.pos != b.pos));
 
     // An enchanted elytra draws the armour glint over the wings.
     let mut enchanted = ItemStack::new("minecraft:elytra", 1);

@@ -848,7 +848,7 @@ mod tests {
         let mut recorder = StockLayerRecorder::new(&player, ctx);
         assert_eq!(recorder.draw_stock_layer(StockLayer::Cape), Ok(()));
         assert_eq!(recorder.draw_stock_layer(StockLayer::Cape), Ok(()));
-        assert!(!supported_for_species(Species::Mannequin).contains(StockLayer::Wings));
+        assert!(!supported_for_species(Species::Villager).contains(StockLayer::Wings));
         assert_eq!(
             recorder.draw_stock_layer(StockLayer::Armor(
                 ArmorLayerSlot::Chest,

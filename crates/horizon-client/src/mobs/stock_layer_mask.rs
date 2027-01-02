@@ -173,6 +173,7 @@ pub const fn supported_for_species(species: Species) -> StockLayerMask {
             .with(StockLayer::CustomHead)
             .union(StockLayerMask::BOTH_HANDS),
         Species::Mannequin => StockLayerMask::ALL_ARMOR
+            .with(StockLayer::Wings)
             .with(StockLayer::CustomHead)
             .union(StockLayerMask::BOTH_HANDS),
         Species::Giant => StockLayerMask::ALL_ARMOR.union(StockLayerMask::BOTH_HANDS),

@@ -1229,7 +1229,8 @@ impl Game<'_> {
     /// zombie villager, skeleton, stray, wither skeleton, bogged, parched,
     /// piglin, piglin brute or zombified piglin draws the elytra its chest slot
     /// holds, on the baby elytra model while it is a baby. A mob never glides or
-    /// crouches, so its `elytraAnimationState` rests at the standing angles.
+    /// crouches, so its `elytraAnimationState` rests at the standing angles. A mannequin
+    /// has the player's renderer, so its wings follow its pose as a player's do.
     pub(in crate::game) fn humanoid_mob_wings_geometry(
         &self,
         m: &Mob,
@@ -1243,6 +1244,10 @@ impl Game<'_> {
                 .contains(mod_api::StockLayer::Wings)
         {
             return;
+        }
+        if horizon_client::mobs::render::avatar(m) {
+            let chest = m.extra.slot_id(horizon_items::equipment::CHEST);
+            return self.player_elytra_geometry(m, chest, camera, partial, light, out);
         }
         use horizon_client::mobs::finalize;
         // `getEquipmentIfRenderable`'s copy of the chest stack, its

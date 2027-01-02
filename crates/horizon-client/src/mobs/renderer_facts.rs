@@ -82,12 +82,12 @@ pub fn head_transforms(species: Species) -> Option<HeadTransforms> {
     })
 }
 
-/// The species whose renderer extends `HumanoidMobRenderer`, which adds a `WingsLayer`:
+/// The species whose renderer adds a `WingsLayer`: the mannequin's `AvatarRenderer`, and those of
+/// `HumanoidMobRenderer`, which are
 /// `AbstractZombieRenderer`'s (the zombie, husk, drowned and frostbite), `AbstractSkeletonRenderer`'s,
 /// `ZombieVillagerRenderer`, `PiglinRenderer` and `ZombifiedPiglinRenderer`. The illagers, villagers
-/// and other humanoid shapes draw no wings. `ArmorStandRenderer` and `AvatarRenderer` add a
-/// `WingsLayer` too: a stand is no species of this table, and a mannequin's wings are not drawn yet
-/// (`tools/test_renderer_facts_parity.py` reports them as standing apart).
+/// and other humanoid shapes draw no wings. `ArmorStandRenderer` adds a `WingsLayer` too, but a stand
+/// is no species of this table.
 pub fn has_wings_layer(species: Species) -> bool {
     matches!(
         species,
@@ -104,5 +104,6 @@ pub fn has_wings_layer(species: Species) -> bool {
             | Species::Piglin
             | Species::PiglinBrute
             | Species::ZombifiedPiglin
+            | Species::Mannequin
     )
 }

@@ -23,12 +23,7 @@ except ImportError:
 # less, which must not read as agreement.
 THROWN = {'minecraft:snowball', 'minecraft:egg', 'minecraft:ender_pearl', 'minecraft:ice_ball',
           'minecraft:llama_spit'}
-KNOWN = {
-    # Vanilla's `AvatarRenderer` adds a `WingsLayer`. Horizon draws a mannequin's head layer through
-    # `render::avatar`, but its wings through the mobs' table, which leaves the mannequin out: a
-    # mannequin's elytra draws no wings yet. A difference of its own, left for its own change.
-    ('minecraft:mannequin', 'wings'): 'Horizon draws no wings on a mannequin yet',
-}
+KNOWN = {}
 
 
 def read(path):
