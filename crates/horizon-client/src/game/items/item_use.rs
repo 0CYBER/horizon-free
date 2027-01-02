@@ -189,7 +189,7 @@ impl Game<'_> {
     /// goat horns, 0 for the rest, then a mod's answer. A `consumable` or
     /// `blocks_attacks` the server's patch adds counts as the item's own
     /// (`Item.getUseDuration` reads the stack's components).
-    pub(super) fn use_duration(&self, stack: &ItemStack) -> i32 {
+    pub(in crate::game) fn use_duration(&self, stack: &ItemStack) -> i32 {
         let info = self.items().get(&stack.item);
         let (patched_ticks, patched_blocks) = horizon_client::item_sync::patched_use(stack);
         let mut duration = match &*stack.item {
@@ -596,7 +596,7 @@ impl Game<'_> {
 
     /// `Player.canEat(canAlwaysEat)` for `stack`, food that is eaten only
     /// when hungry, then a mod's answer.
-    pub(super) fn can_eat(&self, stack: Option<&ItemStack>, can_always_eat: bool) -> bool {
+    pub(in crate::game) fn can_eat(&self, stack: Option<&ItemStack>, can_always_eat: bool) -> bool {
         let vanilla = can_always_eat
             || self.creative
             || self
