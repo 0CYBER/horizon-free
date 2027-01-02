@@ -1963,6 +1963,32 @@ fn an_aborted_respawn_leaves_the_surviving_portal_crystals_beams_on() {
         assert_eq!(left, vec![(9001, beam), (9002, beam), (9003, beam)]);
     });
 }
+/// `DragonRespawnStage.PREPARING_TO_SUMMON_PILLARS` at tick 50: the growl reaches the
+/// guests as level event 3001 alone, not as a sound packet heard 1024 blocks away.
+#[test]
+#[ignore = "daily"]
+fn the_respawn_growl_is_sent_as_a_level_event() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.dim = super::super::Dim::End;
+        let at = Vec3::new(3.5, 65.0, 0.5);
+        game.crystals.clear();
+        game.crystals.push(Crystal::new(9000, at, false, 0));
+        game.fight.respawn_crystals = vec![RespawnCrystal::At(at)];
+        game.fight.respawn = Some((Respawn::Preparing, 50));
+        game.level_outbox.events.clear();
+        // Capturing is what a `Game` open to the network does.
+        game.audio.capture = Some(Vec::new());
+        game.tick_respawn();
+        let sent: Vec<_> = game
+            .level_outbox
+            .events
+            .iter()
+            .map(|e| (e.kind, e.pos, e.data))
+            .collect();
+        assert_eq!(sent, [(3001, [0, 128, 0], 0)]);
+        assert!(game.audio.capture.as_ref().unwrap().is_empty());
+    });
+}
 /// #11334: a crystal the player destroys carries them into its blast:
 /// `EndCrystal.hurtServer` builds the explosion source from the hit's
 /// causing entity, so a bystander's hurt reads `player_explosion` from

@@ -241,13 +241,8 @@ pub(super) fn end_arrival_transition(
                     } else {
                         "minecraft:air"
                     };
-                    if &*game.block_name(p) != name {
-                        // Portal arrivals rebuild the platform with drops enabled.
-                        game.with_level(|b, level, ticks| {
-                            b.destroy_block(level, ticks, BlockPos::new(p[0], p[1], p[2]), true);
-                        });
-                        game.set_state_named(p, name, &[])?;
-                    }
+                    // Portal arrivals rebuild the platform with drops enabled.
+                    game.drop_previous_and_set(p, name)?;
                 }
             }
         }
@@ -1305,10 +1300,24 @@ impl Game<'_> {
         Ok(())
     }
 
-    /// EndPodiumFeature(active).place at `origin` (the portal level).
+    /// `EndPodiumFeature.dropPreviousAndSetBlock`: another block at `pos` is
+    /// destroyed with its drops before `name` takes its place.
+    fn drop_previous_and_set(&mut self, pos: [i32; 3], name: &str) -> Result<()> {
+        if &*self.block_name(pos) != name {
+            self.with_level(|b, level, ticks| {
+                b.destroy_block(level, ticks, BlockPos::new(pos[0], pos[1], pos[2]), true);
+            });
+            self.set_state_named(pos, name, &[])?;
+        }
+        Ok(())
+    }
+
+    /// EndPodiumFeature(active).place at `origin` (the portal level). The active
+    /// one drops what it replaces with end stone, air or portal; bedrock never does.
     pub(super) fn place_podium(&mut self, origin: [i32; 3], active: bool) -> Result<()> {
-        for y in origin[1] - 1..=origin[1] + 32 {
-            for z in origin[2] - 4..=origin[2] + 4 {
+        // BlockPos.betweenClosed: x fastest, then y, then z.
+        for z in origin[2] - 4..=origin[2] + 4 {
+            for y in origin[1] - 1..=origin[1] + 32 {
                 for x in origin[0] - 4..=origin[0] + 4 {
                     let d =
                         (x - origin[0]).pow(2) + (y - origin[1]).pow(2) + (z - origin[2]).pow(2);
@@ -1332,7 +1341,11 @@ impl Game<'_> {
                     } else {
                         "minecraft:air"
                     };
-                    self.set_state_named([x, y, z], name, &[])?;
+                    if active && name != "minecraft:bedrock" {
+                        self.drop_previous_and_set([x, y, z], name)?;
+                    } else {
+                        self.set_state_named([x, y, z], name, &[])?;
+                    }
                 }
             }
         }
@@ -1346,9 +1359,9 @@ impl Game<'_> {
         let registry = &self.pack.assets.registry.clone();
         for (facing, d) in [
             ("north", [0, -1]),
+            ("east", [1, 0]),
             ("south", [0, 1]),
             ("west", [-1, 0]),
-            ("east", [1, 0]),
         ] {
             let Some(default) = registry.default_state("minecraft:wall_torch") else {
                 continue;

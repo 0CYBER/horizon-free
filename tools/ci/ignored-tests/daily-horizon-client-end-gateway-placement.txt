@@ -2,3 +2,4 @@
 horizon-client game::dragon::gateway_tests::a_gateway_waits_for_its_chunks_and_a_removed_one_stays_removed lib daily resources
 horizon-client game::server_travel::hold_tests::a_gateway_jump_holds_the_player_until_its_exit_is_found lib daily resources
 horizon-client game::dragon::gateway_tests::a_won_fight_places_and_remembers_its_portal_at_the_heightmaps_top lib daily resources
+horizon-client game::dragon::gateway_tests::a_lit_exit_portal_drops_the_blocks_it_replaces lib daily resources

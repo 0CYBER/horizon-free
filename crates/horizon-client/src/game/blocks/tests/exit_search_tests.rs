@@ -228,3 +228,41 @@ fn the_chunk_of_the_first_non_portal_position_waits() {
         vec![(1, 0), (2, 0), (3, 0)]
     );
 }
+
+/// `PoiManager.getInChunk` reads the level's own sections, so a data pack's taller level
+/// links its portals above y 319 and below y -64 too.
+#[test]
+#[ignore = "daily"]
+fn an_exit_portal_outside_the_vanilla_build_height_is_found() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    let dir = temp_save("tall-level");
+    let shape = LevelShape::new(-128, 512, 512, true, false).unwrap();
+    game.save = Arc::new(SaveDir::new(dir.clone(), shape));
+    game.world.shape = shape;
+    let portal = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:nether_portal")
+        .unwrap();
+    for y in [340, -100] {
+        game.streaming
+            .insert_remote(&mut game.world, Chunk::with_layout(2, 0, shape.column()));
+        for width in 0..2 {
+            for height in 0..3 {
+                game.world.set(36 + width, y + height, 8, portal).unwrap();
+            }
+        }
+        let at = BlockPos::new(36, y, 8);
+        let ExitSearch::Found(found, rectangle) = game.search_exit_portal(&plan_at(at)) else {
+            panic!("the portal at y {y} is found");
+        };
+        assert_eq!(found, at);
+        assert_eq!((rectangle.axis1_size, rectangle.axis2_size), (2, 3));
+        // Four blocks beside the portal: without it, that is where the arrival would be.
+        let centre = game.arrival_centre(&plan_at(BlockPos::new(32, y, 8)));
+        assert_eq!(centre, Vec3::new(36.5, f64::from(y), 8.5));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

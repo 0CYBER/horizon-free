@@ -346,15 +346,10 @@ impl Game<'_> {
             }
         }
     }
-    /// `LevelEvent 3001`: the dragon's growl over the island.
+    /// `level.levelEvent(3001, new BlockPos(0, 128, 0), 0)`: the dragon's growl,
+    /// heard within 64 blocks of it.
     fn respawn_growl(&mut self) {
-        let pitch = 0.8 + self.world.random.next_float() * 0.3;
-        self.audio.play(
-            "minecraft:entity.ender_dragon.growl",
-            Some([0.5, 128.5, 0.5]),
-            64.0,
-            pitch,
-        );
+        self.level_event_at(3001, [0, 128, 0], 0);
     }
     fn set_respawn(&mut self, stage: Option<Respawn>) {
         self.fight.respawn = stage.map(|s| (s, 0));

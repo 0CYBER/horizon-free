@@ -230,7 +230,7 @@ impl Game<'_> {
             {
                 return Err(PortalError::ChunksNotLoaded);
             }
-            let y = self.motion_top_in(target_dim, target.world, spawn[0], spawn[2]);
+            let y = self.motion_top_in(target.world, spawn[0], spawn[2]);
             [
                 f64::from(spawn[0]) + 0.5,
                 f64::from(y),

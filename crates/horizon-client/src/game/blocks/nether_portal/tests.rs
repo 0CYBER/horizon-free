@@ -1146,3 +1146,32 @@ fn end_portal_falling_block_respects_disable_gravity_block_duplication() {
         }
     }
 }
+
+/// `Entity.adjustSpawnLocation`: out of the End an entity lands on the spawn column's
+/// MOTION_BLOCKING_NO_LEAVES top, which counts chests, slabs and hoppers but no leaves.
+#[test]
+#[ignore = "daily"]
+fn an_entity_leaving_the_end_lands_on_top_of_the_block_at_spawn() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        let chunk = horizon_client::chunk::Chunk::empty(0, 0);
+        game.world.chunks.insert((0, 0), Arc::new(chunk));
+        for (x, top, height) in [
+            (1, "minecraft:chest", 65),
+            (2, "minecraft:hopper", 65),
+            (3, "minecraft:smooth_stone_slab", 65),
+            (4, "minecraft:water", 65),
+            (5, "minecraft:oak_leaves", 64),
+            (6, "minecraft:cobweb", 64),
+        ] {
+            for (y, name) in [(63, "minecraft:stone"), (64, top)] {
+                let state = game.pack.assets.registry.default_state(name).unwrap();
+                game.world.set(x, y, 8, state).unwrap();
+            }
+            let spawn = BlockPos::new(x, 64, 8);
+            let plan = Plan::end_portal(Dim::End, Dim::Overworld, spawn, 0.25, 0.25);
+            let at = game.end_portal_exit(&plan);
+            let wanted = Vec3::new(f64::from(x) + 0.5, f64::from(height), 8.5);
+            assert_eq!(at, wanted, "{top}");
+        }
+    });
+}

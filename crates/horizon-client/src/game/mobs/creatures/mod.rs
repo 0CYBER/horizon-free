@@ -60,7 +60,6 @@ use horizon_client::actions::Action;
 use horizon_client::{
     Result,
     arrows::EntityHit,
-    blocks::Fluid,
     collisions::{PowderSnowSubject, SceneCollisions},
     crafting::Recipes,
     graphics::EntityCullingMode,

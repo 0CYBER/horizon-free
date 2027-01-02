@@ -1617,24 +1617,17 @@ impl Game<'_> {
             "ocean_floor" => HeightmapType::OceanFloor,
             "motion_blocking" => HeightmapType::MotionBlocking,
             "motion_blocking_no_leaves" => HeightmapType::MotionBlockingNoLeaves,
-            _ => HeightmapType::WorldSurface,
+            _ => return self.surface_height(x, z),
         };
-        let facts = self.res.facts();
         let properties = &self.pack.assets.properties;
         for y in (self.world.bottom_y()..self.world.top_y()).rev() {
             let state = self.world.block(x, y, z);
-            // `Heightmap.NOT_AIR` is `!state.isAir()`, so cave air and void
-            // air are skipped as well as air.
-            if facts.is_air(state) {
-                continue;
-            }
-            if kind == HeightmapType::WorldSurface
-                || kind.is_opaque(properties.heightmap_state(state))
-            {
+            if kind.is_opaque(properties.heightmap_state(state)) {
                 return y + 1;
             }
         }
-        self.world.bottom_y()
+        // An empty column: the level's lowest Y, 0 in the Nether and the End.
+        self.world.shape.min_y
     }
     /// A `store` modifier: a new callback in the source's chain.
     fn store_source(&mut self, c: &Context, s: Source) -> R<Source> {

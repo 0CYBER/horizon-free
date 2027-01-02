@@ -1,2 +1,4 @@
 # Village siege zombie finalized at the world origin (#20758), using prepared vanilla resources.
 horizon-client game::raids::siege_origin_tests::siege_zombie_rolls_at_the_origins_difficulty lib daily resources
+# The surface raids and sieges spawn on, up to the top of the level.
+horizon-client game::raids::entity_ticking_tests::a_raid_finds_the_surface_above_the_nether_roof lib daily resources

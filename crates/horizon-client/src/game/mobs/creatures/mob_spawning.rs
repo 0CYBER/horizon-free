@@ -351,26 +351,27 @@ impl Game<'_> {
             .collect();
         serde_json::json!({ "count": self.mobs.len(), "near": list, "projectiles": self.creatures.projectiles.len() })
     }
-    /// Highest motion-blocking (no leaves) block + 1 (Heightmap MOTION_BLOCKING_NO_LEAVES).
+    /// `getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z)`: one above
+    /// the highest block in its tag or holding a fluid.
     pub(in crate::game) fn motion_top(&self, x: i32, z: i32) -> i32 {
-        self.motion_top_in(self.dim, &self.world, x, z)
+        self.motion_top_in(&self.world, x, z)
     }
     /// [`Self::motion_top`] in any open level's world (in place or parked).
     pub(in crate::game) fn motion_top_in(
         &self,
-        dim: Dim,
         world: &horizon_client::world::World,
         x: i32,
         z: i32,
     ) -> i32 {
-        let top = if dim == Dim::Nether { 127 } else { 319 };
-        for y in (world.bottom_y()..=top).rev() {
-            let f = self.res.facts().get(world.block(x, y, z));
-            if (f.full_collision || f.fluid != Fluid::None) && !f.name.ends_with("leaves") {
-                return y + 1;
-            }
-        }
-        world.bottom_y()
+        use horizon_world::{heightmap::HeightmapType, worldgen::terrain::TerrainBlockStates};
+        let properties = &self.pack.assets.properties;
+        (world.shape.min_y..world.shape.max_y())
+            .rev()
+            .find(|&y| {
+                HeightmapType::MotionBlockingNoLeaves
+                    .is_opaque(properties.heightmap_state(world.block(x, y, z)))
+            })
+            .map_or(world.shape.min_y, |y| y + 1)
     }
     /// What the generator finalizes this level's structure mobs with.
     pub(in crate::game) fn share_spawn_conditions(&self) {

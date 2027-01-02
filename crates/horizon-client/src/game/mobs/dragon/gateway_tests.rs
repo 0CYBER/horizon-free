@@ -91,3 +91,82 @@ fn a_won_fight_places_and_remembers_its_portal_at_the_heightmaps_top() {
         assert_eq!(&**name, "minecraft:end_portal");
     });
 }
+
+/// `EndPodiumFeature.dropPreviousAndSetBlock`: the active podium drops the blocks that its
+/// portal, air and end stone replace, the torches of the podium before it included; its bedrock
+/// and the inactive podium drop nothing.
+#[test]
+#[ignore = "daily"]
+fn a_lit_exit_portal_drops_the_blocks_it_replaces() {
+    use horizon_client::{containers::BlockEntity, items::ItemStack};
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.dim = Dim::End;
+        for (x, z) in [(-1, -1), (-1, 0), (0, -1), (0, 0)] {
+            game.world
+                .chunks
+                .insert((x, z), Arc::new(Chunk::empty(x, z)));
+        }
+        let fill = |game: &mut crate::game::Game<'_>| {
+            for ([x, y, z], name) in [
+                ([1, 62, 1], "minecraft:oak_planks"), // above the portal: air
+                ([3, 60, 0], "minecraft:white_wool"), // below the rim: end stone
+                ([3, 61, 0], "minecraft:dirt"),       // the rim: bedrock
+            ] {
+                let state = game.pack.assets.registry.default_state(name).unwrap();
+                game.world.set(x, y, z, state).unwrap();
+            }
+            game.dropped.clear();
+        };
+        let dropped = |game: &crate::game::Game<'_>| {
+            let mut items: Vec<_> = game
+                .dropped
+                .iter()
+                .map(|d| (d.stack.item.to_string(), d.stack.count))
+                .collect();
+            items.sort();
+            items
+        };
+        let origin = [0, 61, 0];
+
+        fill(game);
+        game.place_podium(origin, false).unwrap();
+        assert!(dropped(game).is_empty());
+
+        // A filled shulker box where the portal goes.
+        fill(game);
+        let registry = &game.pack.assets.registry;
+        let shulker = registry.default_state("minecraft:shulker_box").unwrap();
+        game.world.set(1, 61, 0, shulker).unwrap();
+        let mut slots = vec![None; 27];
+        slots[0] = Some(ItemStack::new("minecraft:diamond", 5));
+        game.world
+            .block_entities
+            .insert((1, 61, 0), BlockEntity::Chest(slots));
+        game.place_podium(origin, true).unwrap();
+        assert_eq!(
+            dropped(game),
+            [
+                ("minecraft:oak_planks".to_owned(), 1),
+                ("minecraft:shulker_box".to_owned(), 1),
+                ("minecraft:torch".to_owned(), 1),
+                ("minecraft:torch".to_owned(), 1),
+                ("minecraft:torch".to_owned(), 1),
+                ("minecraft:torch".to_owned(), 1),
+                ("minecraft:white_wool".to_owned(), 1),
+            ]
+        );
+        let kept: u32 = game
+            .dropped
+            .iter()
+            .filter_map(|d| d.stack.data())
+            .flat_map(|data| data.container.iter())
+            .map(|(_, stack)| stack.count)
+            .sum();
+        assert_eq!(kept, 5, "the box keeps its contents");
+        assert_eq!(&*game.block_name([1, 61, 0]), "minecraft:end_portal");
+        assert_eq!(&*game.block_name([3, 60, 0]), "minecraft:end_stone");
+        assert_eq!(&*game.block_name([1, 62, 1]), "minecraft:air");
+        assert_eq!(&*game.block_name([3, 61, 0]), "minecraft:bedrock");
+    });
+}
