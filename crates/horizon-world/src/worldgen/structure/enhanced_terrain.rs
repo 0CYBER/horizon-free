@@ -315,6 +315,7 @@ mod tests {
             waterlogging: None,
             enhanced_terrain: own.map(Arc::new),
             ground_level: 1,
+            corner_constraint: None,
         })
     }
 

@@ -11,6 +11,12 @@ impl<R: RandomSource> super::super::structure::jigsaw::JigsawContext for Structu
 where
     R::Positional: Clone + Send + Sync,
 {
+    fn density(&mut self, function: &str, pos: [i32; 3]) -> Option<f64> {
+        let sampler = self.pipeline.corner_densities.get(function)?;
+        // `SamplerContext.EMPTY_UNCACHED`.
+        let value = sampler.sample_value(&mut SamplerContext::default(), pos);
+        Some(f64::from(value.ok()?))
+    }
     // Structure.GenerationContext.heightAccessor: the chunk, so the level's range.
     fn min_y(&self) -> i32 {
         self.pipeline.settings.level_min_y

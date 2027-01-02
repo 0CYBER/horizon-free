@@ -989,6 +989,34 @@ impl GeneratorData {
         )
     }
 
+    /// Each `density_function` of the template pools' `corner_constraint`s, as JSON.
+    pub(super) fn corner_constraint_functions(&self) -> BTreeSet<String> {
+        fn walk(value: &serde_json::Value, found: &mut BTreeSet<String>) {
+            if let Some(list) = value.get("corner_constraint").and_then(|v| v.as_array()) {
+                found.extend(
+                    list.iter()
+                        .filter_map(|p| Some(p.get("density_function")?.to_string())),
+                );
+            }
+            match value {
+                serde_json::Value::Array(list) => list.iter().for_each(|v| walk(v, found)),
+                serde_json::Value::Object(map) => map.values().for_each(|v| walk(v, found)),
+                _ => {}
+            }
+        }
+        let mut found = BTreeSet::new();
+        let pools = self
+            .structure_resources
+            .iter()
+            .flat_map(|raw| raw.pools.values());
+        for pool in pools.filter(|json| json.contains("\"corner_constraint\"")) {
+            if let Ok(value) = serde_json::from_str(pool) {
+                walk(&value, &mut found);
+            }
+        }
+        found
+    }
+
     fn decoded_structure_registry(
         &self,
     ) -> Option<&super::super::structure::start::StructureRegistry> {

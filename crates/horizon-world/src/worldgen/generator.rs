@@ -337,6 +337,7 @@ struct PipelineCore<R: RandomSource> {
     feature_seed_salt: std::sync::atomic::AtomicI64,
     /// The noise settings' `debug_functions`: label and sampler.
     debug_density: Vec<(String, Arc<dyn DensitySampler>)>,
+    corner_densities: BTreeMap<String, Arc<dyn DensitySampler>>,
     spawn_position: std::sync::OnceLock<[i32; 2]>,
     /// A superflat world: its layers stand where the noise terrain would.
     flat: Option<FlatLayers>,

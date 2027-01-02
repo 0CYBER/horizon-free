@@ -399,6 +399,9 @@ impl<'a> LandContext<'a> {
 }
 
 impl JigsawContext for LandContext<'_> {
+    fn density(&mut self, function: &str, pos: [i32; 3]) -> Option<f64> {
+        self.inner.density(function, pos)
+    }
     fn min_y(&self) -> i32 {
         self.min_y
     }

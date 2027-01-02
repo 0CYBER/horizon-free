@@ -19,6 +19,7 @@ fn a_start_across_an_aliased_edge_bears_on_the_terrain_moved_back() {
             element: Arc::new(PoolElement::Feature {
                 feature: "t:f".into(),
                 projection: Projection::Rigid,
+                corner_constraint: None,
             }),
             position: [x, 60, z],
             ground_level_delta: 1,

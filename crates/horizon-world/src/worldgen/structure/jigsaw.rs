@@ -14,6 +14,7 @@ use std::{
 use {
     super::{
         LazyTemplate, Mirror, Rotation, StructureResources, StructureTemplate,
+        corner_constraint::CornerConstraint,
         processor::{PlaceSettings, Processor, ProcessorList, place_in_world},
     },
     horizon_core::bounding_box::BoundingBox,
@@ -78,14 +79,17 @@ pub enum PoolElement {
         /// getGroundLevelDelta: 1, or Formations' `ground_level`
         /// (`"horizon:ground_level"`).
         ground_level: i32,
+        corner_constraint: Option<Arc<CornerConstraint>>,
     },
     Feature {
         feature: String,
         projection: Projection,
+        corner_constraint: Option<Arc<CornerConstraint>>,
     },
     List {
         elements: Vec<PoolElement>,
         projection: Projection,
+        corner_constraint: Option<Arc<CornerConstraint>>,
     },
 }
 #[derive(Clone, Debug)]
@@ -210,6 +214,12 @@ impl PoolElement {
             Some(p) => Ok(p),
             None => projection(value),
         };
+        let corner_constraint = || {
+            value
+                .get("corner_constraint")
+                .map(|v| CornerConstraint::decode(v).map(Arc::new))
+                .transpose()
+        };
         Ok(match kind {
             "minecraft:empty_pool_element" => Self::Empty,
             // Lithostitched's elements place what their `delegate` places;
@@ -259,11 +269,13 @@ impl PoolElement {
                             .and_then(|g| i32::try_from(g).ok())
                             .ok_or(DecodeError::Field("horizon:ground_level"))?,
                     },
+                    corner_constraint: corner_constraint()?,
                 }
             }
             "minecraft:feature_pool_element" => Self::Feature {
                 feature: pool_id(&value["feature"])?,
                 projection: projection()?,
+                corner_constraint: corner_constraint()?,
             },
             "minecraft:list_pool_element" => {
                 let p = projection()?;
@@ -289,6 +301,7 @@ impl PoolElement {
                         })
                         .collect::<Result<_, _>>()?,
                     projection: p,
+                    corner_constraint: corner_constraint()?,
                 }
             }
             _ => return Err(DecodeError::Field("pool element type")),
@@ -317,6 +330,7 @@ impl PoolElement {
                 waterlogging,
                 enhanced_terrain,
                 ground_level,
+                corner_constraint,
                 ..
             } => {
                 let kind = if *legacy {
@@ -353,27 +367,35 @@ impl PoolElement {
                         super::processor::json_to_nbt(&terrain.definition),
                     ));
                 }
-                Tag::compound(entries)
+                with_corners(entries, corner_constraint.as_deref())
             }
             Self::Feature {
                 feature,
                 projection,
-            } => Tag::compound([
-                ("element_type", text("minecraft:feature_pool_element")),
-                ("feature", text(feature)),
-                ("projection", text(projection.saved_name())),
-            ]),
+                corner_constraint,
+            } => with_corners(
+                vec![
+                    ("element_type", text("minecraft:feature_pool_element")),
+                    ("feature", text(feature)),
+                    ("projection", text(projection.saved_name())),
+                ],
+                corner_constraint.as_deref(),
+            ),
             Self::List {
                 elements,
                 projection,
-            } => Tag::compound([
-                ("element_type", text("minecraft:list_pool_element")),
-                (
-                    "elements",
-                    Tag::List(elements.iter().map(Self::save).collect()),
-                ),
-                ("projection", text(projection.saved_name())),
-            ]),
+                corner_constraint,
+            } => with_corners(
+                vec![
+                    ("element_type", text("minecraft:list_pool_element")),
+                    (
+                        "elements",
+                        Tag::List(elements.iter().map(Self::save).collect()),
+                    ),
+                    ("projection", text(projection.saved_name())),
+                ],
+                corner_constraint.as_deref(),
+            ),
         }
     }
     pub fn projection(&self) -> Projection {
@@ -453,6 +475,32 @@ impl PoolElement {
             }
         }
     }
+    /// This element's or its delegate's `corner_constraint`.
+    fn corner_constraint(&self) -> Option<&CornerConstraint> {
+        match self {
+            Self::Empty => None,
+            Self::Custom { delegate, .. } => delegate.corner_constraint(),
+            Self::Single {
+                corner_constraint, ..
+            }
+            | Self::Feature {
+                corner_constraint, ..
+            }
+            | Self::List {
+                corner_constraint, ..
+            } => corner_constraint.as_deref(),
+        }
+    }
+    /// Whether the element may stand in `bounds`, by its `corner_constraint`.
+    pub(super) fn corners_allow(
+        &self,
+        bounds: BoundingBox,
+        context: &mut (impl JigsawContext + ?Sized),
+    ) -> bool {
+        self.corner_constraint().is_none_or(|constraint| {
+            constraint.test(bounds, |function, pos| context.density(function, pos))
+        })
+    }
     /// `StructurePoolElement.getGroundLevelDelta` for this element or its delegate.
     pub fn ground_level_delta(&self) -> i32 {
         match self {
@@ -471,6 +519,18 @@ impl PoolElement {
             _ => None,
         }
     }
+}
+fn with_corners(
+    mut entries: Vec<(&str, Tag)>,
+    corner_constraint: Option<&CornerConstraint>,
+) -> Tag {
+    if let Some(constraint) = corner_constraint {
+        entries.push((
+            "corner_constraint",
+            super::processor::json_to_nbt(&constraint.source),
+        ));
+    }
+    Tag::compound(entries)
 }
 /// `StructureTemplate.getJigsaws`: palette chosen by a position-seeded random.
 /// Connector states use plain `BlockState.rotate`, not the placement-only rotate Part.
@@ -1091,6 +1151,11 @@ pub type PlaceFeature<'a, W, R> =
 
 /// The world queries jigsaw assembly needs from the chunk generator.
 pub trait JigsawContext {
+    /// The level's value of the density function `function` (JSON), for
+    /// `corner_constraint`; `None` without a noise router.
+    fn density(&mut self, _function: &str, _pos: [i32; 3]) -> Option<f64> {
+        None
+    }
     fn min_y(&self) -> i32;
     fn max_y(&self) -> i32;
     /// ChunkGenerator.getBaseHeight (getFirstFreeHeight).
@@ -1429,6 +1494,9 @@ pub fn place_start(
     {
         return None;
     }
+    if !center.element.corners_allow(b, context) {
+        return None;
+    }
     let cy = bottom + local[1];
     Some(PlacedStart {
         position: [cx, cy, cz],
@@ -1558,12 +1626,12 @@ impl Placer<'_, '_> {
         let name = self.config.aliases.get(name).map_or(name, String::as_str);
         self.pools.get(name, self.resources, self.bindings)
     }
-    fn children(
+    fn children<C: JigsawContext + ?Sized>(
         &mut self,
         source_index: usize,
         context_free: Rc<RefCell<Free>>,
         depth: i32,
-        context: &mut (impl JigsawContext + ?Sized),
+        context: &mut C,
         random: &mut impl RandomSource,
     ) {
         let (source_element, source_position, source_rotation, source_box, source_ground) = {
@@ -1591,7 +1659,7 @@ impl Placer<'_, '_> {
             let target_pos: [i32; 3] = std::array::from_fn(|i| jigsaw.pos[i] + s[i]);
             let local_y = jigsaw.pos[1] - source_y;
             let mut height = i32::MIN;
-            let mut base_height = || {
+            let mut base_height = |context: &mut C| {
                 if height == i32::MIN {
                     height = context.base_height(
                         jigsaw.pos[0],
@@ -1682,7 +1750,7 @@ impl Placer<'_, '_> {
                         let target_y = if source_rigid && target_rigid {
                             source_y + delta_y
                         } else {
-                            base_height() - target_local_y
+                            base_height(context) - target_local_y
                         };
                         let offset = target_y - raw_y;
                         let mut target_box = raw_box.moved([0, offset, 0]);
@@ -1693,6 +1761,9 @@ impl Placer<'_, '_> {
                             target_box.max[1] = target_box.max[1].max(target_box.min[1] + size);
                         }
                         if !ignore_bounds && !children_free.borrow().fits(&target_box) {
+                            continue;
+                        }
+                        if !target.corners_allow(target_box, context) {
                             continue;
                         }
                         children_free.borrow_mut().removed.push(target_box);
@@ -1706,7 +1777,7 @@ impl Placer<'_, '_> {
                         } else if target_rigid {
                             target_y + target_local_y
                         } else {
-                            base_height() + delta_y / 2
+                            base_height(context) + delta_y / 2
                         };
                         self.pieces[source_index].junctions.push(Junction {
                             source_x: target_pos[0],

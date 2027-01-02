@@ -475,6 +475,7 @@ fn a_new_start_keeps_no_slack_in_its_piece_lists() {
         element: Arc::new(PoolElement::Feature {
             feature: "test:tree".into(),
             projection: Projection::Rigid,
+            corner_constraint: None,
         }),
         position: [0, 64, 0],
         ground_level_delta: 1,
@@ -522,6 +523,7 @@ fn saved_jigsaw_round_trip_and_whole_start_fallback() {
                 element: Arc::new(PoolElement::Feature {
                     feature: "test:tree".into(),
                     projection: Projection::TerrainMatching,
+                    corner_constraint: None,
                 }),
                 position: [-32 + i as i32, 60, 48],
                 ground_level_delta: i as i32 - 2,

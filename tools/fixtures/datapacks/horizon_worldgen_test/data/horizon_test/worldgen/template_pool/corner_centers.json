@@ -1,0 +1,14 @@
+{
+  "fallback": "minecraft:empty",
+  "elements": [
+    {"weight": 1, "element": {
+      "element_type": "minecraft:single_pool_element",
+      "location": "minecraft:village/plains/town_centers/plains_meeting_point_1",
+      "processors": "minecraft:empty",
+      "projection": "rigid",
+      "corner_constraint": [
+        {"density_function": "horizon_test:final_density", "acceptable_density": [-1000, 0], "padding": 2, "corners": "bottom", "required_corners": [1, 3]}
+      ]
+    }}
+  ]
+}
