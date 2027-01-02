@@ -357,3 +357,49 @@ fn a_stuck_arrow_runs_its_weapons_hit_block_effects() {
         std::fs::remove_dir_all(root).unwrap();
     });
 }
+
+/// `LargeFireball.onHit` and `WitherSkull.onHit` hurt what they struck before
+/// they explode, so the explosion destroys what that hurt made drop. What the
+/// explosion itself kills drops after it listed the entities, and stays.
+#[test]
+#[ignore = "daily"]
+fn an_exploding_shot_destroys_the_loot_of_its_own_hit() {
+    with_game(|game| {
+        game.load_server_loot();
+        let held =
+            "equipment:{mainhand:{id:\"minecraft:stone\",count:1}},drop_chances:{mainhand:2f}";
+        let chest = "oak_chest_boat 4.5 200 8.5 {Items:[{Slot:0b,id:\"minecraft:stone\",count:1}]}";
+        for shot in ["fireball", "wither_skull"] {
+            for (victim, kept) in [
+                (
+                    format!("villager 4.5 200 8.5 {{NoAI:1b,Health:1f,{held}}}"),
+                    0,
+                ),
+                (
+                    format!("villager 4.5 200 8.5 {{NoAI:1b,Health:10f,{held}}}"),
+                    1,
+                ),
+                (chest.to_owned(), 0),
+            ] {
+                assert!(game.run_command(&format!("summon {victim}")));
+                assert!(game.run_command(&format!(
+                    "summon {shot} 2.5 200.3 8.5 {{Motion:[1.5d,0d,0d]}}"
+                )));
+                for _ in 0..4 {
+                    game.tick_projectiles_now().unwrap();
+                }
+                game.tick_creatures().unwrap();
+                assert!(game.boats.is_empty(), "{shot}: {victim}");
+                assert!(!game.mobs.iter().any(|m| m.alive()), "{shot}: {victim}");
+                let stones = game
+                    .dropped
+                    .iter()
+                    .filter(|i| i.stack.item.as_ref() == "minecraft:stone")
+                    .count();
+                assert_eq!(stones, kept, "{shot}: {victim}");
+                game.mobs.clear();
+                game.dropped.clear();
+            }
+        }
+    });
+}

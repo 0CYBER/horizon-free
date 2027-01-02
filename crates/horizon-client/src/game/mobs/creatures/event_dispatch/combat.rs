@@ -87,18 +87,10 @@ impl Game<'_> {
         // as a magma cube's froglight, and experience) before
         // `eatEntity` removes it: a removed mob never reaches the
         // next tick's deaths, so it dies here first.
-        if let Some(m) = self
-            .mobs
-            .iter()
-            .find(|m| m.id == target && !m.alive() && !m.removed)
-            .cloned()
+        if self.mob_dies_now(target)
+            && let Some(m) = self.mobs.iter_mut().find(|m| m.id == target)
         {
-            if self.died.insert(target) {
-                self.mob_died(&m);
-            }
-            if let Some(m) = self.mobs.iter_mut().find(|m| m.id == target) {
-                m.removed = true;
-            }
+            m.removed = true;
         }
     }
 

@@ -150,14 +150,7 @@ impl Game<'_> {
         who: Option<Who>,
         at: [f64; 3],
     ) -> horizon_client::Result<()> {
-        // Projectile.getOwner: none once the owner is gone.
-        let live_owner = match p.owner {
-            Some(Who::Mob(id)) if self.mobs.iter().any(|m| m.id == id && !m.removed) => {
-                Some(Who::Mob(id))
-            }
-            Some(Who::Mob(_)) => None,
-            other => other,
-        };
+        let live_owner = self.live_owner(p);
         let owner = match live_owner {
             Some(Who::Mob(id)) => Some(id),
             _ => None,
@@ -237,6 +230,10 @@ impl Game<'_> {
                     None => false,
                 };
                 self.settle_creaking_hurt(id);
+                if killed {
+                    self.settle_direct_kill(id)?;
+                }
+                let broken = self.direct_hit_breaks(p, id, amount, kind);
                 if survived_hit && live_owner.is_some() {
                     self.mob_post_attack(
                         id,
@@ -254,7 +251,7 @@ impl Game<'_> {
                 {
                     m.add_effect("minecraft:wither", wither_ticks, 1);
                 }
-                if killed {
+                if killed || broken {
                     self.heal_skull_owner(p, live_owner);
                 }
             }

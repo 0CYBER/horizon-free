@@ -18,6 +18,23 @@ impl Game<'_> {
             self.particles.add(&options, [x, y, z], [xa, ya, za]);
         }
     }
+    /// `LivingEntity.die` right after the hit that killed the mob `id`, not
+    /// with the next tick's deaths, which then skip it. True when `id` is a
+    /// dead mob still in the level.
+    pub(in crate::game) fn mob_dies_now(&mut self, id: u32) -> bool {
+        let Some(m) = self
+            .mobs
+            .iter()
+            .find(|m| m.id == id && !m.alive() && !m.removed)
+            .cloned()
+        else {
+            return false;
+        };
+        if self.died.insert(id) {
+            self.mob_died(&m);
+        }
+        true
+    }
     /// LivingEntity.die / dropAllDeathLoot.
     pub(in crate::game) fn mob_died(&mut self, m: &Mob) {
         // The killing blow for the drop hooks.

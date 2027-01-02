@@ -566,7 +566,9 @@ impl Game<'_> {
                             self.settle_creaking_hurt(id);
                             if hurt {
                                 self.player_hurt_mob(p, id);
+                                self.settle_direct_kill(id)?;
                             }
+                            self.direct_hit_breaks(p, id, 6.0, source_kind);
                             self.shot_post_attack(
                                 p,
                                 who,

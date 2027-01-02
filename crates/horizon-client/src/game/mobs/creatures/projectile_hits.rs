@@ -194,12 +194,75 @@ impl Game<'_> {
             self.projectile_weapon_post_attack(p.owner, &weapon, who, direct, damage_type);
         }
     }
+    /// `LivingEntity.die` of the mob `id`, if the hit it just took killed it:
+    /// vanilla runs it inside `hurtServer`, after the hurt's own sounds and
+    /// armour wear. A shot that explodes needs the loot in the level before
+    /// `ServerExplosion.hurtEntities` lists what is in reach.
+    pub(in crate::game) fn settle_direct_kill(&mut self, id: u32) -> Result<()> {
+        let Some(mob) = self
+            .mobs
+            .iter_mut()
+            .find(|m| m.id == id && !m.alive() && !m.removed)
+        else {
+            return Ok(());
+        };
+        let hurt = std::mem::take(&mut mob.outbox);
+        self.handle_mob_events(hurt)?;
+        self.mob_dies_now(id);
+        Ok(())
+    }
     /// A projectile's hurt of `amount` on the boat or minecart `id`
     /// (`VehicleEntity.hurtServer`): even 0 shakes it (`Snowball`, `ThrownEgg`,
     /// `ThrownEnderpearl` `.onHitEntity`), 5 from a small fireball destroys it.
     pub(in crate::game) fn hurt_vehicle(&mut self, p: &Projectile, id: u32, amount: f32) {
+        self.hurt_vehicle_as(p, id, amount, self.projectile_damage_kind(p));
+    }
+    /// `Projectile.getOwner`: none once the owner is gone.
+    pub(in crate::game) fn live_owner(&self, p: &Projectile) -> Option<Who> {
+        p.owner.filter(|owner| match owner {
+            Who::Mob(id) => self.mobs.iter().any(|m| m.id == *id && !m.removed),
+            Who::Player => true,
+        })
+    }
+    /// The direct hit of a shot that then explodes (`LargeFireball.onHitEntity`,
+    /// `WitherSkull.onHitEntity`) on the boat, minecart or item frame `id`, whose
+    /// drops the explosion then finds in the level. True when the hit broke it.
+    pub(in crate::game) fn direct_hit_breaks(
+        &mut self,
+        p: &Projectile,
+        id: u32,
+        amount: f32,
+        kind: DamageKind,
+    ) -> bool {
+        let in_level = |g: &Self| {
+            g.boats.iter().any(|b| b.id == id)
+                || g.carts.iter().any(|c| c.id == id)
+                || g.item_frames.iter().any(|f| f.id == id)
+        };
+        if !in_level(self) {
+            return false;
+        }
+        let mut p = p.clone();
+        p.owner = self.live_owner(&p);
+        if self.item_frames.iter().any(|f| f.id == id) {
+            let (cause, creative) = self.projectile_source(p.owner, p.guest);
+            let damage_type = horizon_client::health::damage_type(kind, cause.is_some());
+            self.projectile_hurts_frame_from(id, cause, creative, damage_type);
+        } else {
+            self.hurt_vehicle_as(&p, id, amount, kind);
+        }
+        !in_level(self)
+    }
+    /// [`Self::hurt_vehicle`] with the damage source's own kind: a wither skull's
+    /// is `wither_skull`, or `magic` without an owner.
+    pub(in crate::game) fn hurt_vehicle_as(
+        &mut self,
+        p: &Projectile,
+        id: u32,
+        amount: f32,
+        damage_kind: DamageKind,
+    ) {
         let (cause, creative) = self.projectile_source(p.owner, p.guest);
-        let damage_kind = self.projectile_damage_kind(p);
         let damage_type = source_damage_type(Damage {
             kind: damage_kind,
             attacker: p.owner,
@@ -220,7 +283,7 @@ impl Game<'_> {
                     i,
                     amount,
                     creative,
-                    false,
+                    p.on_fire(),
                     super::minecarts::CartHit::projectile(p.owner, p.guest),
                 );
             }
