@@ -481,6 +481,36 @@ fn a_level_uses_items_on_a_block_with_no_player() {
 
 #[test]
 #[ignore = "daily"]
+fn a_level_places_a_block_item_on_every_face() {
+    use horizon_core::geometry::Direction;
+    use horizon_items::items::ItemStack;
+
+    with_game(|game| {
+        crate::game::native_server::fake_action_tests::fake(game, None, 0);
+        let registry = &game.pack.assets.registry;
+        let dirt = registry.default_state("minecraft:dirt").unwrap();
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        game.world.set(4, 70, 4, dirt).unwrap();
+        let level = game.level(game.dim.id()).unwrap();
+        for face in Direction::ALL {
+            assert_eq!(
+                game.level_use_item_on_block(
+                    level,
+                    [4, 70, 4],
+                    ItemStack::new("minecraft:stone", 1),
+                    face
+                ),
+                Ok(mod_api::InteractionResult::Success),
+                "{face:?}"
+            );
+            let [x, y, z] = face.normal();
+            assert_eq!(game.world.block(4 + x, 70 + y, 4 + z), stone, "{face:?}");
+        }
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn a_level_bone_meals_a_block_and_sets_a_biome_cell() {
     with_game(|game| {
         game.options.dedicated = Some(Vec::new());

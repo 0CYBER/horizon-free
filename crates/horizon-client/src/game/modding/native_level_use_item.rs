@@ -54,11 +54,17 @@ impl Game<'_> {
         };
         let normal = face.normal();
         let [x, y, z] = pos.map(f64::from);
-        // One and a half blocks out from the clicked face, looking back at it.
+        // Looking back at the clicked face from where the actor's own body (0.6 wide, 1.8 high,
+        // eyes at 1.62) leaves the cell before that face free: a block placed there would be
+        // refused otherwise (`Level.isUnobstructed`).
+        let out = match face {
+            Direction::Up => 3.25,
+            _ => 2.0,
+        };
         let eye = [
-            x + 0.5 + f64::from(normal[0]) * 1.5,
-            y + 0.5 + f64::from(normal[1]) * 1.5,
-            z + 0.5 + f64::from(normal[2]) * 1.5,
+            x + 0.5 + f64::from(normal[0]) * out,
+            y + 0.5 + f64::from(normal[1]) * out,
+            z + 0.5 + f64::from(normal[2]) * out,
         ];
         let yaw = match face {
             Direction::Up | Direction::Down => 0.0,
