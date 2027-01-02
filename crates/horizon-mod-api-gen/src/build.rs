@@ -46,6 +46,20 @@ pub fn generate(root: &Path, out_dir: &Path, target: Target) -> Result<(), Strin
     generate_output(root, out_dir, target, false)
 }
 
+/// The common API output. A native build without the Wasm guest only needs this file.
+pub fn generate_api_registration(root: &Path, out_dir: &Path) -> Result<(), String> {
+    let dir = root.join("crates/horizon-mod-api/src/parts");
+    // Registration discovers new concrete modules and fixture fragments by walking this tree.
+    if dir.is_dir() {
+        crate::rerun_if_changed(&dir.display());
+    }
+    write_if_changed(
+        out_dir.join("parts_registration_modules.rs"),
+        super::parts::registration_source(root)?,
+    )
+    .map_err(|e| e.to_string())
+}
+
 /// Generate the API guest and its snapshot-only hook record provenance.
 pub fn generate_api_snapshot(root: &Path, out_dir: &Path) -> Result<(), String> {
     generate_output(root, out_dir, Target::Api, true)
@@ -105,11 +119,7 @@ fn generate_output(
         ],
         Target::Api | Target::Vocab => {
             if matches!(target, Target::Api) {
-                write_if_changed(
-                    out_dir.join("parts_registration_modules.rs"),
-                    super::parts::registration_source(root)?,
-                )
-                .map_err(|e| e.to_string())?;
+                generate_api_registration(root, out_dir)?;
             }
             if matches!(target, Target::Vocab) {
                 write_vocab_output(
@@ -209,6 +219,27 @@ fn generated_source(
         super::internals::widen_generated(Path::new(name), code)
     } else {
         Ok(code)
+    }
+}
+
+#[cfg(test)]
+mod native_api_tests {
+    #[test]
+    fn native_api_only_needs_registration_sources() {
+        let tree = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let parts = tree.path().join("crates/horizon-mod-api/src/parts");
+        std::fs::create_dir_all(&parts).unwrap();
+        std::fs::write(parts.join("sample.rs"), "pub struct Sample;").unwrap();
+
+        crate::CAPTURED_RERUNS.set(Some(Vec::new()));
+        super::generate_api_registration(tree.path(), out.path()).unwrap();
+        let watched = crate::CAPTURED_RERUNS.take().unwrap();
+        assert!(watched.contains(&parts.display().to_string()));
+        let modules =
+            std::fs::read_to_string(out.path().join("parts_registration_modules.rs")).unwrap();
+        assert!(modules.contains("pub use sample::*;"));
+        assert!(!out.path().join("wire_guest_generated.rs").exists());
     }
 }
 

@@ -377,8 +377,9 @@ def lock_disagreements(slice_lock: dict, game_lock: dict) -> list[str]:
 
 
 def build_messages(arguments: list[str], target_dir: Path) -> list[dict]:
+    # Even the plain host build must supply the complete guest source for the SDK's byte comparison.
     output = run(["cargo", "check", "--locked", "-p", API, "--message-format", "json", *arguments], cwd=ROOT,
-                 env={**os.environ, "CARGO_TARGET_DIR": str(target_dir)})
+                 env={**os.environ, "CARGO_TARGET_DIR": str(target_dir), "HORIZON_SDK_API_SOURCE": "1"})
     return [json.loads(line) for line in output.splitlines() if line.startswith("{")]
 
 

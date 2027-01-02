@@ -237,6 +237,12 @@ class CollectTests(unittest.TestCase):
             self.collect(*builds)
         return refused.exception.code
 
+    def test_sdk_collection_requests_complete_output_without_enabling_host_features(self):
+        with patch.object(api_source, "run", return_value="") as cargo:
+            api_source.build_messages([], self.root / "target")
+        self.assertNotIn("--features", cargo.call_args.args[0])
+        self.assertEqual(cargo.call_args.kwargs["env"]["HORIZON_SDK_API_SOURCE"], "1")
+
     def test_generated_files_the_same_for_every_build_come_with_the_crate(self):
         files = self.collect(*(self.messages(build, "pub struct Hook;\n") for build in "abc"))
         self.assertEqual(files, {"crates/api/generated/gen.rs": b"pub struct Hook;\n",

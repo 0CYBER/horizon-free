@@ -22,6 +22,18 @@ fn main() {
         std::fs::write(out_dir.join(format!("{area}_fixtures.rs")), includes)
             .expect("writing Part fixture includes");
     }
-    horizon_mod_api_gen::generate(&root, &out_dir, horizon_mod_api_gen::Target::Api)
-        .expect("generating the mod API");
+    // Keep this in step with wire::wire_guest in lib.rs. Use Cargo's target arch, not
+    // cfg!(target_arch): this build script runs on the host even for a Wasm mod.
+    // The SDK archive compares the full generated sources across native/default, Wasm and
+    // native/all-features builds; keep that export independent of the consumer's feature set.
+    println!("cargo:rerun-if-env-changed=HORIZON_SDK_API_SOURCE");
+    let guest = std::env::var("CARGO_CFG_TARGET_ARCH").expect("Cargo target arch") == "wasm32"
+        || std::env::var_os("CARGO_FEATURE_WASM_GUEST").is_some()
+        || std::env::var("HORIZON_SDK_API_SOURCE").as_deref() == Ok("1");
+    if guest {
+        horizon_mod_api_gen::generate(&root, &out_dir, horizon_mod_api_gen::Target::Api)
+    } else {
+        horizon_mod_api_gen::generate_api_registration(&root, &out_dir)
+    }
+    .expect("generating the mod API");
 }
