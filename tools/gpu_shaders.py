@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Compile the compute shaders of the GPU chunk loader into the .spv files the game carries.
 
-    gpu_shaders.py            compile what changed (needs glslc and spirv-tools)
-    gpu_shaders.py --check    only say whether every .spv is made of the sources beside it (needs neither)
+    gpu_shaders.py              compile what changed (needs glslc and spirv-tools, of the versions in TOOLS)
+    gpu_shaders.py --check      only say whether every .spv is listed with the sources beside it (needs neither)
+    gpu_shaders.py --rebuild    compile every shader again, and say whether that gives the .spv files (needs both)
+
+tools/ci/fetch_glslc.py gets those versions.
 
 A .spv holds no game data: the game fills that in (`horizon_gpu_compute::spirv`). It says exactly what the CPU
 computes: every float operation has NoContraction, and f32 rounds to even and keeps signed zeros, infinities and NaN."""
@@ -21,6 +24,10 @@ FOLDERS = [ROOT / "crates/horizon-gpu-terrain/shaders"]
 SOURCES = "spv/sources.txt"  # each shader's name, and the hashes of what it was made of and of its .spv
 
 RULES = b"1"  # Raise it when `exact` or the flags of `compile_one` change: every .spv is out of date then.
+
+# What the .spv files are compiled and checked with. Another version writes other bytes: after a change here, raise
+# RULES and the packages in tools/ci/fetch_glslc.py too.
+TOOLS = {"glslc": "2026.5", "spirv-val": "2026.5"}
 
 # SPIR-V's numbers.
 NAME, ENTRY_POINT, EXECUTION_MODE, CAPABILITY, FUNCTION, DECORATE = 5, 15, 16, 17, 54, 71
@@ -87,8 +94,19 @@ def compiled(path):
     return hashlib.sha1(target.read_bytes()).hexdigest() if target.exists() else None
 
 
-def compile_one(path):
-    target = path.parent / "spv" / f"{path.stem}.spv"
+def check_tools():
+    for tool, version in TOOLS.items():
+        try:
+            said = subprocess.run([tool, "--version"], capture_output=True, text=True, check=True).stdout.split("\n")[0]
+        except OSError:
+            said = "nothing"
+        # Each build words it its own way: "2026.5", "shaderc v2026.5-rc1 ...", "SPIRV-Tools v2026.5 ...".
+        if not re.search(rf"(?<![\d.]){re.escape(version)}(?![\d.])", said):
+            sys.exit(f"{tool} has to be {version}, not {said}: see tools/ci/fetch_glslc.py")
+
+
+def compile_one(path, target=None):
+    target = target or path.parent / "spv" / f"{path.stem}.spv"
     # Keep the last validated shader until both compilation and validation succeed.
     with tempfile.TemporaryDirectory(dir=target.parent) as directory:
         raw = Path(directory) / target.name
@@ -99,10 +117,33 @@ def compile_one(path):
         raw.replace(target)
 
 
+def rebuild():
+    """The shaders whose .spv is not what their sources give."""
+    def differs(path):
+        with tempfile.TemporaryDirectory() as directory:
+            made = Path(directory) / f"{path.stem}.spv"
+            compile_one(path, made)
+            return made.read_bytes() != (path.parent / "spv" / made.name).read_bytes()
+    shaders = [path for folder in FOLDERS for path in sorted(folder.glob("*.comp"))]
+    with ThreadPoolExecutor() as pool:
+        return len(shaders), [path for path, wrong in zip(shaders, pool.map(differs, shaders)) if wrong]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--check", action="store_true")
+    what = parser.add_mutually_exclusive_group()
+    what.add_argument("--check", action="store_true")
+    what.add_argument("--rebuild", action="store_true")
     args = parser.parse_args()
+    if not args.check:
+        check_tools()
+    if args.rebuild:
+        count, wrong = rebuild()
+        if wrong:
+            sys.exit("The .spv files of these shaders are not what their sources give; delete them and run tools/gpu_shaders.py: "
+                     + ", ".join(str(path.relative_to(ROOT)) for path in wrong))
+        print(f"{count} shaders give their .spv files.")
+        return
     stale = []
     for folder in FOLDERS:
         (folder / "spv").mkdir(exist_ok=True)

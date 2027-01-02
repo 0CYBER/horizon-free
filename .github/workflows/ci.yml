@@ -304,6 +304,20 @@ jobs:
           else
             python3 tools/check_security_review.py --all
           fi
+      # The GPU chunk loader's .spv files come from the sources beside them: compile them again with the pinned
+      # glslc when they, a source or the tool changed (the Python tests only compare recorded hashes).
+      - name: Compiled GPU shaders are what their sources give
+        if: steps.queued.outputs.tested != 'true'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || github.event.before || '' }}
+        run: |
+          if [ -n "${BASE//0/}" ] && git diff --quiet "$BASE" HEAD -- 'crates/*.spv' 'crates/*.comp' 'crates/*.glsl' \
+              'crates/*/spv/sources.txt' tools/gpu_shaders.py tools/ci/fetch_glslc.py .github/workflows/ci.yml; then
+            echo "No shader changed."
+            exit 0
+          fi
+          python3 tools/ci/fetch_glslc.py "$RUNNER_TEMP/glslc"
+          PATH="$RUNNER_TEMP/glslc/bin:$PATH" python3 tools/gpu_shaders.py --rebuild
       # One module per process, on every core: in one process the suite took ~2 minutes.
       - name: Test offline research tooling
         if: steps.queued.outputs.tested != 'true'
