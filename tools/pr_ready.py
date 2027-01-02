@@ -40,6 +40,7 @@ import concurrent.futures
 from contextlib import ExitStack, contextmanager, redirect_stdout
 import datetime
 import fnmatch
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -446,10 +447,18 @@ def skipped_lines(diff, old_source, new_source):
     """(moved, inline tests): how many changed lines of the reviewed paths in a `git diff -U0` don't count towards
     the size. old_source and new_source give a path's text before and after, or None if it did not exist."""
     segments = [segment for segment in diff_segments(diff) if reviewed(segment[0])]
+
+    @cache
+    def ranges_for(path, side):
+        # The ranges describe a whole file version, not a diff hunk. Keep only the ranges, for this diff.
+        text = (old_source if side == "-" else new_source)(path)
+        return test_module_ranges(text) if text and "test" in text else []
+
     inline = set()
     for number, (path, side, lines) in enumerate(segments):
-        text = (old_source if side == "-" else new_source)(path) if path.endswith(".rs") else None
-        ranges = test_module_ranges(text) if text and "test" in text else []
+        if not path.endswith(".rs"):
+            continue
+        ranges = ranges_for(path, side)
         inline |= {(number, position) for position, (line, _) in enumerate(lines)
                    if any(first <= line <= last for first, last in ranges)}
     # Inline test lines are out already, so they are not offered as moves.
