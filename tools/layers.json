@@ -53,6 +53,7 @@
     "horizon-threads": "engine",
     "horizon-guest-stack": "engine",
     "horizon-gpu-compute": "engine",
+    "horizon-gpu-terrain": "engine",
     "horizon-world": "engine",
     "cargo-horizon-mod": "tool",
     "horizon-anticheat": "platform",

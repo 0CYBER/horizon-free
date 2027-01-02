@@ -2984,6 +2984,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-gpu-terrain"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "horizon-core",
+ "horizon-gpu-compute",
+ "horizon-world",
+ "log",
+ "serde_json",
+]
+
+[[package]]
 name = "horizon-guest-stack"
 version = "0.1.0"
 dependencies = [

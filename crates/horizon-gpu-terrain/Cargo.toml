@@ -1,0 +1,20 @@
+[package]
+name = "horizon-gpu-terrain"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Makes the Overworld's terrain on a GPU, block for block as the CPU does"
+
+[dependencies]
+crossbeam-channel = "0.5"
+horizon-core = { path = "../horizon-core" }
+horizon-gpu-compute = { path = "../horizon-gpu-compute" }
+horizon-world = { path = "../horizon-world" }
+log = "0.4"
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true
