@@ -30,9 +30,12 @@ struct Out {
     blurred += textureSampleLevel(src, samp, in.uv + step * radius, 0.0) / 2.0;
     // The part of a pixel left over, from the next pixel out on each side.
     let rest = blur.radius.x - radius;
-    let edge = step * (radius + 1.0);
-    blurred += (textureSampleLevel(src, samp, in.uv + edge, 0.0)
-        + textureSampleLevel(src, samp, in.uv - edge, 0.0)) * (rest / 2.0);
+    // A whole radius (every full-size blur's) leaves none: its two samples would weigh nothing.
+    if rest > 0.0 {
+        let edge = step * (radius + 1.0);
+        blurred += (textureSampleLevel(src, samp, in.uv + edge, 0.0)
+            + textureSampleLevel(src, samp, in.uv - edge, 0.0)) * (rest / 2.0);
+    }
     return blurred / (radius + 0.5 + rest);
 }
 
