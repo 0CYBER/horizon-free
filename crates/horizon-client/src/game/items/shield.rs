@@ -33,11 +33,7 @@ impl Game<'_> {
         p: &horizon_client::projectiles::Projectile,
     ) -> bool {
         self.combat.piercing_hit = p.arrow.as_ref().is_some_and(|a| a.pierce > 0);
-        let hurt = self.attack_hits_player(
-            amount,
-            [p.previous.x, p.previous.y, p.previous.z],
-            "minecraft:arrow",
-        );
+        let hurt = self.attack_hits_player(amount, p.hit_source_position(), "minecraft:arrow");
         self.combat.arrow_hurt_player |= hurt;
         hurt
     }
@@ -177,10 +173,10 @@ impl Game<'_> {
                 .is_some_and(|list| list.iter().any(|spec| matches(spec))),
             pierce,
             angle,
-            // The direct entity's weapon (`DamageSource.getWeaponItem`) is
-            // not carried to this boundary; only the snowball's zero-damage
-            // hits take that branch in vanilla.
-            weapon_knocks_back_even_with_zero_damage: false,
+            weapon_knocks_back_even_with_zero_damage: self
+                .combat
+                .attack()
+                .weapon_knocks_back_on_zero_hit(self.items(), damage_type),
         })
     }
     /// After a hurt with the shield raised: `hurtBlockingItem`, `onBlocked`

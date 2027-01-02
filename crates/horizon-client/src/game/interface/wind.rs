@@ -520,11 +520,7 @@ impl Game<'_> {
             if self.mobs.iter().any(|m| m.id == id && m.species() == Species::Breeze));
         match who {
             Who::Player => {
-                self.attack_hits_player(
-                    1.0,
-                    [p.previous.x, p.previous.y, p.previous.z],
-                    "minecraft:wind_charge",
-                );
+                self.attack_hits_player(1.0, p.hit_source_position(), "minecraft:wind_charge");
             }
             // An ender dragon part takes the point of damage too; a crystal is
             // not hit (`AbstractWindCharge.canHitEntity`).

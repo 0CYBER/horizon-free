@@ -241,6 +241,7 @@ impl Game<'_> {
                         [shot.position.x, shot.position.y, shot.position.z],
                     ));
                     attack.projectile_is_arrow = true;
+                    attack.projectile_motion = Some([shot.velocity.x, shot.velocity.z]);
                     Self::set_projectile_weapon(&mut attack, Some(&shot.stack));
                 }
             }

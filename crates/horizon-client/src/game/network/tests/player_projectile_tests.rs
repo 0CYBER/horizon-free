@@ -324,3 +324,204 @@ fn the_host_remembers_a_wind_charge_target_even_when_damage_is_refused() {
         assert_eq!(guest.motion.as_ref().unwrap().health.health(), 20.0);
     });
 }
+
+/// Guest 13 in survival, feet at (8, 64, 5), in the host's level.
+fn place_guest_victim(game: &mut crate::game::Game<'_>) {
+    let mut body = PlayerMotion::new(game.motion, Vec3::new(8.0, 64.0, 5.0)).unwrap();
+    body.entity_id = 13;
+    game.lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .update_guest(13, |g| {
+            g.position = [8.0, 64.0, 5.0];
+            g.motion = Some(Box::new(body));
+            g.loaded = true;
+            g.load_timeout = 0;
+        })
+        .unwrap();
+    game.as_guest(13, |g| {
+        g.set_game_mode(GameMode::Creative);
+        g.set_game_mode(GameMode::Survival);
+    })
+    .unwrap();
+}
+
+/// The host in survival, feet at (8, 64, 5), a shield up in the off hand if `shield`.
+fn place_host_victim(game: &mut crate::game::Game<'_>, shield: bool) {
+    let mut body = PlayerMotion::new(game.motion, Vec3::new(8.0, 64.0, 5.0)).unwrap();
+    body.entity_id = 99;
+    game.player = Some(body);
+    game.set_game_mode(GameMode::Creative);
+    game.set_game_mode(GameMode::Survival);
+    game.yaw = 0.0;
+    if shield {
+        game.offhand = Some(horizon_client::items::ItemStack::new("minecraft:shield", 1));
+        game.using = Some((crate::game::shield::OFFHAND_SLOT, 20));
+    }
+}
+
+/// `Player.hurtServer`: 0 damage is refused unless the weapon item is in
+/// `#knocks_back_players_even_with_zero_damage`. Only `ThrowableBallProjectile` gives its
+/// item as the weapon, so an egg still does nothing.
+#[test]
+#[ignore = "daily"]
+fn a_snowball_hurts_a_guest_without_damage_and_an_egg_does_nothing() {
+    for (kind, friendly_fire, lands) in [
+        (ProjectileKind::Snowball, true, true),
+        // `ServerPlayer.canHarmPlayer` comes first.
+        (ProjectileKind::Snowball, false, false),
+        (ProjectileKind::Egg, true, false),
+    ] {
+        with_guests(|game| {
+            game.score.board.add_team("red").allow_friendly_fire = friendly_fire;
+            assert!(game.score.board.add_to_team("guest12", "red"));
+            assert!(game.score.board.add_to_team("guest13", "red"));
+            place_guest_victim(game);
+            let at = Vec3::new(7.5, 65.0, 5.0);
+            let mut shot = Projectile::new(kind, at, Some(Who::Player));
+            shot.guest = Some(12);
+            shot.id = 101;
+            shot.previous = Vec3::new(6.0, 65.0, 5.0);
+            shot.velocity = Vec3::new(1.5, 0.0, 0.0);
+            game.projectile_hits_player(
+                &shot,
+                horizon_client::projectiles::Hit::Entity {
+                    who: Who::Mob(13),
+                    at,
+                },
+                super::Victim::Guest(13),
+            )
+            .unwrap();
+            let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+            let body = guest.motion.as_ref().unwrap();
+            assert_eq!(body.health.health(), 20.0);
+            // `hurtServer`: hurtTime 10 and damageCooldownTime 20.
+            let clocks = if lands { (10, 20) } else { (0, 0) };
+            assert_eq!(
+                (body.health.hurt.hurt_time, body.health.hurt.cooldown),
+                clocks
+            );
+            let hit = body.hurt_log.last().unwrap();
+            assert_eq!((hit.hurt, hit.taken), (lands, 0.0));
+            assert_eq!(hit.knockback.is_some(), lands);
+        });
+    }
+}
+
+/// `LivingEntity.applyItemBlocking`: a raised shield stops a snowball's push with its block
+/// sound and no wear, as far as its arc reaches.
+#[test]
+#[ignore = "daily"]
+fn a_shield_stops_a_snowball_from_the_front_only() {
+    for (side, blocked) in [(1.0, true), (-1.0, false)] {
+        with_guests(|game| {
+            place_host_victim(game, true);
+            let at = Vec3::new(8.0, 65.0, 5.0 + side * 0.5);
+            let mut shot = Projectile::new(ProjectileKind::Snowball, at, None);
+            shot.id = 101;
+            shot.previous = Vec3::new(8.0, 65.0, 5.0 + side * 2.0);
+            shot.velocity = Vec3::new(0.0, 0.0, side * -1.5);
+            game.audio.heard.clear();
+            game.projectile_hit(
+                &shot,
+                horizon_client::projectiles::Hit::Entity {
+                    who: Who::Player,
+                    at,
+                },
+            )
+            .unwrap();
+            let host = game.player.as_ref().unwrap();
+            let hit = host.hurt_log.last().unwrap();
+            assert_eq!((hit.hurt, hit.knockback.is_some()), (!blocked, !blocked));
+            assert_eq!(host.health.health(), 20.0);
+            assert_eq!(
+                game.audio.heard.get("minecraft:item.shield.block"),
+                blocked.then_some(&1)
+            );
+            assert_eq!(game.offhand.as_ref().unwrap().damage, 0);
+        });
+    }
+}
+
+/// `LivingEntity.dealDefaultKnockback`: a projectile pushes the way it flies
+/// (`Projectile.calculateHorizontalHurtKnockbackDirection`), not away from where it is, and
+/// `indicateDamage` gets the same direction.
+#[test]
+#[ignore = "daily"]
+fn a_projectile_pushes_a_player_along_its_flight() {
+    let arrow = ProjectileKind::Arrow {
+        base_damage: 2.0,
+        critical: false,
+        effect: None,
+    };
+    let strength = f64::from(0.4_f32);
+    for kind in [
+        arrow,
+        ProjectileKind::Snowball,
+        ProjectileKind::SmallFireball,
+        ProjectileKind::LlamaSpit,
+    ] {
+        with_guests(|game| {
+            // Flying +x past the middle of the box: its position alone would push to -z as well.
+            let at = Vec3::new(7.5, 65.0, 5.3);
+            let mut shot = Projectile::new(kind, at, Some(Who::Player));
+            shot.guest = Some(12);
+            shot.id = 101;
+            shot.previous = Vec3::new(6.5, 65.0, 5.3);
+            shot.velocity = Vec3::new(1.0, 0.0, 0.0);
+            let on = |who| horizon_client::projectiles::Hit::Entity { who, at };
+            let push = |body: &PlayerMotion| {
+                let [x, _, z] = body.hurt_log.last().unwrap().knockback.unwrap();
+                [x, z]
+            };
+
+            place_guest_victim(game);
+            game.projectile_hits_player(&shot, on(Who::Mob(13)), super::Victim::Guest(13))
+                .unwrap();
+            let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();
+            assert_eq!(push(guest.motion.as_ref().unwrap()), [strength, 0.0]);
+
+            place_host_victim(game, false);
+            game.projectile_hit(&shot, on(Who::Player)).unwrap();
+            let host = game.player.as_ref().unwrap();
+            assert_eq!(push(host), [strength, 0.0]);
+            // `atan2(0, -1)` is 180 degrees, less the player's yaw of 0.
+            let dir = host.health.indicated_dir.unwrap();
+            assert!((dir.abs() - 180.0).abs() < 1.0e-3, "{dir}");
+        });
+    }
+}
+
+/// `LivingEntity.applyItemBlocking` takes the angle to `DamageSource.getSourcePosition`, where
+/// the arrow hit (`AbstractArrow.stepMoveAndHit` moves it there first), not where its tick began.
+#[test]
+#[ignore = "daily"]
+fn a_shield_blocks_by_where_the_arrow_hit() {
+    // The player faces +z from z = 5: one arrow crosses to behind them, one to the front.
+    for (start, end, health_lost) in [(5.5, 4.7, true), (4.5, 5.3, false)] {
+        with_guests(|game| {
+            place_host_victim(game, true);
+            let at = Vec3::new(7.4, 65.0, end);
+            let arrow = ProjectileKind::Arrow {
+                base_damage: 2.0,
+                critical: false,
+                effect: None,
+            };
+            let mut shot = Projectile::new(arrow, at, None);
+            shot.id = 101;
+            shot.previous = Vec3::new(5.0, 65.0, start);
+            shot.velocity = Vec3::new(2.4, 0.0, end - start);
+            game.projectile_hit(
+                &shot,
+                horizon_client::projectiles::Hit::Entity {
+                    who: Who::Player,
+                    at,
+                },
+            )
+            .unwrap();
+            let host = game.player.as_ref().unwrap();
+            assert_eq!(host.health.health() < 20.0, health_lost);
+        });
+    }
+}

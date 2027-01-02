@@ -176,7 +176,7 @@ impl Game<'_> {
                 }
                 let hit = self.hurt_player_from(
                     amount,
-                    skull.from,
+                    skull.from.map(|_| p.hit_source_position()),
                     super::creatures::damage_type(kind, false),
                     Some(owner),
                     false,

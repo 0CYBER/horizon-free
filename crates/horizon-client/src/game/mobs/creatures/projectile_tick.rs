@@ -976,7 +976,9 @@ impl Game<'_> {
                         && matches!(
                             p.kind,
                             ProjectileKind::Arrow { .. }
+                                | ProjectileKind::Snowball
                                 | ProjectileKind::IceBall
+                                | ProjectileKind::Thrown(_)
                                 | ProjectileKind::WindCharge
                         )
                         && !self.projectile_hit_on_host_allowed(conn) =>

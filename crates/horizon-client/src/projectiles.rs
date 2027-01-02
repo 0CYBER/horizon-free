@@ -1130,6 +1130,17 @@ impl Projectile {
             _ => None,
         }
     }
+    /// `Entity.position` while it hurts what it hit, which `DamageSource.getSourcePosition`
+    /// answers: where it hit. `LlamaSpit.tick` hits before it moves, `ShulkerBullet.tick`
+    /// after its whole step.
+    pub fn hit_source_position(&self) -> [f64; 3] {
+        let at = match self.kind {
+            ProjectileKind::LlamaSpit => self.previous,
+            ProjectileKind::ShulkerBullet { .. } => self.previous.add_vector(self.velocity),
+            _ => self.position,
+        };
+        [at.x, at.y, at.z]
+    }
     /// Whether the carried stack is not the kind's default item (or carries
     /// components, or is not one of it): a server syncs it as
     /// `ThrowableItemProjectile.DATA_ITEM_STACK`, a plain one being the

@@ -1,4 +1,8 @@
 horizon-client game::lan_pvp::player_projectile_tests::a_guest_pearl_landing_on_a_teammate_takes_only_its_thrower lib daily resources
+horizon-client game::lan_pvp::player_projectile_tests::a_projectile_pushes_a_player_along_its_flight lib daily resources
+horizon-client game::lan_pvp::player_projectile_tests::a_shield_blocks_by_where_the_arrow_hit lib daily resources
+horizon-client game::lan_pvp::player_projectile_tests::a_shield_stops_a_snowball_from_the_front_only lib daily resources
+horizon-client game::lan_pvp::player_projectile_tests::a_snowball_hurts_a_guest_without_damage_and_an_egg_does_nothing lib daily resources
 horizon-client game::lan_pvp::player_projectile_tests::pearls_and_wind_charges_collide_with_guests lib daily resources
 horizon-client game::lan_pvp::player_projectile_tests::returning_pearl_contacts_its_thrower_and_orphan_wind_has_no_owner lib daily resources
 horizon-client game::lan_pvp::player_projectile_tests::the_host_remembers_a_wind_charge_target_even_when_damage_is_refused lib daily resources

@@ -529,6 +529,8 @@ impl Game<'_> {
         attack.direct = self.combat.attack().direct;
         attack.position = from;
         attack.projectile_weapon = self.combat.attack().projectile_weapon.clone();
+        attack.projectile_weapon_item = self.combat.attack().projectile_weapon_item.clone();
+        attack.projectile_motion = self.combat.attack().projectile_motion;
         if let Some(a) = attacker.or(owner) {
             self.note_attacker(damage_type, a);
         }
@@ -591,10 +593,9 @@ impl Game<'_> {
             // LivingEntity.hurtServer's dealDefaultKnockback: not inside the
             // hurt cooldown (a stronger hit there only adds its difference).
             if o.knockback {
-                // No source position: a random direction.
-                let (xd, zd) = from.map_or((0.0, 0.0), |from| {
-                    (from[0] - player.position.x, from[2] - player.position.z)
-                });
+                // Neither a projectile nor a source position: a random direction.
+                let [xd, zd] =
+                    attack.knockback_from(damage_type, [player.position.x, player.position.z]);
                 // dealDefaultKnockback's `indicateDamage`, unless blocked.
                 if o.blocked <= 0.0 {
                     player.health.indicate_damage(xd, zd, player.yaw);
