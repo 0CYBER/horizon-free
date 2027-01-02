@@ -199,6 +199,8 @@ pub(super) struct GuestSwap {
     player_save_projection: (
         Option<horizon_world::living_fall::ImpulseContext>,
         Option<bool>,
+        Option<horizon_client::lan::abilities::PlayerAbilities>,
+        Option<f32>,
     ),
     /// Whether the game's own warden spawn tracker was loaded (`sculk.tracker_loaded`).
     warden_loaded: bool,

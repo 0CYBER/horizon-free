@@ -688,6 +688,8 @@ impl Game<'_> {
         let player_save_projection = (
             self.level.player_impulse.take(),
             self.level.player_fall_particles.take(),
+            self.level.abilities,
+            self.level.fly_speed,
         );
         let g = &host.hub.guests[i];
         std::mem::swap(&mut self.stats, &mut play.stats);
@@ -1212,6 +1214,8 @@ impl Game<'_> {
             std::mem::swap(&mut self.level.last_death, &mut g.last_death);
             self.level.player_impulse = player_save_projection.0;
             self.level.player_fall_particles = player_save_projection.1;
+            self.level.abilities = player_save_projection.2;
+            self.level.fly_speed = player_save_projection.3;
             std::mem::swap(&mut self.stats, &mut play.stats);
             std::mem::swap(&mut self.hook, &mut play.hook);
             self.adv.loaded = adv_loaded;

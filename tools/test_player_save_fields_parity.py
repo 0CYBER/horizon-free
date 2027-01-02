@@ -46,6 +46,12 @@ def cases():
         ops += [cmd(f'/execute store result score result h157 store success score success h157 run data get entity @s {path}', expect_result=expected),
                 cmd('/scoreboard players get result h157', expect_result=expected),
                 cmd('/scoreboard players get success h157', expect_result=1)]
+    # `abilities.pack()` after each mode's `updatePlayerAbilities`; creative again keeps no flight.
+    for mode, mayfly in [('survival', 0), ('spectator', 1), ('adventure', 0), ('creative', 1)]:
+        ops += [cmd(f'/gamemode {mode}', expect_result=1)]
+        ops += [cmd(f'/data get entity @s abilities.{key}')
+                for key in ('invulnerable', 'flying', 'mayfly', 'instabuild', 'mayBuild', 'flySpeed', 'walkSpeed')]
+        ops += [cmd(f'/execute if entity @s[nbt={{abilities:{{mayfly:{mayfly}b}}}}]', expect_result=1)]
     for label, mutation in [('original', None), ('tracker_set', '/warden_spawn_tracker set 3'),
                             ('tracker_clear', '/warden_spawn_tracker clear')]:
         if mutation:

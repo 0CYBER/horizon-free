@@ -508,6 +508,11 @@ impl Game<'_> {
         level.creative = self.creative;
         level.game_mode = mode;
         level.previous_game_mode = self.previous_mode.map(mod_api::GameMode::id);
+        // `Player.abilities` of the server player whose turn it is, not what a file held.
+        if let Some(abilities) = self.acting_abilities {
+            level.abilities = Some(abilities);
+            level.fly_speed = Some(abilities.flying_speed);
+        }
         level.spawn = self.spawn.map(|s| [s.x, s.y, s.z]);
         level.sleeping_pos = self.sleeping;
         level.respawn_elsewhere = self.respawn_config.map(|c| c.saved());

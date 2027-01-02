@@ -259,6 +259,16 @@ fn actual_player_save_tracks_mutable_body_and_keeps_guest_context() {
         assert_eq!(body.impulse.reset_grace_time, 7);
         assert!(!body.spawn_extra_particles_on_fall);
         guest.motion = Some(Box::new(body));
+        // `Player.addAdditionalSaveData`: `abilities.pack()`, as a mode or a mod left them, while
+        // the owner's file says otherwise.
+        guest.abilities.may_fly = true;
+        guest.abilities.flying_speed = 0.25;
+        game.level.abilities = Some(Default::default());
+        game.level.fly_speed = Some(0.05);
+        let abilities = |tag: &Tag| {
+            let abilities = tag.get("abilities").unwrap();
+            ["mayfly", "flySpeed"].map(|key| abilities.get(key).cloned().unwrap())
+        };
         game.lan.as_mut().unwrap().hub.guests.push(guest);
         let guest_tag = game
             .for_player(commands::Target::Guest(2), |g| {
@@ -276,6 +286,10 @@ fn actual_player_save_tracks_mutable_body_and_keeps_guest_context() {
             Some(&Tag::String("guest".into()))
         );
         check(&guest_tag, 7, false, "active guest body", &mut failures);
+        assert_eq!(
+            abilities(&guest_tag),
+            [Tag::Byte(1), Tag::Float(0.25_f32.to_bits())]
+        );
         assert_eq!(game.player.as_ref().unwrap().impulse.reset_grace_time, 37);
         assert!(game.player.as_ref().unwrap().spawn_extra_particles_on_fall);
         // Read the real writer before another sync can hide a context leak.
@@ -290,6 +304,10 @@ fn actual_player_save_tracks_mutable_body_and_keeps_guest_context() {
             true,
             "owner snapshot restored",
             &mut failures,
+        );
+        assert_eq!(
+            abilities(&restored),
+            [Tag::Byte(0), Tag::Float(0.05_f32.to_bits())]
         );
         let mut saved_guest = horizon_client::save::Level::default();
         let guest = &game.lan.as_ref().unwrap().hub.guests[0];
