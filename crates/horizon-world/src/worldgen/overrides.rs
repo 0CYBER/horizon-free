@@ -87,12 +87,13 @@ const KINDS: [(&str, &str); 19] = [
     (WORLD_PRESET_FOLDER, WORLD_PRESETS),
 ];
 /// Tag folders the chunk generator reads, and the tag bundle each joins.
-const TAG_KINDS: [(&str, &str); 7] = [
+const TAG_KINDS: [(&str, &str); 8] = [
     ("tags/block", "block_tags"),
     ("tags/fluid", "fluid_tags"),
     ("tags/worldgen/biome", "biome_tags"),
     ("tags/worldgen/carver", "carver_tags"),
     ("tags/worldgen/feature", FEATURE_TAGS),
+    ("tags/worldgen/structure", "structure_tags"),
     ("tags/worldgen/world_preset", WORLD_PRESET_TAGS),
     (
         "tags/worldgen/flat_level_generator_preset",
@@ -1403,6 +1404,37 @@ mod level_facts_tests {
         assert_eq!(
             o.tags("biome_tags").collect::<Vec<_>>(),
             [("test:kept", "file/a", "{}")]
+        );
+    }
+
+    /// `#tag` suggestions of `/locate structure` list these names (#29712).
+    #[test]
+    fn structure_tags_are_loaded_and_filtered_from_data_packs() {
+        let mut o = WorldgenOverrides::default();
+        for file in [
+            "data/demo/tags/worldgen/structure/group/huts.json",
+            "data/demo/tags/worldgen/structure/hidden.json",
+        ] {
+            assert_eq!(
+                o.add_file("file/a", file, || Some("{}".into())),
+                PackFile::Read
+            );
+        }
+        let filter = crate::pack_filter::PackFilter::from_meta(
+            "file/b",
+            &serde_json::json!({
+                "filter": {
+                    "block": [
+                        {"namespace": "^demo$", "path": "^tags/worldgen/structure/hidden\\.json$"}
+                    ]
+                }
+            }),
+        )
+        .unwrap();
+        o.hide_lower(&filter);
+        assert_eq!(
+            o.tags("structure_tags").collect::<Vec<_>>(),
+            [("demo:group/huts", "file/a", "{}")]
         );
     }
 
