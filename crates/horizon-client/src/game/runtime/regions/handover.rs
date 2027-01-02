@@ -137,6 +137,10 @@ impl Game<'_> {
         ids.extend(w.cushions.iter().map(|c| c.id));
         ids.extend(w.others.iter().map(|o| o.id));
         ids.extend(general.iter().map(|g| g.id));
+        ids.extend(
+            self.end
+                .waiting_pearls_in(|c| w.world.chunks.contains_key(&c)),
+        );
         let moved_ids: FxHashSet<u32> = ids.iter().copied().collect();
         for id in ids {
             (self.persist.stored_items).move_to(id, &mut w.persist.stored_items);

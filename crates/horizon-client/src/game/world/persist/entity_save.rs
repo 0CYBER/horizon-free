@@ -790,6 +790,7 @@ impl Game<'_> {
             return;
         }
         let mut alive = self.live_entity_ids();
+        alive.extend(self.waiting_pearl_ids());
         if !self.persist.off_level.is_empty() {
             // Query residency is not destruction. Rejected objects still own
             // their UUID state until removed, just like registered objects.
@@ -834,6 +835,7 @@ impl Game<'_> {
         }
         // Forget entities that no longer exist.
         let mut alive = self.live_entity_ids();
+        alive.extend(self.waiting_pearl_ids());
         if !self.persist.off_level.is_empty() || !self.persist.removed_vehicles.is_empty() {
             self.retain_off_level_objects(&mut alive);
         }

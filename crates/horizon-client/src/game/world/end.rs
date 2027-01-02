@@ -81,8 +81,16 @@ impl GatewayArrival {
 #[cfg(test)]
 impl GatewayArrival {
     pub(super) fn live_for_test(id: u32, exit: [i32; 3]) -> Self {
+        Self::for_test(Arriving::Live(id), exit)
+    }
+
+    pub(super) fn pearl_for_test(pearl: Projectile, exit: [i32; 3]) -> Self {
+        Self::for_test(Arriving::Pearl(Box::new(pearl)), exit)
+    }
+
+    fn for_test(traveller: Arriving, exit: [i32; 3]) -> Self {
         Self {
-            traveller: Arriving::Live(id),
+            traveller,
             job: GatewayJob::Known { exit, exact: true },
             target: Vec3::new(
                 f64::from(exit[0]) + 0.5,
@@ -499,8 +507,25 @@ impl EndState {
     pub(super) fn eye_positions(&self) -> impl Iterator<Item = (u32, [f64; 3])> {
         self.eyes.iter().map(|e| (e.id, e.position.to_array()))
     }
+    /// The pearls that wait at a gateway's exit and entered it in the chunks `owns_chunk` names.
+    pub(super) fn waiting_pearls_in(
+        &self,
+        owns_chunk: impl Fn((i32, i32)) -> bool,
+    ) -> impl Iterator<Item = u32> {
+        self.travel
+            .arrivals
+            .iter()
+            .filter_map(move |arrival| match &arrival.traveller {
+                Arriving::Pearl(p) => owns_chunk((
+                    (p.position.x.floor() as i32) >> 4,
+                    (p.position.z.floor() as i32) >> 4,
+                ))
+                .then_some(p.id),
+                Arriving::Live(_) => None,
+            })
+    }
     /// Moves gateway travel, exit search, ticket and pending-gateway state owned by a lent
-    /// region into `dest`.
+    /// region into `dest`. `moved_ids` holds its `waiting_pearls_in` too.
     pub(super) fn lend_region_state(
         &mut self,
         dest: &mut Self,
@@ -509,19 +534,11 @@ impl EndState {
     ) {
         let mut kept_arrivals = Vec::with_capacity(self.travel.arrivals.len());
         for arrival in std::mem::take(&mut self.travel.arrivals) {
-            let moves = match &arrival.traveller {
-                Arriving::Live(id) => moved_ids.contains(id),
-                Arriving::Pearl(p) => owns_chunk((
-                    (p.position.x.floor() as i32) >> 4,
-                    (p.position.z.floor() as i32) >> 4,
-                )),
+            let id = match &arrival.traveller {
+                Arriving::Live(id) => *id,
+                Arriving::Pearl(p) => p.id,
             };
-            if moves {
-                if let Arriving::Pearl(p) = &arrival.traveller
-                    && let Some(t) = self.travel.travellers.remove(&p.id)
-                {
-                    dest.travel.travellers.insert(p.id, t);
-                }
+            if moved_ids.contains(&id) {
                 dest.travel.arrivals.push(arrival);
             } else {
                 kept_arrivals.push(arrival);
@@ -2413,6 +2430,15 @@ impl Game<'_> {
                 self.end.travel.arrivals.push(waiting);
             }
         }
+    }
+
+    /// The pearls that wait at a gateway's exit: in no list of the level, but not destroyed.
+    pub(in crate::game) fn waiting_pearl_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.end
+            .travel
+            .arrivals
+            .iter()
+            .filter_map(GatewayArrival::pearl_id)
     }
 
     /// The entities that reached a gateway's exit: they land where the

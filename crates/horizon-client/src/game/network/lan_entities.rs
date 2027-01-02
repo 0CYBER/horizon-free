@@ -992,6 +992,7 @@ impl Game<'_> {
                 e.meta.push((8, serializer::BLOCK_POS, Value::Pos(start)));
             }
         }
+        let mut fresh_arrows = Vec::new();
         for p in self.creatures.projectiles.iter().filter(|p| p.id > after) {
             use horizon_client::projectiles::ProjectileKind as K;
             // A spectral arrow is its own entity type.
@@ -1009,7 +1010,6 @@ impl Game<'_> {
             e.acceleration_power = p.acceleration_power();
             // Projectile.getAddEntityPacket: the owner's id.
             e.data = data;
-            let uuid = e.uuid;
             // Entity.DATA_SHARED_FLAGS_ID's FLAG_ONFIRE: Entity.baseTick's
             // `setSharedFlagOnFire(remainingFireTicks > 0)`, which a client's
             // isOnFire reads to draw the flames (a Flame bow's arrow).
@@ -1113,7 +1113,6 @@ impl Game<'_> {
                 joined.velocity = at(spawn_vel);
                 joined.needs_sync = p.needs_sync;
                 joined.data = data;
-                joined.uuid = uuid;
                 if a.on_fire() {
                     joined.meta.push((0, serializer::BYTE, Value::Byte(1)));
                 }
@@ -1135,7 +1134,7 @@ impl Game<'_> {
                     }
                     _ => {}
                 }
-                hub.note_fresh_joined(&[joined]);
+                fresh_arrows.push(joined);
             }
         }
         // Thrown potions and bottles: ThrowableItemProjectile.DATA_ITEM_STACK
@@ -1307,6 +1306,13 @@ impl Game<'_> {
                 .push((9, serializer::BOOLEAN, Value::Bool(false)));
         }
         out.extend(self.lan_dragon_states(after));
+        // A client names an arrow's team by its UUID, so it is paired with the entity's own.
+        for arrow in &mut fresh_arrows {
+            arrow.uuid = ints_uuid(self.uuid_for(arrow.id as u32));
+        }
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.note_fresh_joined(&fresh_arrows);
+        }
     }
 }
 

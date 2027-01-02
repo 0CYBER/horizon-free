@@ -362,7 +362,8 @@ impl Game<'_> {
             | Target::Fangs(id)
             | Target::Cloud(id)
             | Target::General(id)
-            | Target::Hook(id) => Some(uuid_text(self.uuid_for(id))),
+            | Target::Hook(id)
+            | Target::Projectile(id) => Some(uuid_text(self.uuid_for(id))),
             // It keeps its UUID with itself.
             Target::Spawner(id) => self
                 .ominous_spawners
@@ -371,8 +372,7 @@ impl Game<'_> {
                 .map(|s| uuid_text(s.uuid)),
             // An orb's registered identity, as its saved UUID reads.
             Target::Orb(id) => Some(uuid_text(self.uuid_for(id))),
-            // Projectiles have no UUID here.
-            Target::Projectile(_) | Target::DragonPart(_) => None,
+            Target::DragonPart(_) => None,
             Target::Knot(id) => self.persist.uuids.get(&id).map(|&u| uuid_text(u)),
         }
     }
@@ -1448,11 +1448,7 @@ impl Env for GameEnv<'_, '_> {
             Some(s) => s.entity,
             None => Some(Target::Player),
         }?;
-        let name = match entity {
-            Target::Player => self.g.acting_player_name().to_owned(),
-            Target::Mob(_) | Target::Item(_) => self.g.holder_name(entity)?,
-            _ => return None,
-        };
+        let name = self.g.holder_name(entity)?;
         let text = feedback_name(self.g.target_name(entity), &name);
         Some((
             Holder {

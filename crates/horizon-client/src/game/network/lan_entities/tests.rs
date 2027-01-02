@@ -422,6 +422,37 @@ fn kept_display_data_is_what_a_build_gives() {
 }
 
 #[test]
+#[ignore = "daily"]
+fn a_fresh_arrow_reaches_a_guest_under_its_own_uuid() {
+    use horizon_protocol::packets::play::Clientbound;
+    let mut resources = None;
+    let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+    let rx = crate::game::lan::mob_swing_sync_tests::guest_at(&mut game, [8.5, 64.0, 8.5]);
+    let hub = &mut game.lan.as_mut().unwrap().hub;
+    hub.update_guest(1, |g| {
+        g.sent_chunks.insert((0, 0));
+    })
+    .unwrap();
+    game.next_entity = 1000;
+    let uuid = [0x54a7, 0, 0, 1];
+    for kind in ["minecraft:arrow", "minecraft:snowball"] {
+        let nbt = "{UUID:[I;21671,0,0,1],NoGravity:1b}";
+        game.summon_with_nbt(kind, [8.5, 66.0, 8.5], nbt).unwrap();
+        game.tick_lan(true);
+        let sent: Vec<u128> = crate::game::native_stations_tests::sent(&rx)
+            .into_iter()
+            .filter_map(|packet| match packet {
+                Clientbound::AddEntity(p) => Some(p.uuid),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, [ints_uuid(uuid)], "{kind}");
+        let id = game.creatures.projectiles[0].id;
+        game.remove_projectile(id);
+    }
+}
+
+#[test]
 fn summoned_ids_are_unique_and_survive_the_tracking_pass() {
     let mut next = 40;
     let mut roots = [0; 3];

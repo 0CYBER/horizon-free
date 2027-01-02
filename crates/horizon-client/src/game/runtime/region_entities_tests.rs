@@ -689,6 +689,39 @@ fn a_pearl_that_lands_in_another_region_takes_its_thrower_there() {
     });
 }
 
+/// A pearl that waits at a gateway's exit goes to the new region with its UUID, which names it on the scoreboard.
+#[test]
+#[ignore = "daily"]
+fn a_pearl_waiting_at_a_gateway_keeps_its_uuid_in_a_new_region() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        region_of_two_far_players(|a, spare, _shared, spares| {
+            spares.give(spare);
+            use horizon_client::projectiles::{Projectile, ProjectileKind};
+            let uuids = [(711, 4.5, [1, 2, 3, 4]), (712, FAR + 4.5, [5, 6, 7, 8])];
+            for (id, x, uuid) in uuids {
+                let at = Vec3::new(x, 66.0, 4.5);
+                let mut pearl = Projectile::new(ProjectileKind::EnderPearl, at, None);
+                pearl.id = id;
+                a.persist.uuids.insert(id, uuid);
+                a.end
+                    .travel
+                    .arrivals
+                    .push(crate::game::end::GatewayArrival::pearl_for_test(
+                        pearl,
+                        [90_000, 70, 5],
+                    ));
+            }
+
+            let b = a.region_topology().born.into_iter().next().unwrap().game;
+
+            assert_eq!(a.waiting_pearl_ids().collect::<Vec<_>>(), [711]);
+            assert_eq!(a.persist.uuids.get(&711), Some(&[1, 2, 3, 4]));
+            assert_eq!(b.waiting_pearl_ids().collect::<Vec<_>>(), [712]);
+            assert_eq!(b.persist.uuids.get(&712), Some(&[5, 6, 7, 8]));
+        });
+    });
+}
+
 /// A pearl linked to a connection its thrower has left since (they logged in again, in another region) takes them
 /// by their UUID.
 #[test]

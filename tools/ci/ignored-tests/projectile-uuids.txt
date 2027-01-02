@@ -1,0 +1,2 @@
+horizon-client game::lan_entities::tests::a_fresh_arrow_reaches_a_guest_under_its_own_uuid lib daily resources
+horizon-client game::region_entities_tests::a_pearl_waiting_at_a_gateway_keeps_its_uuid_in_a_new_region lib daily resources
