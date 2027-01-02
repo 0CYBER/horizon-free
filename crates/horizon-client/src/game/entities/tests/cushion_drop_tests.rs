@@ -105,6 +105,25 @@ fn a_placed_cushion_keeps_its_stacks_custom_name() {
     assert_eq!(game.cushions[0].custom_name, None);
 }
 
+/// `Cushion.applyImplicitComponents` takes the colour only when the stack has one.
+#[test]
+#[ignore = "daily"]
+fn a_cushion_without_its_color_component_is_placed_white() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    game.creative = true;
+    let mut stack = ItemStack::new("minecraft:red_cushion", 1);
+    assert!(game.place_cushion(&top_hit(), &stack));
+    assert_eq!(game.cushions[0].color, super::dye_index("red"));
+    game.cushions.clear();
+    stack.data_mut().set_other(
+        "!minecraft:cushion/color",
+        Some(Tag::compound(Vec::<(&str, Tag)>::new())),
+    );
+    assert!(game.place_cushion(&top_hit(), &stack));
+    assert_eq!(game.cushions[0].color, super::dye_index("white"));
+}
+
 /// `CushionItem.useOn`'s `createDefaultStackConfig`: besides `CUSTOM_NAME`, the
 /// stack's `minecraft:entity_data` is merged over the placed cushion
 /// (`TypedEntityData.loadInto`), so a command cushion's data — a `CustomName`

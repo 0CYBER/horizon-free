@@ -250,9 +250,16 @@ impl Game<'_> {
         let Some(info) = self.items().get(&stack.item).cloned() else {
             return false;
         };
-        let Some(default_color) = info.cushion_color.as_deref() else {
+        let Some(mut default_color) = info.cushion_color.as_deref() else {
             return false;
         };
+        // `applyImplicitComponentIfPresent`: without the component, `Cushion.DEFAULT_COLOR` stays.
+        if stack
+            .data()
+            .is_some_and(|d| d.other("!minecraft:cushion/color").is_some())
+        {
+            default_color = "white";
+        }
         let color_override = stack
             .data()
             .and_then(|d| d.other("minecraft:cushion/color"))
