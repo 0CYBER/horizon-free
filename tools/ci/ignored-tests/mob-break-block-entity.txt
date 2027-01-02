@@ -1,2 +1,3 @@
-# Blocks with a block entity broken by a mob need prepared resources.
+# Blocks broken by a mob or an explosion need prepared resources.
 horizon-client game::creatures::mob_break_tests::a_block_a_wither_breaks_drops_what_its_block_entity_holds lib daily resources
+horizon-client game::creatures::mob_break_tests::chorus_flowers_and_snow_drop_when_a_wither_or_an_entitys_explosion_breaks_them lib daily resources

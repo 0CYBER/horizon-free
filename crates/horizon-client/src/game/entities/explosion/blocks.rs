@@ -486,6 +486,7 @@ impl Game<'_> {
                 let roll = horizon_client::items::BlockLootRoll {
                     dynamic: &dynamic,
                     explosion: decay,
+                    breaker: entity.is_some(),
                     ..Default::default()
                 };
                 self.roll_block_loot(pos, state, entity, roll)

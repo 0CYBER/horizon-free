@@ -104,3 +104,65 @@ fn a_block_a_wither_breaks_drops_what_its_block_entity_holds() {
         );
     });
 }
+
+/// Chorus flowers and snow layers ask their loot table for the entity that broke
+/// them: the wither itself (`WitherBoss.customServerAiStep`) or what exploded
+/// (`Explosion.getDirectSourceEntity`). An explosion without one leaves nothing.
+#[test]
+#[ignore = "daily"]
+fn chorus_flowers_and_snow_drop_when_a_wither_or_an_entitys_explosion_breaks_them() {
+    with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.set_allow_commands(true);
+        game.build_registries();
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+        let wither = game
+            .spawn_mob(
+                "minecraft:wither",
+                [2.5, 90.0, 2.5],
+                false,
+                SpawnSite::Plain,
+            )
+            .unwrap();
+        assert!(game.run_command("setblock 8 63 8 bedrock"));
+        for (block, item, count) in [
+            ("chorus_flower", "minecraft:chorus_flower", 1),
+            ("snow[layers=4]", "minecraft:snowball", 4),
+        ] {
+            let mut drops_of = |broken_by: &str| -> Vec<(String, u32)> {
+                assert!(game.run_command(&format!("setblock 8 64 8 {block} strict")));
+                game.dropped.clear();
+                if broken_by == "wither" {
+                    game.handle_mob_events(vec![MobEvent::BreakBlock {
+                        pos: [8, 64, 8],
+                        drop: true,
+                        by: Some(wither),
+                        breaker: None,
+                    }])
+                    .unwrap();
+                } else {
+                    game.combat.explosion_direct = (broken_by == "tnt").then_some(77);
+                    game.server_explode(
+                        [8.5, 64.5, 8.5],
+                        2.0,
+                        crate::game::explosion::BlockInteraction::Destroy,
+                        false,
+                    )
+                    .unwrap();
+                    game.combat.explosion_direct = None;
+                }
+                assert_eq!(game.world.block(8, 64, 8), game.world.air, "{broken_by}");
+                let drops = game.dropped.iter();
+                drops
+                    .map(|d| (d.stack.item.to_string(), d.stack.count))
+                    .collect()
+            };
+            let one = vec![(item.to_owned(), count)];
+            assert_eq!(drops_of("wither"), one, "{block}");
+            assert_eq!(drops_of("tnt"), one, "{block}");
+            assert_eq!(drops_of("no entity"), [], "{block}");
+        }
+    });
+}

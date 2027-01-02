@@ -13,14 +13,17 @@ from tools import command_exec_corpus as corpus
 
 # Vanilla's values for the rules the setup group leaves alone (GameRules); a
 # group that changes one must put it back, or every later group runs under it.
-WORLD_RULES = {'block_drops': 'true', 'fall_damage': 'true',
+WORLD_RULES = {'block_drops': 'true', 'block_explosion_drop_decay': 'true',
+               'fall_damage': 'true',
                'fire_spread_radius_around_player': '128',
                'keep_inventory': 'false', 'max_block_modifications': '32768',
                'max_entity_cramming': '24',
+               'mob_explosion_drop_decay': 'true',
                'mob_griefing': 'true', 'natural_health_regeneration': 'true',
                'projectiles_can_break_blocks': 'true',
                'random_tick_speed': '3',
-               'tnt_explodes': 'true', 'tick_freeze': 'off'}
+               'tnt_explodes': 'true', 'tnt_explosion_drop_decay': 'false',
+               'tick_freeze': 'off'}
 
 
 def forced_chunks(words):

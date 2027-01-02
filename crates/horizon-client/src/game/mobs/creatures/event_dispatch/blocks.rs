@@ -184,6 +184,7 @@ impl Game<'_> {
             let dynamic = self.pending.dynamic(pos, &self.items().component_defaults);
             let roll = horizon_client::items::BlockLootRoll {
                 dynamic: &dynamic,
+                breaker: entity.is_some(),
                 ..Default::default()
             };
             let mut drops = self.roll_block_loot(pos, old, entity, roll);
