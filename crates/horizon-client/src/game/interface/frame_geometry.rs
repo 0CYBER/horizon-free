@@ -4,6 +4,18 @@
 use super::*;
 use horizon_client::breaking::CrackSprite;
 
+/// `FishingRodCast.get`: a hand renderer can show an older copy of a stack during an equip
+/// animation. The active hook belongs to the current rod's hand (main first),
+/// and only its matching drawn stack has the cast model.
+fn fishing_cast_for_drawn_hand(
+    hand: Hand,
+    drawn: &ItemStack,
+    cast_rod: Option<&ItemStack>,
+    main_hand_rod: bool,
+) -> bool {
+    main_hand_rod == (hand == Hand::Main) && cast_rod == Some(drawn)
+}
+
 impl Game<'_> {
     /// The cracks to draw and their stage sprites: our own mining and the other players'
     /// (`renderBlockDestroyAnimation`: within 32 blocks of the camera, the furthest progress on
@@ -426,9 +438,8 @@ impl Game<'_> {
                 owner.is_selected = false;
                 owner.is_carried = false;
             }
-            // The hand renderer's copy of the main hand stack.
             owner.fishing_cast_with_this_item =
-                self.main_hand_rod() && self.cast_rod() == Some(&stack);
+                fishing_cast_for_drawn_hand(hand, &stack, self.cast_rod(), self.main_hand_rod());
             let using = owner.using_this_item && owner.use_item_remaining_ticks > 0;
             let ticks_used =
                 owner.use_duration as f32 - (owner.use_item_remaining_ticks as f32 - a + 1.0);
@@ -1177,5 +1188,32 @@ mod legacy_block_tests {
             ));
             assert_eq!(own_main_arm_pose(game), ArmPose::Block);
         });
+    }
+}
+
+#[cfg(test)]
+mod fishing_cast_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_cast_rods_matching_drawn_hand_uses_the_cast_model() {
+        let rod = ItemStack::new("minecraft:fishing_rod", 1);
+        let old_stack = ItemStack::new("minecraft:stick", 1);
+        // An equal rod in the other hand is never the one that cast.
+        for main in [false, true] {
+            for hand in Hand::BOTH {
+                assert_eq!(
+                    fishing_cast_for_drawn_hand(hand, &rod, Some(&rod), main),
+                    main == (hand == Hand::Main)
+                );
+                assert!(!fishing_cast_for_drawn_hand(hand, &rod, None, main));
+                assert!(!fishing_cast_for_drawn_hand(
+                    hand,
+                    &old_stack,
+                    Some(&rod),
+                    main
+                ));
+            }
+        }
     }
 }
