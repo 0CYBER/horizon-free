@@ -588,6 +588,7 @@ impl Game<'_> {
                 false,
             );
             // Cushion.DATA_COLOR, set unless it is the default white.
+            e.defaults.push((8, serializer::DYE_COLOR, Value::Id(0)));
             if c.color != 0 {
                 e.meta
                     .push((8, serializer::DYE_COLOR, Value::Id(i32::from(c.color))));
@@ -1268,6 +1269,7 @@ impl Game<'_> {
                 e.meta
                     .push((8, serializer::OPTIONAL_BLOCK_POS, Value::OptPos(c.beam)));
             }
+            e.defaults.push((9, serializer::BOOLEAN, Value::Bool(true)));
             if !c.show_bottom {
                 e.meta.push((9, serializer::BOOLEAN, Value::Bool(false)));
             }
@@ -1427,7 +1429,7 @@ mod interaction_meta_tests {
             .as_slice()
             .iter()
             .find(|e| e.id == id as i32)
-            .expect("the interaction is tracked");
+            .expect("the entity is tracked");
         (data(&e.meta), data(&e.defaults))
     }
 
@@ -1457,6 +1459,29 @@ mod interaction_meta_tests {
                 (Vec::new(), defaults()),
                 "an interaction at its defaults sends none of them"
             );
+        });
+    }
+
+    /// `/data` can put both back to their defaults on a live entity.
+    #[test]
+    fn a_crystals_base_and_a_cushions_colour_reach_guests_with_their_defaults() {
+        if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+            return;
+        }
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            for (kind, nbt) in [
+                ("minecraft:end_crystal", "{ShowBottom:0b}"),
+                ("minecraft:cushion", "{color:\"red\"}"),
+            ] {
+                game.summon_with_nbt(kind, [1.0, 70.0, 1.0], nbt).unwrap();
+            }
+            let (crystal, cushion) = (game.crystals[0].id, game.cushions[0].id);
+            let (meta, defaults) = tracked(game, crystal);
+            assert_eq!(meta, [(9, serializer::BOOLEAN, Value::Bool(false))]);
+            assert!(defaults.contains(&(9, serializer::BOOLEAN, Value::Bool(true))));
+            let (meta, defaults) = tracked(game, cushion);
+            assert_eq!(meta, [(8, serializer::DYE_COLOR, Value::Id(14))]);
+            assert_eq!(defaults, [(8, serializer::DYE_COLOR, Value::Id(0))]);
         });
     }
 

@@ -140,10 +140,11 @@ pub use mob_load::{
     mob_from_nbt, mob_from_nbt_remote, mob_from_nbt_with_random, reload_mob_from_nbt,
     spawned_mob_from_nbt,
 };
+pub use mob_save::home_block_pos;
 pub(crate) use mob_save::profile_from_nbt;
 use mob_save::{
     MOB_ONLY_KEYS, MODEL_PARTS, conversion_time, custom_name, freezing_conversion_time,
-    freezing_time, home_block_pos, mob_from_nbt_at, put_attributes, put_sulfur_attributes,
+    freezing_time, mob_from_nbt_at, put_attributes, put_sulfur_attributes,
     remove_zombie_tracker_tags, warden_anger_from_nbt, warden_anger_to_nbt,
 };
 pub use mob_save::{

@@ -95,14 +95,7 @@ pub fn cushion_to_nbt(c: &Cushion, uuid: [i32; 4], raw: Option<&Tag>) -> Tag {
 /// The position, block position, yaw and colour of a saved cushion.
 pub fn cushion_from_nbt(tag: &Tag, id: u32) -> Option<Cushion> {
     let position = position(tag)?;
-    let pos = match tag.get("block_pos") {
-        Some(Tag::IntArray(v)) if v.len() == 3 => [v[0], v[1], v[2]],
-        _ => [
-            position.x.floor() as i32,
-            position.y.floor() as i32,
-            position.z.floor() as i32,
-        ],
-    };
+    let pos = attached_block_pos(tag)?;
     // `Entity.load`: the yaw `% 360` (a cushion keeps no pitch of its own: the saved one is read as loaded).
     let yaw = loaded_rotation(tag)[0];
     let color =

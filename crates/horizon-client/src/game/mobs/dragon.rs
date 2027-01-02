@@ -974,10 +974,9 @@ impl Game<'_> {
         }
     }
 }
-/// `Entity.isSilent` from an entity's saved compound: `Silent`, written only
-/// when set.
+/// `Entity.isSilent` from an entity's saved compound.
 fn saved_silent(raw: Option<&Tag>) -> bool {
-    matches!(raw.and_then(|t| t.get("Silent")), Some(Tag::Byte(b)) if *b != 0)
+    raw.is_some_and(|tag| horizon_client::entity_nbt::flag(tag, "Silent"))
 }
 /// Saving and loading the dragon and the crystals as chunk entities.
 impl Dragon {
@@ -997,12 +996,14 @@ impl Dragon {
         );
         if let Tag::Compound(map) = &mut tag {
             map.insert("Health".into(), Tag::Float(self.health.to_bits()));
+            map.insert("HurtTime".into(), Tag::Short(self.hurt_time as i16));
             map.insert("DragonPhase".into(), Tag::Int(self.phase.id()));
             map.insert("DragonDeathTime".into(), Tag::Int(self.death_time));
-            if self.persistent {
-                map.insert("PersistenceRequired".into(), Tag::Byte(1));
-            }
-            // Mob.addAdditionalSaveData always writes LeftHanded and writes NoAI only when set.
+            // Mob.addAdditionalSaveData writes NoAI only when set, and the other two always.
+            map.insert(
+                "PersistenceRequired".into(),
+                Tag::Byte(i8::from(self.persistent)),
+            );
             map.insert("LeftHanded".into(), Tag::Byte(i8::from(self.left_handed)));
             if self.no_ai {
                 map.insert("NoAI".into(), Tag::Byte(1));
@@ -1021,26 +1022,85 @@ impl Dragon {
         let mut d = Self::new(position, yaw, seed);
         d.velocity = velocity;
         d.live.load(tag.get("attributes"), |_| true);
-        // Vanilla getFloatOr/getIntOr accept any numeric tag type.
         // LivingEntity.readAdditionalSaveData reads Health through setHealth,
         // which clamps it to the live max health: the load in `persist` does
         // that clamp once the catalog is at hand.
         d.health = nbt_value::float(tag.get("Health")).map_or(d.health, |h| h as f32);
-        d.sitting_damage =
-            nbt_value::float(tag.get("sitting_damage_received")).unwrap_or(0.0) as f32;
         if let Some(p) = nbt_value::number(tag.get("DragonPhase")) {
             d.phase = Phase::from_id(p as i32);
         }
-        if let Some(t) = nbt_value::number(tag.get("DragonDeathTime")) {
-            d.death_time = t as i32;
-        }
-        d.persistent = horizon_client::entity_nbt::flag(tag, "PersistenceRequired");
-        if let Some(equipment) = tag.get("equipment") {
-            d.equipment = horizon_items::equipment::Equipment::read(equipment);
-        }
-        d.no_ai = matches!(tag.get("NoAI"), Some(Tag::Byte(b)) if *b != 0);
-        d.left_handed = horizon_client::entity_nbt::flag(tag, "LeftHanded");
+        d.read_plain_fields(tag);
         Some(d)
+    }
+    /// The saved fields that `EnderDragon.readAdditionalSaveData` sets the same
+    /// way for a load and a `/data` write. Vanilla's getFloatOr/getIntOr accept
+    /// any numeric tag type.
+    fn read_plain_fields(&mut self, tag: &Tag) {
+        self.sitting_damage =
+            nbt_value::float(tag.get("sitting_damage_received")).unwrap_or(0.0) as f32;
+        self.death_time = nbt_value::number(tag.get("DragonDeathTime")).unwrap_or(0) as i32;
+        self.hurt_time = tag
+            .get("HurtTime")
+            .and_then(horizon_client::nbt_path::short_value)
+            .map_or(0, i32::from);
+        self.persistent = horizon_client::entity_nbt::flag(tag, "PersistenceRequired");
+        self.equipment = tag
+            .get("equipment")
+            .map(horizon_items::equipment::Equipment::read)
+            .unwrap_or_default();
+        self.no_ai = horizon_client::entity_nbt::flag(tag, "NoAI");
+        self.left_handed = horizon_client::entity_nbt::flag(tag, "LeftHanded");
+    }
+}
+
+impl Game<'_> {
+    /// `EntityDataAccessor.setData` on a dragon: `Entity.load` and
+    /// `EnderDragon.readAdditionalSaveData` on the resident entity. Its parts,
+    /// flight history and the rest of its phase state are not saved data, so
+    /// they stay. False when `tag` has no position.
+    pub(super) fn reload_dragon(&mut self, id: u32, tag: &Tag) -> bool {
+        let Some((position, velocity, _)) = horizon_client::entity_nbt::boat_from_nbt(tag) else {
+            return false;
+        };
+        let catalog = self.motion.attributes.clone();
+        let Some(d) = self.dragon.get_mut(id) else {
+            return false;
+        };
+        (d.position, d.previous, d.velocity) = (position, position, velocity);
+        d.yaw = horizon_client::entity_nbt::loaded_rotation_over(tag, [d.yaw, 0.0])[0];
+        (d.previous_yaw, d.head_yaw, d.body_yaw) = (d.yaw, d.yaw, d.yaw);
+        let mut incoming = horizon_client::living_attributes::LivingAttributes::default();
+        incoming.load(tag.get("attributes"), |_| true);
+        incoming.retain_supplier(&catalog, "minecraft:ender_dragon");
+        match d
+            .live
+            .reloaded(&incoming, &catalog, "minecraft:ender_dragon", Vec::new)
+        {
+            Ok(Some(live)) => d.live = live,
+            Ok(None) => d.live = incoming,
+            Err(_) => return false,
+        }
+        let max = d.max_health(&catalog);
+        d.health = nbt_value::float(tag.get("Health")).map_or(max, |h| (h as f32).clamp(0.0, max));
+        d.read_plain_fields(tag);
+        self.forget_loaded_record("minecraft:ender_dragon", id);
+        // `EnderDragonPhaseManager.setPhase` keeps the phase it already holds, and leaves the
+        // dying flight, which only a mod's hook may not (`change_dragon_phase`).
+        if let Some(phase) = nbt_value::number(tag.get("DragonPhase")) {
+            self.with_dragon(id, |game| {
+                let phase = Phase::from_id(phase as i32);
+                let Some(d) = game.dragon.as_mut() else {
+                    return;
+                };
+                if matches!(d.phase, Phase::Dying { .. }) {
+                    d.set_phase(phase);
+                } else if d.phase.id() != phase.id() {
+                    game.change_dragon_phase(phase);
+                }
+            });
+            self.end_dragon_flame();
+        }
+        true
     }
 }
 

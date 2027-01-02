@@ -637,6 +637,8 @@ mod arrow_merge_tests;
 
 #[cfg(test)]
 mod cloud_merge_tests;
+#[cfg(test)]
+mod resident_reload_tests;
 
 #[cfg(test)]
 mod residency_tests;

@@ -280,6 +280,7 @@ impl Game<'_> {
             }
             self.remember_tags(d.id, &tag);
             self.remember_uuid(d.id, uuid, &tag);
+            self.name_loaded_record("minecraft:ender_dragon", d.position, d.id);
             d.join = horizon_client::join_seq::JoinSeq::next();
             self.dragon.push(d);
         }
@@ -307,6 +308,7 @@ impl Game<'_> {
             self.restore_portal_cooldown(c.id, &tag);
             self.remember_tags(c.id, &tag);
             self.remember_uuid(c.id, uuid, &tag);
+            self.name_loaded_record("minecraft:end_crystal", c.position, c.id);
             self.crystals.push(c);
         }
     }

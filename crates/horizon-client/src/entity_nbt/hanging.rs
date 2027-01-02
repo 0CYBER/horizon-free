@@ -44,10 +44,7 @@ pub fn painting_to_nbt(p: &Painting, uuid: [i32; 4], raw: Option<&Tag>) -> Tag {
 /// closer than 16 blocks to the block holding `Pos`; else (a summoned one
 /// has none) `setPos` puts it at that block.
 pub(super) fn attached_block_pos(tag: &Tag) -> Option<[i32; 3]> {
-    let stored = match tag.get("block_pos") {
-        Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
-        _ => None,
-    };
+    let stored = home_block_pos(tag.get("block_pos"));
     let Some(at) = position(tag) else {
         return stored;
     };

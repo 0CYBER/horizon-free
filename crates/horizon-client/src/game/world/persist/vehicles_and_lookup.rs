@@ -333,6 +333,25 @@ impl Game<'_> {
         self.persist.raw.remove(&id);
         self.last_hurt_by_player.remove(&id);
     }
+    /// Names the compound kept for a crystal or dragon that loaded without a UUID by the
+    /// one it got, so the entity is still known once it has left the place it loaded at.
+    pub(super) fn name_loaded_record(&mut self, kind: &str, at: Vec3, id: u32) {
+        if let Some((_, Tag::Compound(raw))) = self.persist.anon.get_mut(&anon_key(kind, at)) {
+            let uuid = self.persist.uuids.get_or_insert_with(id, random_uuid);
+            raw.insert("UUID".into(), Tag::IntArray(uuid.to_vec()));
+        }
+    }
+    /// Drops the compound entity `id` of `kind` was loaded with, once a `/data` write
+    /// replaced all of it. The entity may have left the place that names the compound,
+    /// and come back there later.
+    pub(in crate::game) fn forget_loaded_record(&mut self, kind: &str, id: u32) {
+        let Some(own) = self.persist.uuids.get(&id).copied() else {
+            return;
+        };
+        self.persist
+            .anon
+            .retain(|key, (_, raw)| key.0 != kind || entity_nbt::uuid(raw) != Some(own));
+    }
     /// The compound a crystal or the dragon was loaded with, found again by type
     /// and position.
     pub(super) fn persist_anon(&self, kind: &str, p: Vec3) -> Option<&Tag> {

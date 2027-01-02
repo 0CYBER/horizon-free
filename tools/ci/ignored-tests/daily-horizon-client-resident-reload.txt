@@ -1,0 +1,2 @@
+horizon-client game::commands::data::resident_reload_tests::data_merge_loads_over_a_live_crystal_cushion_and_item_spawner lib daily resources
+horizon-client game::commands::data::resident_reload_tests::data_merge_loads_over_the_live_dragon lib daily resources

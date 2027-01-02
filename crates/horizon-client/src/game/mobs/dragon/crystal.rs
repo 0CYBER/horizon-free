@@ -64,12 +64,12 @@ impl Crystal {
             position,
             show_bottom: horizon_client::entity_nbt::flag_or(tag, "ShowBottom", true),
             time,
-            beam: match tag.get("beam_target") {
-                Some(Tag::IntArray(v)) if v.len() == 3 => Some([v[0], v[1], v[2]]),
-                _ => None,
-            },
+            beam: horizon_client::entity_nbt::home_block_pos(tag.get("beam_target")),
             invulnerable: horizon_client::entity_nbt::flag(tag, "Invulnerable"),
-            fire_ticks: horizon_client::save::number(tag.get("Fire")).unwrap_or(0) as i16 as i32,
+            fire_ticks: tag
+                .get("Fire")
+                .and_then(horizon_client::nbt_path::short_value)
+                .map_or(0, i32::from),
             fall: horizon_client::entity_nbt::ground_from_nbt(tag),
             motion,
             rotation,
@@ -99,6 +99,22 @@ impl Crystal {
 }
 
 impl Game<'_> {
+    /// `EntityDataAccessor.setData` on a crystal: `Entity.load` and
+    /// `EndCrystal.readAdditionalSaveData` on the resident entity, whose
+    /// unsaved spin stays. False when `tag` has no position.
+    pub(in crate::game) fn reload_crystal(&mut self, id: u32, tag: &Tag) -> bool {
+        let Some(c) = self.crystals.iter_mut().find(|c| c.id == id) else {
+            return false;
+        };
+        let Some(mut new) = Crystal::from_nbt(tag, c.time) else {
+            return false;
+        };
+        (new.id, new.join) = (c.id, c.join);
+        new.rotation = horizon_client::entity_nbt::loaded_rotation_over(tag, c.rotation);
+        horizon_client::join_seq::store_back(c, new);
+        self.forget_loaded_record("minecraft:end_crystal", id);
+        true
+    }
     /// `EndCrystal.tick`'s `applyEffectsFromBlocks` for crystal `i`, which never
     /// moves: a cobweb or powder snow in its box (2 x 2 x 2, deflated by
     /// `1.0E-5F`) calls `makeStuckInBlock`, which resets its fall distance.

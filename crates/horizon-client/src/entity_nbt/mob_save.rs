@@ -481,7 +481,7 @@ pub fn read_mob_home(m: &mut Mob, tag: &Tag) {
 }
 /// `BlockPos.CODEC` through NbtOps.getIntStream: numeric collection entries
 /// use Java Number's int conversion (floating entries truncate, unlike getIntOr above).
-pub(super) fn home_block_pos(tag: Option<&Tag>) -> Option<[i32; 3]> {
+pub fn home_block_pos(tag: Option<&Tag>) -> Option<[i32; 3]> {
     match tag? {
         Tag::IntArray(v) => v.as_slice().try_into().ok(),
         Tag::ByteArray(v) if v.len() == 3 => Some([

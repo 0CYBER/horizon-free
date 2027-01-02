@@ -854,8 +854,8 @@ pub trait EntitiesBackendMut {
     /// Merges `nbt` into the entity's data and loads the entity from it, as
     /// `/data merge entity` does (`EntityDataAccessor.setData`): true when it
     /// changed. False for a player (vanilla refuses them too), a kind Horizon
-    /// cannot reload (only mobs, dropped items, armor stands and item
-    /// frames), data nested too deep, or data that changes nothing. API
+    /// cannot reload (natural leash knots, dragon parts and entities a mod adds),
+    /// data nested too deep, or data that changes nothing. API
     /// 386.
     #[access(WorldOnly)]
     fn entity_merge_nbt(&mut self, entity: EntityRef, nbt: Compound) -> bool;

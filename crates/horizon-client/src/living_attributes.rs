@@ -398,7 +398,8 @@ impl LivingAttributes {
         entity: &str,
         seed: impl FnOnce() -> Vec<Tag>,
     ) -> Result<Option<Self>> {
-        if self.saved.is_none() && self.runtime.is_none() {
+        // A worn item's modifiers stay on the live map, and `setHealth` clamps with them.
+        if self.saved.is_none() && self.runtime.is_none() && !self.has_worn() {
             return Ok(None);
         }
         let mut map = if let Some(live) = self.built() {

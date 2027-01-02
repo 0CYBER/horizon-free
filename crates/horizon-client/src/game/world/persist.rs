@@ -467,9 +467,11 @@ impl EntityMemory {
 impl EntityMemory {
     pub(super) fn crystal_tag(&mut self, crystal: &super::dragon::Crystal) -> Tag {
         let uuid = self.uuids.get_or_insert_with(crystal.id, random_uuid);
+        // The place alone may name another crystal's record.
         let raw = self
             .anon
-            .get(&anon_key("minecraft:end_crystal", crystal.position));
+            .get(&anon_key("minecraft:end_crystal", crystal.position))
+            .filter(|(_, raw)| entity_nbt::uuid(raw).is_none_or(|u| u == uuid));
         let mut tag = with_raw(
             crystal.to_nbt(uuid, raw.map(|(_, tag)| tag)),
             self.raw.get(&crystal.id),

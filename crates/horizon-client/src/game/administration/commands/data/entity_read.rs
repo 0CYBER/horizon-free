@@ -292,8 +292,11 @@ impl Game<'_> {
             }
             Target::Dragon(id) => {
                 let d = self.dragon.get(id)?;
-                let raw = self.persist_anon("minecraft:ender_dragon", d.position);
                 let uuid = self.persist.uuids.get(&id).copied();
+                // The place alone may name another dragon's record.
+                let raw = self
+                    .persist_anon("minecraft:ender_dragon", d.position)
+                    .filter(|raw| entity_nbt::uuid(raw).is_none_or(|u| Some(u) == uuid));
                 let tag = d.to_nbt(uuid.unwrap_or_else(random_uuid), raw);
                 crate::game::persist::with_raw(tag, self.persist.raw.get(&id))
             }
