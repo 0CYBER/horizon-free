@@ -1,0 +1,2 @@
+horizon-client game::orb_data_tests::a_damage_command_wears_an_orb_down lib daily resources
+horizon-client game::orb_data_tests::riders_of_a_destroyed_orb_leave_an_experience_orb lib daily resources

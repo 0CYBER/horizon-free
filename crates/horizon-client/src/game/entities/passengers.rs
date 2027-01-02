@@ -143,6 +143,9 @@ impl Game<'_> {
                     let other = self.others.iter().find(|o| o.id == id);
                     other.map(|o| o.position.y)
                 }
+                Target::Orb(id) if id == vehicle => {
+                    self.orbs.iter().find(|o| o.id == id).map(|o| o.position.y)
+                }
                 _ => None,
             })
     }

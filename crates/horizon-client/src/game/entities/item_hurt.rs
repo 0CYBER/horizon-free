@@ -1,4 +1,4 @@
-//! Shared server damage for dropped items.
+//! Shared server damage for dropped items and experience orbs.
 use super::{Game, commands::Target};
 use horizon_client::mobs::Who;
 
@@ -16,31 +16,11 @@ impl Game<'_> {
         let Some(index) = self.dropped.iter().position(|item| item.id == id) else {
             return false;
         };
-        let registry = &self.health_resources.damage;
-        let Some(kind) = registry.id(damage_type) else {
+        let Some(kind) = self.health_resources.damage.id(damage_type) else {
             return false;
         };
-        let creative = self.creative_source_of(causing);
-        let vanilla = self.saved_refuses_damage(id, damage_type, creative);
-        let entity_id = |target| match target {
-            Some(Target::Player) => self.own_entity_id(),
-            Some(Target::Guest(conn)) => self.command_guest(conn).map_or(0, |g| g.entity_id),
-            Some(target) => {
-                crate::game::native_entities::target_id(target).map_or(0, |id| id as i32)
-            }
-            None => 0,
-        };
-        let causing_id = entity_id(causing);
-        let source = horizon_client::health::HurtSource {
-            damage_type,
-            causing: causing_id,
-            direct: entity_id(direct),
-            position,
-        };
-        if crate::game::entity::damage_level_of!(self, scoped).invulnerability_check(
-            horizon_client::health::Hurting::Entity(id as i32, "minecraft:item", source),
-            vanilla,
-        ) {
+        if self.nonliving_refuses_hurt(id, "minecraft:item", damage_type, direct, causing, position)
+        {
             return false;
         }
         if !self
@@ -48,11 +28,10 @@ impl Game<'_> {
             .rules
             .bool_at(horizon_client::gamerules::vanilla::MOB_GRIEFING)
             && matches!(causing, Some(Target::Mob(_)))
-            || registry.in_tag(kind, "minecraft:is_fall")
-                && self.entity_tag_matches("minecraft:fall_damage_immune", "minecraft:item")
         {
             return false;
         }
+        let registry = &self.health_resources.damage;
         if self.stack_can_be_hurt_by(&self.dropped[index].stack, damage_type) == Some(false)
             || registry.in_tag(kind, "minecraft:is_fire")
                 && self.stack_can_be_hurt_by(&self.dropped[index].stack, "minecraft:in_fire")
@@ -94,5 +73,76 @@ impl Game<'_> {
             );
         }
         true
+    }
+
+    /// `ExperienceOrb.hurtServer`: the orb branch reached by `DamageCommand.damage`.
+    pub(in crate::game) fn hurt_orb_entity(
+        &mut self,
+        id: u32,
+        amount: f32,
+        damage_type: &str,
+        direct: Option<Target>,
+        causing: Option<Target>,
+        position: Option<[f64; 3]>,
+    ) -> bool {
+        if !self.orbs.iter().any(|orb| orb.id == id)
+            || self.nonliving_refuses_hurt(
+                id,
+                "minecraft:experience_orb",
+                damage_type,
+                direct,
+                causing,
+                position,
+            )
+        {
+            return false;
+        }
+        // A mod asked about the damage may have taken the orb away.
+        let Some(index) = self.orbs.iter().position(|orb| orb.id == id) else {
+            return false;
+        };
+        if self.orbs[index].hurt(amount) {
+            let y = self.orbs[index].position.y;
+            self.score_destroyed_vehicle_once(id);
+            // The orb stays listed until its riders are off, so that mods hear what they rode.
+            self.with_destroying_vehicle(Target::Orb(id), |game| {
+                game.dismount_removed_passengers(id, Some(y));
+            });
+            self.orbs.retain(|orb| orb.id != id);
+        }
+        true
+    }
+
+    /// `Entity.isInvulnerableToBase` of an item or orb, and what mods say to it.
+    fn nonliving_refuses_hurt(
+        &mut self,
+        id: u32,
+        entity_kind: &str,
+        damage_type: &str,
+        direct: Option<Target>,
+        causing: Option<Target>,
+        position: Option<[f64; 3]>,
+    ) -> bool {
+        let creative = self.creative_source_of(causing);
+        let vanilla = self.saved_refuses_damage(id, damage_type, creative);
+        let entity_id = |target| match target {
+            Some(Target::Player) => self.own_entity_id(),
+            Some(Target::Guest(conn)) => self.command_guest(conn).map_or(0, |g| g.entity_id),
+            Some(target) => {
+                crate::game::native_entities::target_id(target).map_or(0, |id| id as i32)
+            }
+            None => 0,
+        };
+        let source = horizon_client::health::HurtSource {
+            damage_type,
+            causing: entity_id(causing),
+            direct: entity_id(direct),
+            position,
+        };
+        let registry = &self.health_resources.damage;
+        let falls = (registry.id(damage_type))
+            .is_some_and(|kind| registry.in_tag(kind, "minecraft:is_fall"));
+        self.native_nonliving_invulnerable(id, entity_kind, source, vanilla)
+            || falls && self.entity_tag_matches("minecraft:fall_damage_immune", entity_kind)
     }
 }
