@@ -106,6 +106,7 @@ impl Game<'_> {
             let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
             let mut block_answer =
                 self.use_item_on_block(hit, self.hand, held.as_ref(), mod_api::UsePhase::Block);
+            let mut part_answered = false;
             if block_answer.is_none()
                 && mod_api::__private::has_part_hook(mod_api::HookId::UseItemOn)
                 && api_values::block_state::block_listens(mod_api::HookId::UseItemOn, state)
@@ -113,6 +114,7 @@ impl Game<'_> {
             {
                 let click = self.block_click(hit, self.hand, snapshot.as_ref());
                 self.native_use_item_on(state, &click, &mut block_answer);
+                part_answered = block_answer.is_some();
             }
             let mut chains_sign = false;
             if block_answer.is_none() {
@@ -247,6 +249,7 @@ impl Game<'_> {
                     {
                         let click = self.block_click(hit, self.hand, snapshot.as_ref());
                         self.native_use_without_item(state, &click, &mut empty_answer);
+                        part_answered = empty_answer.is_some();
                     }
                     if empty_answer.is_none()
                         && self
@@ -348,6 +351,7 @@ impl Game<'_> {
                     && self.res.facts().get(state).sign_form().is_some()
                     && !sign_consumes;
                 if result.consumes_action() && !sign_passes {
+                    self.part_took_click = part_answered;
                     // ServerPlayerGameMode.useItemOn: ITEM_USED_ON_BLOCK with the stack before the use, or DEFAULT_BLOCK_USE.
                     match branch {
                         horizon_world::level::UseBranch::ItemOn => {

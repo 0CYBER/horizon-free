@@ -34,6 +34,10 @@ use, `use_item_on_block` fires with `phase = UsePhase::ItemAfterBlock` and
 there is no item Part or vanilla item behaviour to run and the empty use passes.
 Canceling `right_click_block` skips both uses and substitutes `cancellation_result`.
 
+`BlockPart::use_item_on` and `use_without_item` run on the server only, so the client goes on to the held item
+and the off hand after a consuming answer. The server refuses that rest of the click. Answer
+`right_click_block` on the client as well when the hand should swing at once.
+
 ## Instant item use
 
 `ItemPart::use_item` receives `UseItemEvent { stack, hand, player, player_entity_id }`.

@@ -442,6 +442,9 @@ pub struct Guest {
     pub use_on_waits: VecDeque<bool>,
     /// The answer for the `UseItemOn` being handled now, taken from `use_on_waits` (None for a use no packet made).
     pub use_on_waiting: Option<bool>,
+    /// The server tick a mod's block took this player's click in, until the client's tick ends:
+    /// what the client still sends of that click, which it thought passed, does nothing.
+    pub click_taken: Option<u64>,
     /// The teleport awaited keeps the player's motion (`Hub::teleport_keeping_motion`).
     pub awaiting_keeps_motion: bool,
     /// Through a portal, until `LanHub::land` gives the client its position:

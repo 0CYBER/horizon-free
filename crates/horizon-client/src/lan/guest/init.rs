@@ -209,6 +209,7 @@ impl Guest {
             teleport_barrier_ping: None,
             use_on_waits: VecDeque::new(),
             use_on_waiting: None,
+            click_taken: None,
             awaiting_keeps_motion: false,
             landing: false,
             credits_pending: false,

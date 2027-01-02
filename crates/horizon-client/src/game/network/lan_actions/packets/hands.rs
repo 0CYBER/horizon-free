@@ -128,18 +128,52 @@ impl Game<'_> {
             .update(gi, |g| g.use_on_waiting = g.use_on_waits.pop_front());
         let hit = Hit::from_use_item_on(p);
         let hand = if p.hand == 1 { Hand::Off } else { Hand::Main };
+        // The main hand comes first: its packet is a click of its own.
+        if hand == Hand::Off && self.click_taken(gi) {
+            if let Some(host) = self.lan.as_mut() {
+                // As `guest_use_item_on`: no blocks out of the player's reach are told.
+                let context = &host.hub.loop_context;
+                let reaches = host
+                    .hub
+                    .guests
+                    .update(gi, |g| g.may_reach_block(context, hit.pos));
+                if reaches {
+                    for pos in [hit.pos, hit.beside()] {
+                        host.hub.send_block_correction(conn, &self.world, pos);
+                    }
+                }
+                host.hub.send_inventory(gi);
+            }
+            return;
+        }
         // An item put in a decorated pot: the ledger sees the hand and the pot.
         let observation = self.provenance_pot_before(conn, hit.pos);
         let using = self.guest_using(conn);
+        self.part_took_click = false;
         let _ = self.guest_use_item_on(conn, gi, hit, hand);
+        let taken = self.part_took_click.then_some(self.ticks);
         // A use this packet started (food that plants, a brush), for the prediction.
         self.guest_block_use_judged(conn, p.sequence, hand, using);
         if let Some(host) = self.lan.as_mut() {
-            host.hub.guests.update(gi, |g| g.use_on_waiting = None);
+            host.hub.guests.update(gi, |g| {
+                g.use_on_waiting = None;
+                g.click_taken = taken;
+            });
         }
         if let Some(observation) = observation {
             self.provenance_player_after(observation, Cause::Place, None);
         }
+    }
+
+    /// Whether the click the guest at `gi` sends more of is over: a mod's block took it
+    /// (`InteractionResult.consumesAction`), which vanilla's client hears from its own run of the
+    /// block. Horizon's client and a vanilla one can't run a `BlockPart`'s `use_item_on` and
+    /// `use_without_item`, so they go on to the held item and the off hand.
+    fn click_taken(&self, gi: usize) -> bool {
+        // A client without `ClientTickEnd` (before 1.21.2) sends a click within two server ticks.
+        let host = self.lan.as_ref();
+        let taken = host.and_then(|host| host.hub.guests[gi].click_taken);
+        taken.is_some_and(|tick| self.ticks.saturating_sub(tick) <= 1)
     }
 
     pub(super) fn handle_guest_use_item(&mut self, conn: u32, gi: usize, p: play::UseItem) {
@@ -148,6 +182,15 @@ impl Game<'_> {
         };
         host.hub.ack(conn, p.sequence);
         let hand = if p.hand == 1 { Hand::Off } else { Hand::Main };
+        if self.click_taken(gi) {
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.send_inventory(gi);
+                // The client may have raised a shield or begun to eat: it is told what it uses.
+                host.hub.guests.update(gi, |g| g.sent_living = None);
+            }
+            self.guest_use_judged(conn, p.sequence, hand);
+            return;
+        }
         // A `UseItem` notice: the held item's id (minecraft:air only if a client sent
         // `UseItem` holding nothing; vanilla clients send none with an empty hand).
         let (player, name, item) = {

@@ -915,6 +915,7 @@ impl Hub {
             let end = known.filter(|_| g.vehicle.is_none() || !g.movement_this_tick);
             let end = end.unwrap_or_else(|| g.end_movement_tick());
             g.leave_movement_tick(end);
+            g.click_taken = None;
             g.anticheat.handled_ticks += 1;
         });
     }

@@ -838,6 +838,149 @@ fn block_part_use_item_on_consumes_once() {
     });
 }
 
+/// `Minecraft.startUseItem` stops at a block that took the click. A client can't run a
+/// `BlockPart`, so it goes on to the held item and the off hand, and the server ends the click.
+#[test]
+#[ignore = "daily"]
+fn a_click_a_block_part_took_places_nothing_from_the_off_hand() {
+    use horizon_client::items::ItemStack;
+    use horizon_client::lan::{Joined, PlayerSender, guest::Guest};
+    use horizon_protocol::packets::{
+        configuration::ClientInformation,
+        play::{self, Serverbound as S},
+    };
+    use mod_api::{self, Hooks, ServerHost, UseWithoutItemEvent};
+    use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering::SeqCst};
+
+    #[derive(Clone)]
+    struct Machine(Arc<AtomicUsize>);
+    #[mod_api::horizon_part]
+    impl BlockPart for Machine {
+        fn use_without_item(
+            &self,
+            _: &mut dyn ServerHost,
+            _: &mut UseWithoutItemEvent<'_>,
+        ) -> Option<Answer> {
+            self.0.fetch_add(1, SeqCst);
+            Some(Answer::Success)
+        }
+    }
+    #[mod_api::__subscriptions]
+    impl Hooks for Machine {
+        fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+            let block_key = r.block_key("minecraft:iron_block");
+            r.block_part(block_key, self.clone());
+        }
+    }
+    let uses = Arc::new(AtomicUsize::new(0));
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "machine",
+        Box::new(Machine(uses.clone())),
+    )]
+    .into();
+    crate::game::api_values::install_parts(&mods).unwrap();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let state = |name| game.pack.assets.registry.default_state(name).unwrap();
+            let (machine, stone, dirt) = (
+                state("minecraft:iron_block"),
+                state("minecraft:stone"),
+                state("minecraft:dirt"),
+            );
+            game.world.set(0, 64, 4, machine).unwrap();
+            game.world.set(4, 64, 4, stone).unwrap();
+            super::host_action_test(game, "taken-click-test", 2);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let joined = Joined {
+                conn: 12,
+                uuid: 12,
+                name: "guest12".into(),
+                properties: Vec::new(),
+                info: ClientInformation::new(8),
+                brand: String::new(),
+                sender: PlayerSender::new(tx, Arc::new(AtomicUsize::new(0))),
+                latency: Arc::new(AtomicI32::new(0)),
+                address: "127.0.0.1:1".parse().unwrap(),
+                expected: false,
+            };
+            let mut guest = Guest::new(joined, 12, [2.5, 64.0, 2.5], 10);
+            guest.dimension = game.dim.id().into();
+            (guest.placed, guest.loaded) = (true, true);
+            guest.offhand = Some(ItemStack::new("minecraft:dirt", 8));
+            game.lan.as_mut().unwrap().hub.guests.push(guest);
+            let use_on = |x: i32, hand, sequence| {
+                S::UseItemOn(play::UseItemOn {
+                    hand,
+                    pos: [x, 64, 4],
+                    face: 1,
+                    cursor: [0.5, 1.0, 0.5],
+                    inside: false,
+                    world_border: false,
+                    sequence,
+                })
+            };
+            let dirt_left = |game: &crate::game::Game<'_>| {
+                let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+                guest.offhand.as_ref().map(|stack| stack.count)
+            };
+
+            game.lan_guest_packet(12, use_on(0, 0, 1));
+            game.lan_guest_packet(12, use_on(0, 1, 2));
+            assert_eq!(uses.load(SeqCst), 1);
+            assert!(game.world.is_air(game.world.block(0, 65, 4)));
+            assert_eq!(dirt_left(game), Some(8));
+            // What the client began to use by itself ends: it is told its flags again.
+            let use_item = play::UseItem {
+                hand: 1,
+                sequence: 3,
+                yaw: 0.0,
+                pitch: 0.0,
+            };
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            hub.guests.update(0, |g| g.sent_living = Some(0));
+            game.lan_guest_packet(12, S::UseItem(use_item));
+            let hub = &game.lan.as_ref().unwrap().hub;
+            assert_eq!(hub.guests[0].sent_living, None);
+            // A refused click tells nothing about a block out of reach.
+            while rx.try_recv().is_ok() {}
+            let mut far = use_on(0, 1, 4);
+            if let S::UseItemOn(p) = &mut far {
+                p.pos = [14, 64, 14];
+            }
+            game.lan_guest_packet(12, far);
+            let told = rx.try_iter().any(|out| {
+                let horizon_client::lan::Out::Packet(body) = out else {
+                    return false;
+                };
+                let mut r = horizon_protocol::buf::Reader::new(&body);
+                let id = r.varint().unwrap();
+                matches!(
+                    play::Clientbound::decode(id, r.rest()),
+                    Ok(play::Clientbound::BlockUpdate(_))
+                )
+            });
+            assert!(!told);
+
+            // Another click of the same tick, on a block that takes none.
+            game.lan_guest_packet(12, use_on(4, 0, 5));
+            game.lan_guest_packet(12, use_on(4, 1, 6));
+            assert_eq!(game.world.block(4, 65, 4), dirt);
+            assert_eq!(dirt_left(game), Some(7));
+
+            // The client's tick ended: the off hand's next packet is a click of its own.
+            game.lan_guest_packet(12, use_on(0, 0, 7));
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            hub.client_tick_end(12, None);
+            game.lan_guest_packet(12, use_on(0, 1, 8));
+            assert_eq!(game.world.block(0, 65, 4), dirt);
+            assert_eq!(uses.load(SeqCst), 2);
+        });
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn replacing_empty_note_block_use_does_not_award_vanilla_stats() {

@@ -791,6 +791,7 @@ impl<'a> Game<'a> {
             crosshair_answer: Default::default(),
             guest_use: None,
             use_failed: false,
+            part_took_click: false,
             block_use_original: Vec::new(),
             level_outbox: Default::default(),
             hub_outbox: Default::default(),
