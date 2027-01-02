@@ -30,6 +30,26 @@ impl Hooks for Answer {
     }
 }
 
+/// `GuiGraphicsExtractor.tooltip` with `linesBeforeExtraSpace` 0, as for a chat hover or an
+/// effect: 10 from each line to the next.
+#[test]
+#[ignore = "daily"]
+fn plain_tooltip_lines_are_evenly_spaced() {
+    let lines = vec![(Text::literal("line"), 0xff12_3456); 3];
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        let mut batch = HudBatch::scratch([320, 240]);
+        game.draw_tooltip_lines(&mut batch, &lines, 10.0, 100.0);
+        let text: Vec<_> = (batch.vertices.iter())
+            .filter(|v| v.color == 0xff12_3456)
+            .map(|v| v.pos[1])
+            .collect();
+        let a_line = text.len() / 3;
+        assert!(a_line > 0);
+        let steps = [1, 2].map(|i| text[i * a_line] - text[(i - 1) * a_line]);
+        assert_eq!(steps, [10.0, 10.0]);
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn a_mod_scales_and_scrolls_a_tooltip_taller_than_the_screen() {
@@ -53,7 +73,7 @@ fn a_mod_scales_and_scrolls_a_tooltip_taller_than_the_screen() {
             // A listener that answers nothing changes nothing.
             same(&draw(game), &stock);
             let [x, y, width, height, screen] = answer.0.lock().unwrap().1;
-            assert_eq!((y, height, screen), (4, 600, 240), "taller than the screen");
+            assert_eq!((y, height, screen), (4, 598, 240), "taller than the screen");
             assert!(width > 0);
 
             let [x, y] = [x as f32, y as f32];

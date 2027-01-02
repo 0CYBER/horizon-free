@@ -871,6 +871,25 @@ fn delete_words_removes_the_word_before_the_end() {
     assert!(!delete_words(&mut v, 1));
     assert_eq!(v, "stone");
 }
+/// `GuiGraphicsExtractor.tooltip` with `linesBeforeExtraSpace` 0: 10 from each line to the next,
+/// and a height of 28 for three, which the bottom of the screen shows (240 - 28 - 3).
+#[test]
+fn a_widgets_tooltip_spaces_its_lines_evenly() {
+    let atlas = crate::hud::test_atlas();
+    let lines = vec![Text::literal("line"); 3];
+    let line_tops = |cursor| {
+        let mut batch = HudBatch::scratch([320, 240]);
+        tooltip(&mut batch, &atlas, &lines, cursor);
+        let a_line = batch.vertices.len() / 3;
+        assert!(a_line > 0);
+        [0, 1, 2].map(|i| batch.vertices[i * a_line].pos[1])
+    };
+    let [first, second, third] = line_tops((10.0, 100.0));
+    assert_eq!([second - first, third - second], [10.0, 10.0]);
+    let [lowest, ..] = line_tops((10.0, 239.0));
+    assert_eq!(lowest - first, 209.0 - 88.0);
+}
+
 #[test]
 fn a_keyboard_focused_tooltip_uses_vanillas_widget_edges() {
     let screen = (320, 240);

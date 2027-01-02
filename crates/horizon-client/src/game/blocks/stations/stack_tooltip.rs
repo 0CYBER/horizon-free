@@ -714,7 +714,8 @@ impl Game<'_> {
     pub(super) fn options_advanced_tooltips(&self) -> bool {
         self.settings.file.bool("advancedItemTooltips")
     }
-    /// `TooltipRenderUtil`: dark box with the purple border, first line spaced.
+    /// `GuiGraphicsExtractor.tooltip` of plain lines (`linesBeforeExtraSpace` 0): evenly spaced,
+    /// without the gap an item's tooltip has under its name.
     pub(super) fn draw_tooltip_lines<T: Clone + Into<horizon_client::text::Text>>(
         &self,
         batch: &mut HudBatch,
@@ -766,8 +767,7 @@ impl Game<'_> {
             .max(extra[0]);
         let text_h = match lines.len() {
             0 => 0.0,
-            1 => 8.0,
-            n => 8.0 + 2.0 + (n - 1) as f32 * 10.0,
+            n => n as f32 * 10.0 - 2.0,
         };
         let h = text_h + extra[1];
         let (w, h) = (w.ceil(), h.ceil());
@@ -813,9 +813,9 @@ impl Game<'_> {
         y: f32,
     ) {
         let mut ty = y;
-        for (i, (text, color)) in lines.iter().enumerate() {
+        for (text, color) in lines {
             batch.text_styled(atlas, text, x, ty, *color, true);
-            ty += if i == 0 { 12.0 } else { 10.0 };
+            ty += 10.0;
         }
     }
     /// `ClientBundleTooltip.extractSelectedItemTooltip`: the selected item's

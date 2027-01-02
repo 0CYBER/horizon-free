@@ -1278,7 +1278,7 @@ pub fn tooltip(batch: &mut HudBatch, atlas: &HudAtlas, lines: &[Text], cursor: (
     let mut x = cursor.0 + 12.0;
     let mut y = cursor.1 - 12.0;
     if x + w > batch.width {
-        x = (cursor.0 - 24.0 - w).max(4.0);
+        x = (x - 24.0 - w).max(4.0);
     }
     if y + h + 3.0 > batch.height {
         y = batch.height - h - 3.0;
@@ -1399,17 +1399,14 @@ fn widget_offset(at: i32, edge: i32, height: i32) -> i32 {
     let start = (height - 3) as f32;
     horizon_core::jmath::round_f32(start + distance / height as f32 * (5.0 - start))
 }
+/// `GuiGraphicsExtractor.tooltip` of plain lines (`linesBeforeExtraSpace` 0): 10 a line, less 2.
+/// Only an item's tooltip has 2 more pixels under its first line.
 fn tooltip_size(atlas: &HudAtlas, lines: &[Text]) -> (f32, f32) {
     let w = lines
         .iter()
         .map(|l| atlas.font.width_text(l))
         .fold(0.0, f32::max);
-    let h = if lines.len() == 1 {
-        8.0
-    } else {
-        10.0 * lines.len() as f32
-    };
-    (w, h)
+    (w, 10.0 * lines.len() as f32 - 2.0)
 }
 /// `TooltipRenderUtil.getBackgroundSprite` and `getFrameSprite` of a tooltip style
 /// (`<namespace>:<path>`): `tooltip/<path>_background` and `tooltip/<path>_frame` in the style's
@@ -1477,9 +1474,9 @@ fn tooltip_box(
     crate::widgets::frame_tooltip(lines);
     tooltip_panel(batch, atlas, [x, y, w, h]);
     let mut ly = y;
-    for (i, line) in lines.iter().enumerate() {
+    for line in lines {
         batch.text_styled(atlas, line, x, ly, u32::MAX, true);
-        ly += if i == 0 { 12.0 } else { 10.0 };
+        ly += 10.0;
     }
 }
 

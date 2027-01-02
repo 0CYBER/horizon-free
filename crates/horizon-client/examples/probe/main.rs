@@ -99,6 +99,7 @@ mod pack_selection_fixture;
 mod particle_providers_probe;
 mod pick_block_data_fixture;
 mod place_recipe_fixture;
+mod plain_tooltip_fixture;
 mod player_sync_fixture;
 mod portal_tickets_fixture;
 mod profiler_chart_probe;
@@ -233,6 +234,7 @@ probes! {
     particle_providers_probe,
     pick_block_data_fixture,
     place_recipe_fixture,
+    plain_tooltip_fixture,
     player_sync_fixture,
     portal_tickets_fixture,
     profiler_chart_probe,
