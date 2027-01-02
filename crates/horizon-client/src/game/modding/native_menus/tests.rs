@@ -1213,6 +1213,59 @@ fn a_click_before_a_close_in_one_tick_finds_its_menu_open() {
     assert_eq!(*seen.lock().unwrap(), ["click", "close"]);
 }
 
+/// A mod answers a click with another menu. The old menu's close, right behind the click or later,
+/// leaves the new one open with what is on its cursor.
+#[test]
+#[ignore = "daily"]
+fn a_close_for_a_replaced_menu_leaves_the_new_ones_cursor() {
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+    use mod_api::{Hooks, MenuClickedEvent, ModEntry};
+
+    struct Next;
+    #[mod_api::__subscriptions]
+    impl Hooks for Next {
+        fn menu_clicked(&self, host: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
+            let title = mod_api::Text::literal("next");
+            let window = host
+                .open_menu(event.uuid, 1, title, Vec::new(), MenuReplace::CloseFirst)
+                .unwrap();
+            let menu = host.menu(event.uuid, window.unwrap()).unwrap();
+            let stone = ItemStack::new("minecraft:stone", 1).try_into_api().unwrap();
+            let stone = ItemResource::of(&stone);
+            let cursor = ItemPlace::PlayerCursor { menu };
+            let put = host.transaction(|host, tx| Ok::<_, ()>(cursor.insert(host, tx, &stone, 3)));
+            assert_eq!(put, Ok(3));
+        }
+    }
+
+    let next = ModEntry::new("next", Box::new(Next));
+    mod_platform::testing::with_mods(vec![next].into(), || {
+        with_game(|game| {
+            let _rx = watched_guest(game);
+            let first = open(game, 1, "first", MenuReplace::CloseFirst);
+            let click = play::ContainerClick {
+                container: first,
+                state: 0,
+                slot: 4,
+                button: 0,
+                input: 0,
+                changed: Vec::new(),
+                carried: None,
+            };
+            game.lan_guest_packet(1, S::ContainerClick(click));
+            for when in ["behind the click", "later"] {
+                let close = play::ContainerClose { container: first };
+                game.lan_guest_packet(1, S::ContainerClose(close));
+                let guest = game.lan.as_ref().unwrap().hub.guest(1).unwrap();
+                let window = guest.menu.as_ref().map(|m| m.window);
+                assert!(window.is_some_and(|w| w != first), "{when}: {window:?}");
+                let carried = guest.carried.as_ref().map(|c| c.count);
+                assert_eq!(carried, Some(3), "{when}");
+            }
+        });
+    });
+}
+
 /// A close can arrive after another menu has reused the same window number. The
 /// old contents are observable, but neither old slots nor the number can edit the new menu.
 #[test]

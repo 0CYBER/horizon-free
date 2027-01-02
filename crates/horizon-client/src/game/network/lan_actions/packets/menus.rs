@@ -130,6 +130,10 @@ impl Game<'_> {
             };
             gi = still;
         }
+        // Another menu took this one's place, and its cursor with it: the cursor is the new one's.
+        if self.guest_window_open(conn) && !self.guest_window_is_current(conn, container) {
+            return;
+        }
         if self.lan_merchant_closed(conn, Some(container))
             || self.lan_crafting_closed(conn, Some(container))
             || self.lan_station_closed(conn, Some(container))

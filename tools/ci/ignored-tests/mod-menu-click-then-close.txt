@@ -1,1 +1,2 @@
 horizon-client game::native_menus::tests::a_click_before_a_close_in_one_tick_finds_its_menu_open lib daily resources
+horizon-client game::native_menus::tests::a_close_for_a_replaced_menu_leaves_the_new_ones_cursor lib daily resources
