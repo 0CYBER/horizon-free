@@ -54,5 +54,5 @@ fn layered_scans_bound_work_when_world_queries_return_extreme_heights() {
         |_, _| -> Result<(), ()> { panic!("empty column emitted") },
     );
     assert!(matches!(result, Err(PlacementError::WorkLimit)));
-    assert!(context.reads > 0 && context.reads <= 65536);
+    assert!(context.reads > 0 && context.reads <= 1 << 22);
 }

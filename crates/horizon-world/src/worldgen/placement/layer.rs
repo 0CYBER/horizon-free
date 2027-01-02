@@ -66,3 +66,52 @@ fn take<E>(remaining: &mut usize) -> Result<(), PlacementError<E>> {
     *remaining -= 1;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        heightmap::HeightmapType,
+        worldgen::{
+            anchor::WorldGenerationContext,
+            placement::{LayerBlock, PlacementContext, PlacementModifier, PlacementQueryError},
+        },
+    };
+    use horizon_core::random::LegacyRandom;
+
+    /// One floor at the bottom of a 384-high column.
+    struct Floor;
+    impl PlacementContext for Floor {
+        fn generation(&self) -> WorldGenerationContext {
+            WorldGenerationContext::new(0, 384, 63)
+        }
+        fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+            Ok(0)
+        }
+        fn height(&mut self, _: HeightmapType, _: i32, _: i32) -> Result<i32, PlacementQueryError> {
+            Ok(384)
+        }
+        fn layer_block(&mut self, [_, y, _]: [i32; 3]) -> Result<LayerBlock, PlacementQueryError> {
+            Ok(if y == 0 {
+                LayerBlock::Ground
+            } else {
+                LayerBlock::Empty
+            })
+        }
+    }
+
+    #[test]
+    fn the_largest_count_on_every_layer_runs_to_its_end() {
+        let modifier = PlacementModifier::from_json(
+            r#"{"type":"minecraft:count_on_every_layer","count":256}"#,
+        )
+        .unwrap();
+        let mut placed = 0;
+        modifier
+            .modify_in(&mut Floor, &mut LegacyRandom::new(0), [0, 0, 0], |_, _| {
+                placed += 1;
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        assert_eq!(placed, 256);
+    }
+}

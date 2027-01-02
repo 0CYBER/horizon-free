@@ -47,7 +47,7 @@ fn directly_constructed_scans_share_predicate_work_budget() {
         result,
         Err(PlacementError::World(PlacementQueryError::WorkLimit))
     ));
-    assert!(world.0 > 0 && world.0 < 65536);
+    assert!(world.0 > 0 && world.0 < 1 << 22);
     assert_eq!(random.next_long(), expected.next_long());
 }
 #[test]
