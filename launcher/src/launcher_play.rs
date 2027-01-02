@@ -934,7 +934,9 @@ impl Launcher {
                 steps.end_with("offline");
                 Ok(None)
             } else {
-                let result = account::session_for_game(&backend::game_home()).map(Some);
+                let result =
+                    account::session_for_game(&backend::game_home(), backend::OFFLINE_PLAY)
+                        .map(Some);
                 match &result {
                     Ok(_) => steps.end(),
                     Err(refused) => steps.fail(if refused.keyring.is_some() {
@@ -1002,8 +1004,15 @@ impl Launcher {
 
     pub(crate) fn load_profile_heads(&mut self) {
         let resources = self.game_resources();
+        // Offline names wear their own skin's face, or the default skin of their offline UUID.
+        let offline: Vec<String> = self
+            .players()
+            .into_iter()
+            .filter(|row| !matches!(&row.player, account::Player::Microsoft(_)))
+            .map(|row| row.name)
+            .collect();
         self.profile_heads
-            .request(&self.accounts.accounts, resources, &self.tx);
+            .request(&self.accounts.accounts, &offline, resources, &self.tx);
     }
 
     /// Reads accounts changed by another process (selection, name or skin) before an explicit

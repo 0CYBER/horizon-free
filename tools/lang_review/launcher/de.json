@@ -83,5 +83,18 @@
   "{days} days ago": "vor {days} Tagen",
   "{time} in total · last played {when}": "{time} insgesamt · zuletzt gespielt {when}",
   "{version} available": "{version} verfügbar",
-  "{version} is not installed": "{version} ist nicht installiert"
+  "{version} is not installed": "{version} ist nicht installiert",
+  "These mods will run with full access to your computer": "Diese Mods erhalten vollen Zugriff auf deinen Computer",
+  "Skin…": "Skin…",
+  "Offline name · plays": "Offline-Name · spielt",
+  "Your worlds, offline names and settings stay where they are.": "Deine Welten, Offline-Namen und Einstellungen bleiben erhalten.",
+  "A 64×64 (or 64×32) skin PNG and a 64×32 cape PNG, kept by the launcher and given to the game when this name plays. The game draws the default skins for now; it uses these once it can. A Microsoft account's skin and cape: coming soon.": "Ein 64×64-Skin-PNG (oder 64×32) und ein 64×32-Umhang-PNG, die vom Launcher gespeichert und dem Spiel übergeben werden, wenn dieser Name spielt. Das Spiel zeigt vorerst die Standard-Skins an; es wird diese verwenden, sobald es möglich ist. Skin und Umhang eines Microsoft-Kontos: demnächst verfügbar.",
+  "Play offline under another name, and switch from the top bar. Online servers don't take offline names.": "Spiele offline unter einem anderen Namen und wechsel über die obere Leiste. Online-Server akzeptieren keine Offline-Namen.",
+  "Choose a cape…": "Umhang auswählen…",
+  "{name}'s cape is kept.": "{name}s Umhang wird beibehalten.",
+  "They can read, change or delete your files, and use your accounts and network, like any program you run. Build them only if you trust their authors: the Mods page names them.": "Sie können deine Dateien lesen, ändern oder löschen und deine Konten sowie dein Netzwerk nutzen wie jedes andere Programm, das du ausführst. Kompiliere sie nur, wenn du ihren Autoren vertraust: Die Mods-Seite nennt sie.",
+  "A name, 3 to 16 letters": "Name, 3 bis 16 Buchstaben",
+  "Offline, the game's name": "Offline-Spiel",
+  "{name}'s skin is kept.": "{name}s Skin wird beibehalten.",
+  "Default skin": "Standard-Skin"
 }

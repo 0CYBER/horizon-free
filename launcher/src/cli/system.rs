@@ -90,6 +90,7 @@ pub(super) fn update(check: bool, as_json: bool) -> Result<(), String> {
             "horizon": updates.horizon.as_ref().map(|r| &r.tag),
             "launcher": updates.launcher.as_ref().and_then(|r| backend::launcher_version(&r.tag)),
             "launcher_current": backend::VERSION,
+            "launcher_error": updates.launcher_error.as_deref(),
         }));
         return Ok(());
     }
@@ -109,7 +110,10 @@ pub(super) fn update(check: bool, as_json: bool) -> Result<(), String> {
         say_held();
     }
     match &updates.launcher {
-        None => println!("Launcher: {} is up to date.", backend::VERSION),
+        None => match &updates.launcher_error {
+            Some(e) => println!("Launcher: couldn't check for updates: {e}"),
+            None => println!("Launcher: {} is up to date.", backend::VERSION),
+        },
         Some(r) => {
             let version = backend::launcher_version(&r.tag).unwrap_or_default();
             if check {
@@ -170,14 +174,16 @@ pub(super) fn account_command(action: AccountCmd, as_json: bool) -> Result<(), S
                         "selected": accounts.selected.as_ref() == Some(&a.uuid),
                         "authentication": status,
                     })).collect::<Vec<_>>(),
+                    "offline": accounts.offline.iter().map(|n| serde_json::json!({
+                        "name": n,
+                        "selected": accounts.player() == account::Player::Offline(n.clone()),
+                    })).collect::<Vec<_>>(),
                     "sign_in_configured": account::client_id().is_some(),
                     "owner": store.is_some_and(|store| accounts.has_owner(store)),
                 }));
-            } else if accounts.accounts.is_empty() {
-                println!(
-                    "No Microsoft account signed in. Play needs one that owns Minecraft: Java \
-                     Edition: horizon-launcher account sign-in"
-                );
+            } else if accounts.accounts.is_empty() && accounts.offline.is_empty() {
+                // Horizon-free: the game starts offline, so no owner is asked for.
+                println!("No Microsoft account signed in. Playing offline.");
             } else {
                 for (a, status) in accounts.accounts.iter().zip(statuses) {
                     let mark = if accounts.selected.as_ref() == Some(&a.uuid) {
@@ -197,7 +203,17 @@ pub(super) fn account_command(action: AccountCmd, as_json: bool) -> Result<(), S
                     };
                     println!("{mark} {}  {}  {}{why}", a.name, a.uuid, status.label());
                 }
-                if !accounts.has_owner(store.expect("accounts were listed")) {
+                for n in &accounts.offline {
+                    let on = accounts.player() == account::Player::Offline(n.clone());
+                    println!("{} {n}  offline", if on { "*" } else { " " });
+                }
+                if accounts.player() == account::Player::GameName {
+                    println!(
+                        "Playing offline as the game's own name (`account select NAME` to switch)."
+                    );
+                }
+                // Horizon-free: without an owner the game still plays, offline.
+                if !backend::OFFLINE_PLAY && !accounts.has_owner(account::store()) {
                     println!(
                         "{} {}",
                         account::NoOwner::default(),
@@ -279,10 +295,94 @@ pub(super) fn account_command(action: AccountCmd, as_json: bool) -> Result<(), S
             println!("Signed out {}.", a.name);
         }
         AccountCmd::Select { who } => {
-            let a = find(&accounts, &who)?;
-            accounts.play_as(&a.uuid)?;
+            let offline = accounts
+                .offline
+                .iter()
+                .find(|n| n.eq_ignore_ascii_case(&who))
+                .cloned();
+            let (player, name) = match (accounts.find(&who).cloned(), offline) {
+                (Some(a), _) => (account::Player::Microsoft(a.uuid), a.name),
+                (None, Some(n)) => (
+                    account::Player::Offline(n.clone()),
+                    format!("{n} (offline)"),
+                ),
+                (None, None) => return Err(find(&accounts, &who).unwrap_err()),
+            };
+            accounts.play_as_with(account::store(), player, backend::OFFLINE_PLAY)?;
             accounts.save()?;
-            println!("The game plays as {}.", a.name);
+            println!("The game plays as {name}.");
+        }
+        AccountCmd::Offline { name } => {
+            let player = match name {
+                Some(n) => account::Player::Offline(n),
+                None => account::Player::GameName,
+            };
+            accounts.play_as_with(account::store(), player, backend::OFFLINE_PLAY)?;
+            accounts.save()?;
+            match accounts.name_arg() {
+                Some(n) => println!("The game plays offline as {n}."),
+                None => println!("The game plays offline, as the name it made up."),
+            }
+        }
+        AccountCmd::Skin {
+            name,
+            file,
+            model,
+            cape,
+            no_skin,
+            no_cape,
+        } => {
+            use horizon_launcher::skins::{self, Model};
+            let name = accounts
+                .offline
+                .iter()
+                .find(|n| n.eq_ignore_ascii_case(&name))
+                .cloned()
+                .ok_or_else(|| {
+                    format!("No offline name {name}: add it with `account offline {name}`.")
+                })?;
+            let model = match model.as_deref() {
+                None => None,
+                Some("classic") => Some(Model::Classic),
+                Some("slim") => Some(Model::Slim),
+                Some(m) => return Err(format!("{m}: say classic or slim")),
+            };
+            let mut look = accounts.look(&name);
+            if let Some(file) = &file {
+                skins::keep(&skins::dir(), &name, file, false)?;
+                look.skin = true;
+            }
+            if let Some(file) = &cape {
+                skins::keep(&skins::dir(), &name, file, true)?;
+                look.cape = true;
+            }
+            if let Some(m) = model {
+                look.model = m;
+            }
+            look.skin &= !no_skin;
+            look.cape &= !no_cape;
+            accounts
+                .looks
+                .insert(name.to_ascii_lowercase(), look.clone());
+            accounts.save()?;
+            if as_json {
+                json(serde_json::json!({
+                    "name": name, "skin": look.skin, "cape": look.cape, "model": look.model.name(),
+                }));
+            } else {
+                let say = |on: bool, what: &str| if on { what.to_string() } else { "none".into() };
+                println!(
+                    "{name}: skin {} ({} arms), cape {}",
+                    say(look.skin, "kept"),
+                    look.model.name(),
+                    say(look.cape, "kept")
+                );
+            }
+        }
+        AccountCmd::ForgetOffline { name } => {
+            accounts.remove_offline(&name, &horizon_launcher::skins::dir())?;
+            accounts.save()?;
+            println!("Forgot the offline name {name}.");
         }
     }
     Ok(())

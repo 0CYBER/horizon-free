@@ -95,6 +95,8 @@ pub(super) enum Field {
     ServerEnv,
     /// Home's memory row (`launch_page.rs`).
     MemoryLimit,
+    /// Settings' new offline name (`switch_page.rs`).
+    OfflineName,
     DeleteServer,
     /// Settings' accent as hex (`themes_page.rs`).
     AccentHex,
@@ -476,9 +478,13 @@ pub(super) fn keep_running_through_update() {
         .clear();
 }
 
-/// The player's own name, to let them in on a friends-only server: the Microsoft account that plays.
+/// The player's own name, to let them in on a friends-only server: the Microsoft account that plays,
+/// else the name the game made up for them (`horizon-player.txt`).
 fn own_name(accounts: &Accounts) -> Option<String> {
-    accounts.selected().map(|a| a.name.clone())
+    accounts
+        .selected()
+        .map(|a| a.name.clone())
+        .or_else(crate::offline_name)
 }
 
 /// The state, in a few words.

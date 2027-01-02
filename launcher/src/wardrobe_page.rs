@@ -571,6 +571,13 @@ impl Launcher {
     /// answer, or the selected account's own (a preview for it, a claim), from this visit or kept
     /// on disk.
     pub(super) fn wardrobe_shown(&self) -> bool {
+        // Horizon-free: cosmetics belong to a Microsoft account on Horizon's service, and this build
+        // has no Microsoft sign-in (`backend::OFFLINE_PLAY`), so without one the page could only
+        // offer a sign-in that goes nowhere. Out of the top bar, the Shop with it; a signed-in
+        // account keeps upstream's rule below.
+        if backend::OFFLINE_PLAY && self.wardrobe_account().is_none() {
+            return false;
+        }
         let own = self.accounts.selected().and_then(|account| {
             self.wardrobe
                 .as_ref()
@@ -636,9 +643,12 @@ impl Launcher {
         .detach();
     }
 
-    /// The account the page is for: the selected one.
+    /// The account the page is for: the selected one, if it signed in with Microsoft.
     fn wardrobe_account(&self) -> Option<account::Account> {
-        self.accounts.selected().cloned()
+        match self.accounts.player() {
+            account::Player::Microsoft(_) => self.accounts.selected().cloned(),
+            _ => None,
+        }
     }
 
     /// The page can stay open while another player is selected (the account menu, a sign-in or
@@ -1859,6 +1869,7 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::account::Player;
 
     #[test]
     fn the_stand_in_wears_the_websites_face_and_no_outer_layers() {
@@ -1998,12 +2009,17 @@ mod tests {
         launcher.update(cx, |this, cx| {
             let _ = this.wardrobe_page(cx);
             this.wardrobe_change(bare("head"), cx);
-            this.play_as(B);
+            this.play_as(Player::Microsoft(B.into()));
             let _ = this.wardrobe_page(cx);
             this.wardrobe_change(bare("back"), cx);
             // Another window, or a sign-in, selects A again; the Shop is open.
             let mut accounts = Accounts::load();
-            accounts.play_as(A).unwrap();
+            accounts
+                .play_as(
+                    &account::MemoryStore::default(),
+                    Player::Microsoft(A.into()),
+                )
+                .unwrap();
             accounts.save().unwrap();
             this.accounts = accounts;
             let _ = this.shop_page(cx);
@@ -2040,7 +2056,7 @@ mod tests {
         // A switch while the third is on its way: it was sent, so it doesn't wait again.
         launcher.update(cx, |this, cx| {
             this.wardrobe_change(Change::Visible(false), cx);
-            this.play_as(B);
+            this.play_as(Player::Microsoft(B.into()));
             let _ = this.wardrobe_page(cx);
         });
         assert_eq!(prefs::confirmed(&backend::game_home(), A), Some(true));
@@ -2051,21 +2067,21 @@ mod tests {
         // A is selected again on another page before its fourth answer: the shared switch, which
         // B's own answer turned off meanwhile, is A's again.
         launcher.update(cx, |this, cx| {
-            this.play_as(A);
+            this.play_as(Player::Microsoft(A.into()));
             let _ = this.wardrobe_page(cx);
         });
         cx.run_until_parked();
         let home = backend::game_home();
         launcher.update(cx, |this, cx| {
             this.wardrobe_change(Change::Visible(true), cx);
-            this.play_as(B);
+            this.play_as(Player::Microsoft(B.into()));
             let _ = this.wardrobe_page(cx);
             let switches = Prefs {
                 mine: false,
                 ..Prefs::load(&home)
             };
             switches.save(&home).unwrap();
-            this.play_as(A);
+            this.play_as(Player::Microsoft(A.into()));
         });
         cx.run_until_parked();
         assert_eq!(prefs::confirmed(&home, A), Some(true));
@@ -2094,7 +2110,7 @@ mod tests {
         cx.run_until_parked();
         let away_and_back = |this: &mut Launcher, cx: &mut Context<Launcher>| {
             for uuid in [B, A] {
-                this.play_as(uuid);
+                this.play_as(Player::Microsoft(uuid.into()));
                 let _ = this.wardrobe_page(cx);
             }
             // The same Wardrobe is back, with its request still running: no second one starts.
@@ -2235,10 +2251,10 @@ mod tests {
         let (launcher, cx) = cx.add_window_view(Launcher::new);
         launcher.update(cx, |this, cx| {
             assert!(!this.wardrobe_shown());
-            this.play_as(B);
+            this.play_as(Player::Microsoft(B.into()));
             assert!(this.wardrobe_shown());
             this.open_wardrobe(cx);
-            this.play_as(A);
+            this.play_as(Player::Microsoft(A.into()));
             assert!(!this.wardrobe_shown());
         });
     }
@@ -2260,7 +2276,7 @@ mod tests {
         .save(&home)
         .unwrap();
         let (launcher, cx) = cx.add_window_view(Launcher::new);
-        launcher.update(cx, |this, _| this.play_as(B));
+        launcher.update(cx, |this, _| this.play_as(Player::Microsoft(B.into())));
         assert!(Prefs::load(&home).mine, "the switch is B's now");
         assert_eq!(
             waiting(A),
@@ -2268,7 +2284,7 @@ mod tests {
             "A's wish waits with A"
         );
         assert_eq!(waiting(B), []);
-        launcher.update(cx, |this, _| this.play_as(A));
+        launcher.update(cx, |this, _| this.play_as(Player::Microsoft(A.into())));
         assert!(
             !Prefs::load(&home).mine,
             "A's waiting wish is the switch again"
@@ -2316,7 +2332,12 @@ mod tests {
         // Another window selects B; the open page follows.
         launcher.update(cx, |this, cx| {
             let mut accounts = Accounts::load();
-            accounts.play_as(B).unwrap();
+            accounts
+                .play_as(
+                    &account::MemoryStore::default(),
+                    Player::Microsoft(B.into()),
+                )
+                .unwrap();
             accounts.save().unwrap();
             this.accounts = accounts;
             let _ = this.wardrobe_page(cx);
@@ -2353,8 +2374,8 @@ mod tests {
         .unwrap();
         let (launcher, _cx) = cx.add_window_view(Launcher::new);
         launcher.update(cx, |this, _| {
-            this.play_as(B);
-            this.play_as(A);
+            this.play_as(Player::Microsoft(B.into()));
+            this.play_as(Player::Microsoft(A.into()));
         });
         assert_eq!(waiting(A), [], "the obsolete wish is gone");
         assert!(

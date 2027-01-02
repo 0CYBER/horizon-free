@@ -70,26 +70,31 @@ pub(super) fn run(options: Options) -> Result<i32, String> {
         after_exit(&instance, &vars);
         return played;
     }
-    // Who plays this launch only.
+    // Who plays this launch; the accounts below choose it in memory only, for its
+    // `--name` and look.
+    let mut accounts = Accounts::load();
     let who = match account {
-        Some(who) => Some(
-            Accounts::load()
+        Some(who) => Some(account::Player::Microsoft(
+            accounts
                 .find(&who)
                 .ok_or_else(|| {
                     format!("No signed-in account {who}. See `horizon-launcher account`.")
                 })?
                 .uuid
                 .clone(),
-        ),
+        )),
         None => None,
     };
+    if let Some(who) = &who {
+        accounts.play_as(account::store(), who.clone())?;
+    }
     if version.is_none() {
         held_update::start_line(&instance)
             .iter()
             .for_each(|line| eprintln!("{line}"));
     }
     let tag = instance.resolve_version(version.as_deref())?;
-    let (mut cmd, recheck) = backend::client_as_with_recheck(&tag, who.as_deref())?;
+    let (mut cmd, recheck) = backend::client_as_with_recheck(&tag, who.as_ref())?;
     instances::apply(&mut cmd, &instance)?;
     if let Some(code) = join {
         backend::join_friend(&mut cmd, &code)?;
@@ -107,6 +112,10 @@ pub(super) fn run(options: Options) -> Result<i32, String> {
     }
     cmd.args(arg);
     let started = std::time::Instant::now();
+    if let Some(name) = accounts.name_arg() {
+        cmd.arg("--name").arg(name);
+    }
+    cmd.envs(accounts.look_env());
     let vars = instance.vars(cmd.get_program());
     cmd.envs(vars.iter().map(|(k, v)| (k, v)));
     horizon_launcher::jars::prepare_launch(
