@@ -1552,10 +1552,11 @@ pub fn place_in_world<W: FeatureWorld + PlacementContext>(
             continue;
         }
         placed.push(info.pos);
-        // Air, which an unknown id reads as, has no block entity to load the
-        // template's data.
+        // Neither air, which an unknown id reads as, nor the lava a submerged
+        // block turns into has a block entity to load the template's data.
         if let Some(mut nbt) = info.nbt
             && state != air
+            && Some(state) != resources.registry.default_state("minecraft:lava")
         {
             if resources.transforms.loot_container(state) {
                 let seed = match loot_random.as_deref_mut() {
@@ -1913,22 +1914,22 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_blocks_data_is_not_written() {
+    fn air_and_lava_take_no_block_entity_data() {
         let registry = Box::leak(Box::new(
             BlockRegistry::from_facts_json(
-                br#"{"states":[["air",true,false,"","minecraft:air"],["block",false,false,"","minecraft:barrier"]],"defaults":{"minecraft:air":0,"minecraft:barrier":1}}"#
+                br#"{"states":[["air",true,false,"","minecraft:air"],["block",false,false,"","minecraft:barrier"],["block",false,false,"","minecraft:lava"]],"defaults":{"minecraft:air":0,"minecraft:barrier":1,"minecraft:lava":2}}"#
                     .as_slice(),
             )
             .unwrap(),
         ));
         let transforms = StateTransforms::from_json(
-            r#"{"rotate":[[0,0,0],[1,1,1]],"mirror":[[0,0],[1,1]],"full_block":[false,true]}"#,
-            2,
+            r#"{"rotate":[[0,0,0],[1,1,1],[2,2,2]],"mirror":[[0,0],[1,1],[2,2]],"full_block":[false,true,false]}"#,
+            3,
         )
         .unwrap();
         let (tag, _) = horizon_core::nbt::parse_snbt(
-            r#"{size:[1,1,1],palette:[{id:"mod:missing"}],
-            blocks:[{pos:[0,0,0],state:0,nbt:{id:"mod:box"}}]}"#,
+            r#"{size:[2,1,1],palette:[{id:"mod:missing"},{id:"minecraft:lava"}],
+            blocks:[{pos:[0,0,0],state:0,nbt:{id:"mod:box"}},{pos:[1,0,0],state:1,nbt:{LootTable:"x"}}]}"#,
         )
         .unwrap();
         let template = StructureTemplate::from_nbt(&tag, registry, &transforms);
