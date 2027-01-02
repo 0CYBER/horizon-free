@@ -906,4 +906,72 @@ pub(super) mod tests {
             assert_eq!(menu.merchant_selected_trade(game), Ok(None), "closed");
         });
     }
+
+    /// `MerchantScreen.tryRepeatTrade` repeats the offer that was clicked: scrolling the list
+    /// does not change it, and the binding may be a mouse button.
+    #[test]
+    #[ignore = "daily"]
+    fn a_repeated_trade_is_the_clicked_one_after_a_scroll() {
+        use horizon_core::nbt::Tag;
+        use horizon_protocol::{
+            item::Stack,
+            packets::play::{self, Clientbound as C},
+        };
+        use winit::{event::MouseButton, keyboard::KeyCode};
+        super::super::native_entity_refs::tests::with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "repeat-trade").unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = 7;
+            remote.profile = 42;
+            let builtin = remote.builtin.clone();
+            let id = |registry: &str, name: &str| builtin.get(registry).unwrap().id(name).unwrap();
+            let stack = |name: &str| Stack::new(id("minecraft:item", name), 1);
+            game.handle_packet(C::OpenScreen(play::OpenScreen {
+                container: 3,
+                menu: id("minecraft:menu", "minecraft:merchant"),
+                title: Tag::String("Librarian".into()),
+            }))
+            .unwrap();
+            let offers = (0..9)
+                .map(|_| play::NetOffer {
+                    cost_a: stack("minecraft:paper").into(),
+                    result: stack("minecraft:emerald"),
+                    cost_b: None,
+                    out_of_stock: false,
+                    uses: 0,
+                    max_uses: 16,
+                    xp: 2,
+                    special_price: 0,
+                    price_multiplier: 0.05,
+                    demand: 0,
+                })
+                .collect();
+            game.handle_packet(C::MerchantOffers(play::MerchantOffers {
+                container: 3,
+                offers,
+                level: 2,
+                xp: 15,
+                show_progress: true,
+                can_restock: true,
+            }))
+            .unwrap();
+            let player = game.local_player().unwrap();
+            let menu = game.player_container_menu(player).unwrap();
+
+            assert!(!game.merchant_key(KeyCode::KeyR), "no offer was clicked");
+            assert!(game.merchant_click((0.0, 48.0)), "pick the second offer");
+            game.merchant_scroll(-1.0);
+            assert!(game.merchant_key(KeyCode::KeyR));
+            assert_eq!(menu.merchant_selected_trade(game), Ok(Some(1)));
+
+            assert!(!game.repeat_recipe_trade_mouse(MouseButton::Back));
+            game.settings
+                .keys
+                .set("key.repeatRecipeOrTrade", "key.mouse.4");
+            assert!(game.repeat_recipe_trade_mouse(MouseButton::Back));
+            assert_eq!(menu.merchant_selected_trade(game), Ok(Some(1)));
+        });
+    }
 }

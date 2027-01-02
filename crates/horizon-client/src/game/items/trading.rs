@@ -31,7 +31,7 @@ pub(super) struct MerchantState {
     pub(super) scroll: usize,
     /// The scroller is held by the mouse (`isDragging`).
     pub(super) dragging: bool,
-    /// The offer button that keeps focus after a click (drawn highlighted).
+    /// The offer whose button keeps focus after a click (drawn highlighted), whatever the scroll.
     pub(super) focused: Option<usize>,
     /// The trading mob (its offers and experience are written back on
     /// close) and its custom name.
@@ -818,7 +818,7 @@ impl Game<'_> {
             {
                 let index = i + m.scroll;
                 if let Some(m) = self.station.as_mut().and_then(|s| s.merchant.as_mut()) {
-                    m.focused = Some(i);
+                    m.focused = Some(index);
                 }
                 self.audio
                     .play("minecraft:ui.button.click", None, 0.25, 1.0);
@@ -834,18 +834,15 @@ impl Game<'_> {
     /// (`ContainerEventHandler.mouseClicked`).
     pub(super) fn merchant_key(&mut self, key: winit::keyboard::KeyCode) -> bool {
         // 26.4 moved the repeat off Space and Enter onto its own key (R by default).
-        if !self.repeat_recipe_trade(key) {
-            return false;
-        }
+        self.repeat_recipe_trade(key) && self.repeat_trade()
+    }
+    /// `MerchantScreen.tryRepeatTrade`.
+    pub(super) fn repeat_trade(&mut self) -> bool {
         let Some(m) = self.station.as_ref().and_then(|s| s.merchant.as_ref()) else {
             return false;
         };
         // Buttons past the last offer are hidden, and a hidden button is inactive.
-        let Some(index) = m
-            .focused
-            .map(|row| row + m.scroll)
-            .filter(|&index| index < m.session.offers.len())
-        else {
+        let Some(index) = m.focused.filter(|&index| index < m.session.offers.len()) else {
             return false;
         };
         self.audio
@@ -1060,7 +1057,7 @@ impl Game<'_> {
                     .without_tooltip()
                     .child_of(list, index)
             });
-            let sprite = if hover || focused == Some(row) {
+            let sprite = if hover || focused == Some(row + scroll) {
                 "gui/sprites/widget/button_highlighted"
             } else {
                 "gui/sprites/widget/button"

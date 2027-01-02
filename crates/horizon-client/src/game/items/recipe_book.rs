@@ -1208,13 +1208,24 @@ impl Game<'_> {
     pub(super) fn recipe_book_key(&mut self, key: winit::keyboard::KeyCode) -> bool {
         // 26.4 moved the repeat off Space and Enter onto its own key (R by default);
         // a focused recipe button still takes Space and Enter as any button does.
-        if !self.repeat_recipe_trade(key) {
-            return false;
-        }
+        self.repeat_recipe_trade(key) && !self.recipe_search_focused() && self.repeat_last_recipe()
+    }
+    /// `MerchantScreen` and `AbstractRecipeBookScreen.mouseClicked`: a mouse button bound to
+    /// Repeat Recipe/Trade repeats too, even while the search box is focused.
+    pub(in crate::game) fn repeat_recipe_trade_mouse(
+        &mut self,
+        button: winit::event::MouseButton,
+    ) -> bool {
+        self.settings.keys.get("key.repeatRecipeOrTrade")
+            == horizon_client::keybinds::mouse_name(button)
+            && (self.repeat_trade() || self.repeat_last_recipe())
+    }
+    /// `AbstractRecipeBookScreen.tryRepeatLastRecipe`.
+    fn repeat_last_recipe(&mut self) -> bool {
         let Some(book_type) = self.active_book() else {
             return false;
         };
-        if !self.book_open(book_type) || self.spectator() || self.recipe_search_focused() {
+        if !self.book_open(book_type) || self.spectator() {
             return false;
         }
         let Some(display) = self.recipe_ui.last_clicked else {

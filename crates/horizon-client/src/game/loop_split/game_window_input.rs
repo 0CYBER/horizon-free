@@ -437,6 +437,9 @@ impl Game<'_> {
         if self.replay_takes_click() {
             return Ok(());
         }
+        if pressed && self.screen == Screen::Inventory && self.repeat_recipe_trade_mouse(button) {
+            return Ok(());
+        }
         if matches!(self.screen, Screen::Inventory | Screen::Creative)
             && let Some(key) = self
                 .settings

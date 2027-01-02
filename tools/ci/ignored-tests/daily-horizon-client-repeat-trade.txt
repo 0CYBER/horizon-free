@@ -1,0 +1,2 @@
+# The repeated trade after a scroll, from the key and from a mouse button
+horizon-client game::native_merchant_refs::tests::a_repeated_trade_is_the_clicked_one_after_a_scroll lib daily resources
