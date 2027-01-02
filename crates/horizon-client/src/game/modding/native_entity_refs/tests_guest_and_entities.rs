@@ -137,7 +137,7 @@ fn equipping_mobs_by_hand_keeps_one_complete_stack() {
             let used = match id {
                 12 => game.interact_mount(index, item),
                 13 => game.interact_llama(index, item),
-                14 => game.interact_happy_ghast(index, item),
+                14 => game.interact_happy_ghast(index),
                 _ => game.interact_nautilus(index, item),
             };
             assert!(used, "{item}");
@@ -209,7 +209,7 @@ fn shearing_llama_and_happy_ghast_returns_full_body_stacks() {
             let used = if item.ends_with("carpet") {
                 game.interact_llama(index, "minecraft:shears")
             } else {
-                game.interact_happy_ghast(index, "minecraft:shears")
+                game.interact_happy_ghast(index)
             };
             assert!(used);
             assert!(game.dropped.iter().any(|drop| drop.stack == stack));

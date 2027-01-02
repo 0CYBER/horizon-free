@@ -188,6 +188,27 @@ impl Game<'_> {
         eq.allows(&m.kind.id, self.entity_type_tags())
     }
 
+    /// `ItemStack.interactLivingEntity` and `Equippable.equipOnTarget`: whether a click puts `stack`
+    /// in `slot` of mob `m`. What the mob may wear there, and an empty slot, are the caller's.
+    pub(super) fn equips_on_click(&self, m: &Mob, stack: &ItemStack, slot: &str) -> bool {
+        horizon_client::item_sync::equip_on_interact(stack, self.res.items())
+            && horizon_client::mobs::equip::equippable_in_slot(
+                self.res.items(),
+                self.entity_type_tags(),
+                stack,
+                slot,
+                &m.kind.id,
+            )
+    }
+    /// `LivingEntity.getEquipSound` of `stack` as the saddle of mob `m`.
+    pub(super) fn saddle_sound(&self, m: &Mob, stack: &ItemStack) -> Option<String> {
+        super::dispenser::equip_sound(
+            m,
+            super::dispenser::Slot::Saddle,
+            horizon_client::item_sync::equip_sound(stack, self.res.items()),
+        )
+    }
+
     pub(super) fn mount_index(&self) -> Option<usize> {
         let id = self.riding?;
         self.mobs.iter().position(|m| m.id == id)
@@ -315,30 +336,40 @@ impl Game<'_> {
     }
     /// `Pig` / `Strider.mobInteract`: saddle an adult, or ride a saddled one.
     fn interact_steerable(&mut self, index: usize, item: &str) -> bool {
-        let held = self.held().cloned();
-        let m = &mut self.mobs[index];
+        let m = &self.mobs[index];
         if m.is_baby() || !m.alive() {
             return false;
         }
-        if item == "minecraft:saddle" && !m.extra.saddled() {
-            m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
+        let saddle = self
+            .held()
+            .filter(|s| !m.extra.saddled() && self.equips_on_click(m, s, "saddle"))
+            .map(|s| {
+                (
+                    ItemStack {
+                        count: 1,
+                        ..s.clone()
+                    },
+                    self.saddle_sound(m, s),
+                )
+            });
+        let m = &mut self.mobs[index];
+        if let Some((saddle, sound)) = saddle {
+            m.set_saddle(Some(saddle));
             horizon_client::mobs::finalize::guarantee_equipped_drop(
                 m,
                 horizon_items::equipment::SADDLE,
             );
-            let sound = if m.species() == Species::Strider {
-                "minecraft:entity.strider.saddle"
-            } else {
-                "minecraft:entity.pig.saddle"
-            };
             let id = m.id;
             let feet = [m.position.x, m.position.y, m.position.z];
             // LivingEntity.onEquipItem: nothing before the first tick, and a silent mob draws no seed.
             let equips = !m.first_tick;
-            if equips && !m.silent {
+            if equips
+                && !m.silent
+                && let Some(sound) = sound
+            {
                 let (seed, source) = (m.random.next_long(), m.sound_source().index());
                 self.audio
-                    .play_seeded(sound, Some(feet), 1.0, 1.0, seed, Some(source));
+                    .play_seeded(&sound, Some(feet), 1.0, 1.0, seed, Some(source));
             }
             self.consume_held_for_transfer();
             if equips {
@@ -494,7 +525,7 @@ impl Game<'_> {
             return self.interact_llama(index, item);
         }
         if species == Species::HappyGhast {
-            return self.interact_happy_ghast(index, item);
+            return self.interact_happy_ghast(index);
         }
         if horizon_client::mobs::nautilus::is_nautilus(species) {
             return self.interact_nautilus(index, item);
@@ -551,20 +582,29 @@ impl Game<'_> {
         let baby = m.is_baby();
         let at = m.center();
         let tamed = m.extra.tame;
-        let sound = if item == "minecraft:saddle" && tamed && !m.extra.saddled() && !baby {
-            let saddle = held.cloned().map(|s| ItemStack { count: 1, ..s });
+        let saddle = held
+            .filter(|s| {
+                tamed && !baby && !m.extra.saddled() && self.equips_on_click(m, s, "saddle")
+            })
+            .map(|s| {
+                (
+                    ItemStack {
+                        count: 1,
+                        ..s.clone()
+                    },
+                    self.saddle_sound(m, s),
+                )
+            });
+        let chest = saddle.is_none();
+        // What goes on, with its sound.
+        let equipped = if let Some((saddle, sound)) = saddle {
             let m = &mut self.mobs[index];
-            m.set_saddle(saddle);
+            m.set_saddle(Some(saddle));
             horizon_client::mobs::finalize::guarantee_equipped_drop(
                 m,
                 horizon_items::equipment::SADDLE,
             );
-            // Camel.getSaddleSound (the equip sound of a camel's saddle).
-            Some(match species {
-                Species::Camel => "minecraft:entity.camel.saddle",
-                Species::CamelHusk => "minecraft:entity.camel_husk.saddle",
-                _ => "minecraft:entity.horse.saddle",
-            })
+            Some(sound)
         } else if item == "minecraft:chest"
             && matches!(species, Species::Donkey | Species::Mule)
             && tamed
@@ -574,15 +614,14 @@ impl Game<'_> {
             self.mobs[index].extra.chested = true;
             // AbstractChestedHorse.playChestEquipsSound, which Mule overrides
             // with its own chest sound.
-            Some(match species {
-                Species::Mule => "minecraft:entity.mule.chest",
-                _ => "minecraft:entity.donkey.chest",
-            })
+            Some(Some(match species {
+                Species::Mule => "minecraft:entity.mule.chest".into(),
+                _ => "minecraft:entity.donkey.chest".into(),
+            }))
         } else {
             None
         };
-        if let Some(sound) = sound {
-            let chest = item == "minecraft:chest";
+        if let Some(sound) = equipped {
             let m = &mut self.mobs[index];
             let silent = m.silent;
             // `LivingEntity.onEquipItem`: a saddle's or armour's equip sound plays
@@ -595,14 +634,15 @@ impl Game<'_> {
             } else {
                 1.0
             };
-            let seed = (!chest && !silent).then(|| m.random.next_long());
+            let seed = (!chest && !silent && sound.is_some()).then(|| m.random.next_long());
             let feet = [m.position.x, m.position.y, m.position.z];
-            if !silent {
+            if !silent && let Some(sound) = sound {
                 match seed {
-                    Some(seed) => self
-                        .audio
-                        .play_seeded(sound, Some(feet), 1.0, pitch, seed, None),
-                    None => self.audio.play(sound, Some(feet), 1.0, pitch),
+                    Some(seed) => {
+                        self.audio
+                            .play_seeded(&sound, Some(feet), 1.0, pitch, seed, None)
+                    }
+                    None => self.audio.play(&sound, Some(feet), 1.0, pitch),
                 }
             }
             self.consume_held_for_transfer();
@@ -2539,11 +2579,15 @@ mod tests {
 
     /// Clicks `item` on mob 0 and collects its sounds and game events.
     fn equip(game: &mut Game<'_>, item: &str) -> (bool, Shown) {
-        game.inventory[game.selected] = Some(ItemStack::new(item, 2));
+        click(game, ItemStack::new(item, 2))
+    }
+    fn click(game: &mut Game<'_>, stack: ItemStack) -> (bool, Shown) {
+        let item = stack.item.clone();
+        game.inventory[game.selected] = Some(stack);
         game.audio.capture = Some(Vec::new());
         crate::game::sculk::TEST_POSTED_EVENTS
             .with(|events| *events.borrow_mut() = Some(Vec::new()));
-        let used = game.interact_mount(0, item);
+        let used = game.interact_mount(0, &item);
         let sounds = game
             .audio
             .capture
@@ -2729,6 +2773,50 @@ mod tests {
             Some(2),
             "the dandelion is kept"
         );
+    }
+
+    /// `ItemStack.interactLivingEntity`: a click saddles with what the stack's `equippable` says,
+    /// with its own sound, and a saddle without the component goes nowhere.
+    #[test]
+    #[ignore = "daily"]
+    fn a_click_saddles_by_the_equippable_component() {
+        use horizon_core::nbt::Tag;
+        let mut resources = None;
+        let mut game = server_game(&mut resources)
+            .expect("set HORIZON_TEST_RESOURCES to valid prepared resources");
+        let at = [1.5, 64.0, -2.5];
+        let bell = ("minecraft:block.bell.use".to_string(), at, 1.0, 1.0);
+        for kind in ["minecraft:pig", "minecraft:horse", "minecraft:nautilus"] {
+            let mut saddle = ItemStack::new("minecraft:saddle", 1);
+            saddle.data_mut().set_other(
+                "!minecraft:equippable",
+                Some(Tag::compound(Vec::<(&str, Tag)>::new())),
+            );
+            mount(&mut game, kind, 1, at, 7);
+            click(&mut game, saddle);
+            assert!(!game.mobs[0].extra.saddled(), "{kind}");
+            game.riding = None;
+            for (sound, heard) in [
+                (Some("minecraft:block.bell.use"), vec![bell.clone()]),
+                (None, vec![]),
+            ] {
+                let mut fields = vec![
+                    ("slot", Tag::String("saddle".into())),
+                    ("equip_on_interact", Tag::Byte(1)),
+                ];
+                fields.extend(sound.map(|s| ("equip_sound", Tag::String(s.into()))));
+                let mut stick = ItemStack::new("minecraft:stick", 1);
+                stick
+                    .data_mut()
+                    .set_other("minecraft:equippable", Some(Tag::compound(fields)));
+                mount(&mut game, kind, 1, at, 7);
+                // onEquipItem is silent before the first tick.
+                game.mobs[0].first_tick = false;
+                let (used, shown) = click(&mut game, stick);
+                assert!(used && game.mobs[0].extra.saddled(), "{kind}");
+                assert_eq!(shown.sounds, heard, "{kind}");
+            }
+        }
     }
 
     /// `LivingEntity.onEquipItem`: a saddle or horse armour plays its equip sound

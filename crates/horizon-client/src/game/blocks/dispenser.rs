@@ -245,9 +245,10 @@ fn mob_can_dispenser_equip(m: &Mob, slot: Slot) -> bool {
         _ => loot,
     }
 }
-/// `getEquipSound`: the saddle overrides of pigs, striders, horses, camels and nautili.
+/// `LivingEntity.getEquipSound`: a mob's own saddle sound (`Saddleable.getSaddleEquipSound`) in
+/// place of a saddle's (`DEFAULT_EQUIP_SOUND`); a stack with another sound, or none, keeps it.
 pub(super) fn equip_sound(m: &Mob, slot: Slot, default: Option<String>) -> Option<String> {
-    if slot != Slot::Saddle {
+    if slot != Slot::Saddle || default.as_deref() != Some("minecraft:entity.horse.saddle") {
         return default;
     }
     let s = m.species();

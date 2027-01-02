@@ -516,9 +516,8 @@ impl Game<'_> {
     /// `LivingEntity.onEquipItem` for body equipment put on by hand.
     pub(in crate::game) fn equip_mount_body(&mut self, index: usize, mut stack: ItemStack) {
         stack.count = 1;
-        let sound = horizon_client::item_sync::equip_sound(&stack, self.res.items())
-            .unwrap_or_else(|| "minecraft:item.armor.equip_generic".into());
-        let sound = self.mod_equip_sound(&stack, "body", Some(sound));
+        let sound = horizon_client::item_sync::equip_sound(&stack, self.res.items());
+        let sound = self.mod_equip_sound(&stack, "body", sound);
         let m = &mut self.mobs[index];
         m.extra.set_body_stack(Some(stack));
         horizon_client::mobs::finalize::guarantee_equipped_drop(m, horizon_items::equipment::BODY);

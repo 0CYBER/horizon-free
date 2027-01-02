@@ -6,7 +6,6 @@ use super::level_sounds::LevelSound;
 use horizon_client::actions::Action;
 use horizon_client::mobs::{Mob, Species, happy_ghast};
 use horizon_core::geometry::{Aabb, Vec3};
-use horizon_core::random::RandomSource;
 use horizon_world::registry::BlockStateId;
 use mod_api::SoundSource;
 
@@ -242,7 +241,7 @@ impl Game<'_> {
         horizon_client::entities::ObstacleGrid::with_roots(boxes, roots)
     }
     /// `HappyGhast.mobInteract`. Returns whether the click was used.
-    pub(super) fn interact_happy_ghast(&mut self, index: usize, item: &str) -> bool {
+    pub(super) fn interact_happy_ghast(&mut self, index: usize) -> bool {
         let m = &self.mobs[index];
         if !m.alive() || Some(m.id) == self.riding {
             return false;
@@ -254,32 +253,11 @@ impl Game<'_> {
         let sneaking = self.keys.held(Action::Sneak);
         let harnessed = m.extra.body_id().is_some();
         // Equippable.equipOnInteract: a harness goes on a bare adult.
-        if item.ends_with("_harness") && item.starts_with("minecraft:") && !harnessed {
-            let held = self.held().cloned().map(|mut stack| {
-                stack.count = 1;
-                stack
-            });
-            self.mobs[index].extra.set_body_stack(held);
-            horizon_client::mobs::finalize::guarantee_equipped_drop(
-                &mut self.mobs[index],
-                horizon_items::equipment::BODY,
-            );
-            let m = &mut self.mobs[index];
-            let (id, feet) = (m.id, [m.position.x, m.position.y, m.position.z]);
-            // LivingEntity.onEquipItem: a silent mob draws no seed.
-            if !m.silent {
-                let (seed, source) = (m.random.next_long(), m.sound_source().index());
-                self.audio.play_seeded(
-                    "minecraft:entity.happy_ghast.equip",
-                    Some(feet),
-                    1.0,
-                    1.0,
-                    seed,
-                    Some(source),
-                );
-            }
-            self.consume_held_for_transfer();
-            self.mob_equip_event(id, feet, true);
+        if !harnessed
+            && let Some(stack) = self.held()
+            && self.equips_on_click(m, stack, "body")
+        {
+            self.equip_mount_body(index, stack.clone());
             return true;
         }
         // Entity.interact: shears take the harness off again

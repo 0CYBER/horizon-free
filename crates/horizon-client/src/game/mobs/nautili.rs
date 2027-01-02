@@ -125,8 +125,14 @@ impl Game<'_> {
             // Equippable.equipOnInteract: a saddle or nautilus armour on a
             // tame adult.
             let held = self.held().cloned();
-            let m = &mut self.mobs[index];
-            if item == "minecraft:saddle" && tame && !m.extra.saddled() {
+            let m = &self.mobs[index];
+            if tame
+                && !m.extra.saddled()
+                && let Some(stack) = &held
+                && self.equips_on_click(m, stack, "saddle")
+            {
+                let sound = self.saddle_sound(m, stack);
+                let m = &mut self.mobs[index];
                 m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
                 horizon_client::mobs::finalize::guarantee_equipped_drop(
                     m,
@@ -135,8 +141,9 @@ impl Game<'_> {
                 let id = m.id;
                 let feet = [m.position.x, m.position.y, m.position.z];
                 // LivingEntity.onEquipItem: a silent mob draws no seed.
-                if !m.silent {
-                    let sound = format!("minecraft:{}", nautilus::saddle_sound(m));
+                if !m.silent
+                    && let Some(sound) = sound
+                {
                     let (seed, source) = (m.random.next_long(), m.sound_source().index());
                     self.audio
                         .play_seeded(&sound, Some(feet), 1.0, 1.0, seed, Some(source));

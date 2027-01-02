@@ -2,3 +2,4 @@ horizon-client game::commands::items::mount_chest_tests::a_guests_write_survives
 horizon-client game::commands::items::mount_chest_tests::counted_loot_goes_on_from_the_chest_into_its_slots lib daily resources
 horizon-client game::commands::items::mount_chest_tests::item_commands_put_a_chest_on_a_donkey_fill_it_and_take_it_off lib daily resources
 horizon-client game::mount_menu::reach_tests::a_menu_whose_chest_was_removed_takes_no_item lib daily resources
+horizon-client game::mounts::tests::a_click_saddles_by_the_equippable_component lib daily resources
