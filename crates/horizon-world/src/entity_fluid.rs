@@ -1,5 +1,5 @@
 //! Entity fluid immersion trackers and current accumulation across update ticks.
-use crate::fluid::{FluidKind, FluidState};
+use crate::fluid::{EntityFluidRules, FluidKind, FluidState};
 use horizon_core::{
     geometry::{Aabb, Vec3},
     position::BlockPos,
@@ -47,6 +47,32 @@ impl FluidTracker {
             current.reset();
         }
         false
+    }
+}
+/// An entity's depth in a mod fluid that acts on entities.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModFluidImmersion {
+    /// The fluid's source form.
+    pub fluid: FluidKind,
+    pub rules: EntityFluidRules,
+    pub height: f64,
+    /// The smallest of every such fluid the entity is in.
+    pub fall_distance_modifier: f32,
+}
+impl ModFluidImmersion {
+    /// Two fluids an entity is in: the deeper one, with the smaller fall modifier of both.
+    pub fn deepest(self, other: Self) -> Self {
+        let deepest = if other.height > self.height {
+            other
+        } else {
+            self
+        };
+        Self {
+            fall_distance_modifier: self
+                .fall_distance_modifier
+                .min(other.fall_distance_modifier),
+            ..deepest
+        }
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -236,19 +262,44 @@ impl EntityFluidInteraction {
         }
         height
     }
+    /// The mod fluid the entity is deepest in, of those that act on entities.
+    pub fn mod_fluid(&self) -> Option<ModFluidImmersion> {
+        self.trackers
+            .iter()
+            .filter(|t| t.height > 0.0)
+            .filter_map(|t| {
+                let rules = t.fluid.entity_rules()?;
+                Some(ModFluidImmersion {
+                    fluid: t.fluid,
+                    rules,
+                    height: t.height,
+                    fall_distance_modifier: rules.fall_distance_modifier,
+                })
+            })
+            .reduce(ModFluidImmersion::deepest)
+    }
+    /// Whether the eyes are in a mod fluid that drowns.
+    pub fn eyes_in_drowning_mod_fluid(&self) -> bool {
+        self.trackers
+            .iter()
+            .any(|t| t.eyes_inside && t.fluid.entity_rules().is_some_and(|r| r.can_drown))
+    }
     pub fn is_in_fluid<W: FluidMembership>(&self, tags: &W, tag: FluidTagId) -> bool {
         self.fluid_height(tags, tag) > 0.0
     }
     /// `EntityFluidInteraction.getFallDistanceMultiplier`: water zeroes a
     /// fall (at once when touched while moving), lava halves it, the
-    /// smallest multiplier among fluids with height wins.
+    /// smallest multiplier among fluids with height wins. A mod's fluid
+    /// has the modifier it declares.
     pub fn fall_distance_multiplier(&self) -> f32 {
         let mut result = 1.0f32;
         for t in &self.trackers {
             let multiplier = match t.fluid {
                 FluidKind::Water => 0.0,
                 FluidKind::Lava => 0.5,
-                _ => 1.0,
+                fluid => fluid
+                    .entity_rules()
+                    .map_or(1.0, |rules| rules.fall_distance_modifier),
             };
             if t.touched_while_moving && multiplier == 0.0 {
                 return 0.0;

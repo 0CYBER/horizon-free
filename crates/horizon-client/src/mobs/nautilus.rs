@@ -210,7 +210,7 @@ pub fn travel(
     input: Vec3,
     events: &mut Vec<MobEvent>,
 ) -> bool {
-    if !m.fluids.in_water {
+    if !m.moves_as_in_water() {
         return false;
     }
     let speed = m.ai.speed;

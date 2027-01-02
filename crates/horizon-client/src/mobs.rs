@@ -1527,6 +1527,9 @@ mod lighting_tests;
 #[cfg(test)]
 #[path = "mobs/content_box_tests.rs"]
 mod content_box_tests;
+#[cfg(test)]
+#[path = "mobs/mod_fluid_tests.rs"]
+mod mod_fluid_tests;
 
 #[cfg(test)]
 #[path = "mobs/tests/allay_damage_identity_tests.rs"]

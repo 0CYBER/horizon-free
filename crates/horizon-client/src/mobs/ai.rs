@@ -60,11 +60,12 @@ use ai_step::{hurt, sun_burn_tick};
 #[cfg(test)]
 use block_contact::apply_entity_write;
 use block_contact::walk_and_freeze;
-use breathing::{
-    BaseTickProgress, apply_mob_air, base_tick_until_breathing, extinguish_if_wet, finish_base_tick,
-};
 #[cfg(test)]
-use breathing::{base_tick, freeze_tick, noai_refill_air, touches_lava};
+pub(super) use breathing::base_tick;
+pub(super) use breathing::extinguish_if_wet;
+use breathing::{BaseTickProgress, apply_mob_air, base_tick_until_breathing, finish_base_tick};
+#[cfg(test)]
+use breathing::{freeze_tick, noai_refill_air, touches_lava};
 use despawn::check_despawn;
 #[cfg(test)]
 use despawn::{feline_removed_when_far, never_removed_when_far};

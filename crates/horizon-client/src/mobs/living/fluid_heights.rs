@@ -2,26 +2,32 @@
 //! `updateFluidOnEyes`), as its tick reads them over the scene.
 mod fluid_summary;
 use super::super::MobWorld;
-use super::{FlowScene, Fluids};
+use super::{Currents, FlowScene, Fluids};
 use crate::blocks::Fluid;
 use horizon_core::geometry::{Aabb, Vec3};
 use horizon_core::jmath::Floor;
 use horizon_core::position::BlockPos;
-use horizon_world::entity_fluid::CurrentAccumulator;
-use horizon_world::fluid::FluidKind;
+use horizon_world::entity_fluid::ModFluidImmersion;
+use horizon_world::registry::BlockStateId;
 
 impl MobWorld<'_> {
     /// FluidState.getHeight: a full block under the same fluid, else amount / 9.
     pub fn fluid_height(&self, x: i32, y: i32, z: i32) -> (Fluid, f64) {
-        let f = self.facts.get(self.world.block(x, y, z));
+        let id = self.world.block(x, y, z);
+        let f = self.facts.get(id);
         if f.fluid == Fluid::None {
             return (Fluid::None, 0.0);
         }
-        let above = self.facts.get(self.world.block(x, y + 1, z));
-        if above.fluid == f.fluid {
+        if self.same_fluid(f.fluid, id, self.world.block(x, y + 1, z)) {
             return (f.fluid, 1.0);
         }
         (f.fluid, f64::from(f.fluid_level) / 9.0)
+    }
+    /// Whether `other` holds the `fluid` of the block `id`: two mod fluids are not the same one.
+    fn same_fluid(&self, fluid: Fluid, id: BlockStateId, other: BlockStateId) -> bool {
+        let kind = |id| self.fluid_tables.fluid(id).kind();
+        self.facts.get(other).fluid == fluid
+            && (fluid != Fluid::Modded || kind(id).same_family(kind(other)))
     }
     /// Entity.updateFluidHeightAndDoFluidPushing heights over the deflated box,
     /// measured from the box's own bottom.
@@ -39,11 +45,7 @@ impl MobWorld<'_> {
     /// (`Entity.updateFluidHeightAndDoFluidPushing`): the heights and the
     /// current accumulators over the deflated box, measured from the box's
     /// own bottom, in the one pass over its cells the two used to take.
-    pub fn fluids_and_currents(
-        &self,
-        bounds: Aabb,
-        eye_y: f64,
-    ) -> (Fluids, (CurrentAccumulator, CurrentAccumulator)) {
+    pub fn fluids_and_currents(&self, bounds: Aabb, eye_y: f64) -> (Fluids, Currents) {
         self.fluids_inner(bounds, bounds.min_position().y, eye_y, true)
     }
     fn fluids_inner(
@@ -52,7 +54,7 @@ impl MobWorld<'_> {
         bottom: f64,
         eye_y: f64,
         want_currents: bool,
-    ) -> (Fluids, (CurrentAccumulator, CurrentAccumulator)) {
+    ) -> (Fluids, Currents) {
         let b = bounds.deflate(Vec3::new(0.001, 0.001, 0.001));
         let (lo, hi) = (b.min_position(), b.max_position());
         let mut out = Fluids::default();
@@ -76,12 +78,9 @@ impl MobWorld<'_> {
             ],
         );
         if !fluid_summary::may_hold_fluid(self.world, self.facts, cells.0, cells.1) {
-            return (
-                out,
-                (CurrentAccumulator::default(), CurrentAccumulator::default()),
-            );
+            return (out, Currents::default());
         }
-        let mut currents = (CurrentAccumulator::default(), CurrentAccumulator::default());
+        let mut currents = Currents::default();
         let mut scene = FlowScene(self);
         for x in lo.x.floor_i32()..=(hi.x.ceil_i32() - 1) {
             for y in lo.y.floor_i32()..=(hi.y.ceil_i32() - 1) {
@@ -93,7 +92,7 @@ impl MobWorld<'_> {
                     let f = self.facts.get(id);
                     let (fluid, h) = if f.fluid == Fluid::None {
                         (Fluid::None, 0.0)
-                    } else if self.facts.get(self.world.block(x, y + 1, z)).fluid == f.fluid {
+                    } else if self.same_fluid(f.fluid, id, self.world.block(x, y + 1, z)) {
                         (f.fluid, 1.0)
                     } else {
                         (f.fluid, f64::from(f.fluid_level) / 9.0)
@@ -111,8 +110,24 @@ impl MobWorld<'_> {
                                     out.lava = out.lava.max(depth);
                                     out.in_lava |= depth > 0.0;
                                 }
-                                // A mod's fluid is in neither tag: no entity swims in it.
-                                Fluid::None | Fluid::Modded => {}
+                                // A mod's fluid is in neither tag: it acts on entities only
+                                // as its own declaration says.
+                                Fluid::Modded => {
+                                    let kind = self.fluid_tables.fluid(id).kind();
+                                    if depth > 0.0
+                                        && let Some(rules) = kind.entity_rules()
+                                    {
+                                        let this = ModFluidImmersion {
+                                            fluid: kind,
+                                            rules,
+                                            height: depth,
+                                            fall_distance_modifier: rules.fall_distance_modifier,
+                                        };
+                                        out.modded =
+                                            Some(out.modded.map_or(this, |m| m.deepest(this)));
+                                    }
+                                }
+                                Fluid::None => {}
                             }
                         }
                     }
@@ -121,12 +136,8 @@ impl MobWorld<'_> {
                         // fluid state, its surface the height above, so a
                         // state the facts call no fluid still pushes here.
                         let state = self.fluid_tables.fluid(id);
-                        let current = match state.kind() {
-                            FluidKind::Empty | FluidKind::Mod(_) | FluidKind::ModFlowing(_) => {
-                                continue;
-                            }
-                            FluidKind::Water | FluidKind::FlowingWater => &mut currents.0,
-                            FluidKind::Lava | FluidKind::FlowingLava => &mut currents.1,
+                        let Some(current) = currents.of(state.kind()) else {
+                            continue;
                         };
                         let surface = f64::from(y) + h;
                         if surface >= lo.y {
@@ -152,11 +163,21 @@ impl MobWorld<'_> {
         // for the camera, for water and for lava.
         for y in lo.y.floor_i32()..=(hi.y.ceil_i32() - 1) {
             let (fluid, h) = self.fluid_height(ex, y, ez);
-            // `updateFluidOnEyes` tracks every fluid tag: water and lava.
+            // `updateFluidOnEyes` tracks every fluid tag, water and lava, and a mod's fluid
+            // that acts on entities.
+            let mut drowns = false;
             let eyes = match fluid {
                 Fluid::Water => &mut out.eye_in_water,
                 Fluid::Lava => &mut out.eye_in_lava,
-                Fluid::None | Fluid::Modded => continue,
+                Fluid::Modded => {
+                    let kind = self.fluid_tables.fluid(self.world.block(ex, y, ez)).kind();
+                    let Some(rules) = kind.entity_rules() else {
+                        continue;
+                    };
+                    drowns = rules.can_drown;
+                    &mut out.eye_in_modded
+                }
+                Fluid::None => continue,
             };
             if f64::from(y) + h < lo.y || eye_y < f64::from(y) {
                 continue;
@@ -175,6 +196,7 @@ impl MobWorld<'_> {
             };
             if eye_y <= f64::from(y) + camera {
                 *eyes = true;
+                out.eye_in_drowning |= drowns;
             }
         }
         (out, currents)

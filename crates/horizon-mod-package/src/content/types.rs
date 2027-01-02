@@ -102,7 +102,7 @@ struct FluidFile {
 /// What makes a fluid exist in the world: a block holding it, as `minecraft:water`'s does, and
 /// how it flows. Each value defaults to water's, in `data/<id>/horizon/fluid/` as in code
 /// (`Registrar::declare_world_fluid`).
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[derive(Clone, Debug, Deserialize, PartialEq, horizon_mod_api_macros::Wire)]
 #[wire(crate = ::mod_vocab::wire)]
 #[serde(default, deny_unknown_fields)]
 pub struct WorldFluid {
@@ -119,6 +119,21 @@ pub struct WorldFluid {
     pub bucket: bool,
     /// The flowing form's id in the fluid's namespace (`<namespace>:flowing_<path>` when unset).
     pub flowing: Option<String>,
+    /// How hard its current pushes entities (`FluidType.motionScale`), 0 to 1; water's is 0.014.
+    /// Setting this or any field below makes players and mobs move in the fluid as in water, with
+    /// water's value for each one left out. With none set they move in it as in air.
+    pub motion_scale: Option<f64>,
+    /// Whether its current pushes entities (`FluidType.canPushEntity`).
+    pub can_push_entity: Option<bool>,
+    /// Whether entities rise and swim in it (`FluidType.canSwim`).
+    pub can_swim: Option<bool>,
+    /// Whether eyes in it lose air (`FluidType.canDrownIn`).
+    pub can_drown: Option<bool>,
+    /// Whether it puts out a burning entity (`FluidType.canExtinguish`).
+    pub can_extinguish: Option<bool>,
+    /// What the fall distance is multiplied by each tick in it
+    /// (`FluidType.getFallDistanceModifier`), 0 to 1; water's is 0, lava's 0.5.
+    pub fall_distance_modifier: Option<f32>,
 }
 impl Default for WorldFluid {
     fn default() -> Self {
@@ -129,6 +144,12 @@ impl Default for WorldFluid {
             source_conversion: false,
             bucket: true,
             flowing: None,
+            motion_scale: None,
+            can_push_entity: None,
+            can_swim: None,
+            can_drown: None,
+            can_extinguish: None,
+            fall_distance_modifier: None,
         }
     }
 }
@@ -150,6 +171,15 @@ impl WorldFluid {
         {
             return Err("flowing is a namespaced identifier (namespace:path)".into());
         }
+        if self.motion_scale.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
+            return Err("motion_scale is 0 to 1".into());
+        }
+        if self
+            .fall_distance_modifier
+            .is_some_and(|v| !(0.0..=1.0).contains(&v))
+        {
+            return Err("fall_distance_modifier is 0 to 1".into());
+        }
         Ok(())
     }
 }
@@ -157,7 +187,7 @@ impl WorldFluid {
 /// How a fluid the mod names looks on the client (`data/<id>/horizon/fluid/`), as
 /// NeoForge's `IClientFluidTypeExtensions`: `getStillTexture` and `getTintColor`.
 /// The fluid needs no block, so it can be a fluid only a tank holds.
-#[derive(Clone, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
 #[wire(crate = ::mod_vocab::wire)]
 pub struct FluidLook {
     /// `<mod id>:<path>`.

@@ -12,9 +12,23 @@ impl Mob {
     pub fn is_in_liquid(&self) -> bool {
         self.fluids.in_water || self.fluids.in_lava
     }
-    /// `FloatGoal.canUse` and the brains' `Swim`: water deeper than the jump threshold, or lava.
+    /// Whether the mob moves as in water: in water, or in a mod fluid that acts on entities
+    /// unless lava is there too.
+    pub fn moves_as_in_water(&self) -> bool {
+        self.fluids.in_water || self.fluids.modded.is_some() && !self.fluids.in_lava
+    }
+    /// The depth of the mod fluid the mob is in when it `can_swim`, else 0.
+    pub(super) fn swim_height(&self) -> f64 {
+        self.fluids
+            .modded
+            .filter(|m| m.rules.can_swim)
+            .map_or(0.0, |m| m.height)
+    }
+    /// `FloatGoal.canUse` and the brains' `Swim`: water, or a mod fluid that `can_swim`, deeper
+    /// than the jump threshold, or lava.
     pub fn floats(&self) -> bool {
-        self.fluids.water > self.fluid_jump_threshold() || self.fluids.in_lava
+        self.fluids.water.max(self.swim_height()) > self.fluid_jump_threshold()
+            || self.fluids.in_lava
     }
     /// `Entity.isPushedByFluid`: water animals, turtles, axolotls, frogs and
     /// nautiluses keep their own course.
@@ -54,11 +68,7 @@ impl Mob {
         &self,
         w: &MobWorld,
         boat: Option<crate::motion::RiddenBoat>,
-    ) -> (
-        Fluids,
-        bool,
-        Option<(CurrentAccumulator, CurrentAccumulator)>,
-    ) {
+    ) -> (Fluids, bool, Option<Currents>) {
         let b = self.bounds();
         let Some(boat) = boat.filter(|boat| !boat.under_water) else {
             // The unmodified box: its currents come from the same scan,
@@ -121,9 +131,9 @@ impl Mob {
         // EntityFluidInteraction.applyCurrentTo: the flow pushes the mob.
         // A boat passenger's currents are read over its whole box, as
         // `pushed_by_currents` reads them; the scan's own box is the mob's.
-        if (self.fluids.in_water || self.fluids.in_lava) && self.pushed_by_fluid() {
+        if (self.is_in_liquid() || self.fluids.modded.is_some()) && self.pushed_by_fluid() {
             self.velocity = match currents {
-                Some((water, lava)) => w.apply_fluid_currents(&water, &lava, self.velocity),
+                Some(currents) => w.apply_fluid_currents(&currents, self.velocity),
                 None => w.pushed_by_currents(self.bounds(), self.velocity),
             };
         }

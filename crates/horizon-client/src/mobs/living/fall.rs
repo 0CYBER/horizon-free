@@ -169,7 +169,7 @@ impl Mob {
             self.bounds_at(movement.to),
         );
         if !crate::block_contact::may_hold_near(w.world, lo, hi, |state| {
-            w.facts.get(state).fluid == Fluid::Water || resets(state)
+            matches!(w.facts.get(state).fluid, Fluid::Water | Fluid::Modded) || resets(state)
         }) {
             return;
         }
@@ -178,9 +178,12 @@ impl Mob {
             |at| self.bounds_at(at),
             |at| {
                 let (fluid, height) = w.fluid_height(at.x, at.y, at.z);
+                let state = w.world.block(at.x, at.y, at.z);
+                let breaks = fluid == Fluid::Water
+                    || fluid == Fluid::Modded && w.fluid_tables.fluid(state).kind().resets_fall();
                 FallCell {
-                    resets: resets(w.world.block(at.x, at.y, at.z)),
-                    water: (fluid == Fluid::Water).then(|| FallCell::fluid_box(at, height as f32)),
+                    resets: resets(state),
+                    water: breaks.then(|| FallCell::fluid_box(at, height as f32)),
                 }
             },
         );
@@ -210,10 +213,10 @@ impl Mob {
         }
         self.fall_distance *= if self.fluids.in_water || self.fluids.touched_water {
             0.0
-        } else if self.fluids.in_lava {
-            0.5
         } else {
-            1.0
+            let lava: f32 = if self.fluids.in_lava { 0.5 } else { 1.0 };
+            let modded = self.fluids.modded;
+            f64::from(modded.map_or(lava, |m| lava.min(m.fall_distance_modifier)))
         };
         // Bat.checkFallDamage and Bee.checkFallDamage do nothing: the fall
         // they accumulated above is left standing.

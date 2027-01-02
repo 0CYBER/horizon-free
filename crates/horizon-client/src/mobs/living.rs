@@ -17,7 +17,7 @@ use horizon_world::attributes::entity::Catalog;
 use horizon_world::native_load_context::{LoopContext, LoopSide};
 use horizon_world::{
     block_landing::{LandingDamage, LandingEntityKind},
-    entity_fluid::{CurrentAccumulator, CurrentTarget},
+    entity_fluid::{CurrentAccumulator, CurrentTarget, ModFluidImmersion},
     entity_move::{MovementRecord, MoverType},
     fluid::{FluidKind, FluidState},
     fluid_flow::FluidFlowWorld,
@@ -109,14 +109,52 @@ pub struct Fluids {
     /// `EntityFluidInteraction.Tracker.touchedWhileMoving` for water: a move since the last
     /// `update_fluids` passed through some, however shallow.
     pub touched_water: bool,
+    /// The mod fluid the mob is deepest in, of those that act on entities: no water to the game,
+    /// but the mob moves in it as in water.
+    pub modded: Option<ModFluidImmersion>,
+    /// The eyes are in a mod fluid that acts on entities.
+    pub eye_in_modded: bool,
+    /// The eyes are in a mod fluid that drowns.
+    pub eye_in_drowning: bool,
+}
+/// The flows a mob's box touches, summed by fluid.
+#[derive(Default)]
+pub struct Currents {
+    water: CurrentAccumulator,
+    lava: CurrentAccumulator,
+    /// Each mod fluid that pushes entities.
+    modded: Vec<(FluidKind, CurrentAccumulator)>,
+}
+impl Currents {
+    /// Where the flow of a `kind` block goes, if it pushes entities.
+    fn of(&mut self, kind: FluidKind) -> Option<&mut CurrentAccumulator> {
+        match kind {
+            FluidKind::Empty => None,
+            FluidKind::Water | FluidKind::FlowingWater => Some(&mut self.water),
+            FluidKind::Lava | FluidKind::FlowingLava => Some(&mut self.lava),
+            FluidKind::Mod(_) | FluidKind::ModFlowing(_) => {
+                if kind.mod_flow_scale() == 0.0 {
+                    return None;
+                }
+                let at = self.modded.iter().position(|(k, _)| k.same_family(kind));
+                let at = at.unwrap_or_else(|| {
+                    self.modded.push((kind, CurrentAccumulator::default()));
+                    self.modded.len() - 1
+                });
+                Some(&mut self.modded[at].1)
+            }
+        }
+    }
 }
 impl Fluids {
-    /// No water or lava in the box, and no boat interaction: the dry state
-    /// `update_fluids` leaves with no current, splash or fall reset to repeat.
+    /// No water, lava or mod fluid that acts on entities in the box, and no boat interaction: the
+    /// dry state `update_fluids` leaves with no current, splash or fall reset to repeat.
     fn is_dry(&self) -> bool {
         self.boat.is_none()
             && !self.in_water
             && !self.in_lava
+            && self.modded.is_none()
+            && !self.eye_in_modded
             && !self.eye_in_water
             && !self.eye_in_lava
             && self.water.to_bits() == 0
@@ -196,24 +234,21 @@ pub fn wrap(a: f32) -> f32 {
 }
 impl MobWorld<'_> {
     /// Entity.updateFluidHeightAndDoFluidPushing's currents over the deflated
-    /// box: the flow of every water and lava block it touches, summed (a thin
-    /// fluid layer scales its flow down), as (water, lava).
-    fn fluid_currents(&self, bounds: Aabb) -> (CurrentAccumulator, CurrentAccumulator) {
+    /// box: the flow of every fluid block it touches, summed (a thin fluid
+    /// layer scales its flow down).
+    fn fluid_currents(&self, bounds: Aabb) -> Currents {
         let base_y = bounds.min_position().y;
         let b = bounds.deflate(Vec3::new(0.001, 0.001, 0.001));
         let (lo, hi) = (b.min_position(), b.max_position());
         let mut scene = FlowScene(self);
-        let (mut water, mut lava) = (CurrentAccumulator::default(), CurrentAccumulator::default());
+        let mut currents = Currents::default();
         for x in lo.x.floor_i32()..=(hi.x.ceil() as i32 - 1) {
             for y in lo.y.floor_i32()..=(hi.y.ceil() as i32 - 1) {
                 for z in lo.z.floor_i32()..=(hi.z.ceil() as i32 - 1) {
                     let p = BlockPos::new(x, y, z);
                     let state = self.fluid_tables.fluid(self.world.block(x, y, z));
-                    let current = match state.kind() {
-                        // A mod's fluid is in neither tag, so it pushes no entity.
-                        FluidKind::Empty | FluidKind::Mod(_) | FluidKind::ModFlowing(_) => continue,
-                        FluidKind::Water | FluidKind::FlowingWater => &mut water,
-                        FluidKind::Lava | FluidKind::FlowingLava => &mut lava,
+                    let Some(current) = currents.of(state.kind()) else {
+                        continue;
                     };
                     let surface = f64::from(y) + self.fluid_height(x, y, z).1;
                     if surface < lo.y {
@@ -230,31 +265,29 @@ impl MobWorld<'_> {
                 }
             }
         }
-        (water, lava)
+        currents
     }
     /// `Entity.updateFluidInteraction`'s pushes for an entity fluids push
     /// (`isPushedByFluid`) with the box `bounds`: its `velocity` after the
-    /// water's and the lava's currents (`EntityFluidInteraction.applyCurrentTo`).
+    /// fluids' currents (`EntityFluidInteraction.applyCurrentTo`).
     pub fn pushed_by_currents(&self, bounds: Aabb, velocity: Vec3) -> Vec3 {
-        let (water, lava) = self.fluid_currents(bounds);
-        self.apply_fluid_currents(&water, &lava, velocity)
+        self.apply_fluid_currents(&self.fluid_currents(bounds), velocity)
     }
     /// `EntityFluidInteraction.applyCurrentTo` for the currents a scan
-    /// accumulated: the water's and the lava's pushes on `velocity`.
-    fn apply_fluid_currents(
-        &self,
-        water: &CurrentAccumulator,
-        lava: &CurrentAccumulator,
-        mut velocity: Vec3,
-    ) -> Vec3 {
+    /// accumulated: each fluid's push on `velocity`.
+    fn apply_fluid_currents(&self, currents: &Currents, mut velocity: Vec3) -> Vec3 {
         let lava_scale = if self.dimension_type.fast_lava {
             0.007
         } else {
             0.0023333333333333335
         };
-        let mut total = water
+        let mut total = currents
+            .water
             .impulse(false, 0.014)
-            .add_vector(lava.impulse(false, lava_scale));
+            .add_vector(currents.lava.impulse(false, lava_scale));
+        for (kind, current) in &currents.modded {
+            total = total.add_vector(current.impulse(false, kind.mod_flow_scale()));
+        }
         let summed = (velocity.x + total.x, velocity.z + total.z);
         if summed.0 * summed.0 + summed.1 * summed.1 < 9.0e-6
             && total.length() > f64::from(1.0e-5f32)

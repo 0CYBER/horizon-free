@@ -23,9 +23,40 @@ pub struct ModFluidRules {
     pub converts_to_source: bool,
 }
 
+/// What a mod's world fluid does to the players, mobs and other entities in it, as NeoForge's
+/// `FluidType`. They move in it as in water, but it stays out of vanilla's fluid tags: nothing that
+/// asks for water finds it. The default is water's values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntityFluidRules {
+    /// `FluidType.motionScale`: how hard its current pushes.
+    pub motion_scale: f64,
+    /// `FluidType.canPushEntity`: whether its current pushes at all.
+    pub can_push_entity: bool,
+    /// `FluidType.canSwim`: entities rise and swim in it.
+    pub can_swim: bool,
+    /// `FluidType.canDrownIn`: eyes in it lose air.
+    pub can_drown: bool,
+    /// `FluidType.canExtinguish`: it puts a burning entity out.
+    pub can_extinguish: bool,
+    /// `FluidType.getFallDistanceModifier`: multiplies the fall distance each tick in it.
+    pub fall_distance_modifier: f32,
+}
+impl Default for EntityFluidRules {
+    fn default() -> Self {
+        Self {
+            motion_scale: 0.014,
+            can_push_entity: true,
+            can_swim: true,
+            can_drown: true,
+            can_extinguish: true,
+            fall_distance_modifier: 0.0,
+        }
+    }
+}
+
 /// A world fluid a mod registered: its two registry names, the block that holds it in the
 /// world and the bucket that carries it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ModFluidType {
     /// `<namespace>:<path>`, which is also its block's id.
     pub id: String,
@@ -34,6 +65,8 @@ pub struct ModFluidType {
     /// The filled bucket, when the fluid has one.
     pub bucket: Option<String>,
     pub rules: ModFluidRules,
+    /// What it does to entities; none leaves them as in air.
+    pub entities: Option<EntityFluidRules>,
 }
 
 /// A registered [`ModFluidType`]: small and copied around as vanilla's kinds are. Saved and
@@ -282,6 +315,24 @@ impl FluidKind {
             Self::Mod(fluid) | Self::ModFlowing(fluid) => Some(fluid),
             _ => None,
         }
+    }
+    /// What a mod's fluid does to entities, when it declares it; none for vanilla's, whose rules
+    /// are the game's own.
+    pub fn entity_rules(self) -> Option<EntityFluidRules> {
+        self.mod_fluid()?.get().entities
+    }
+    /// How hard a mod fluid's current pushes an entity; 0 when it doesn't, and for vanilla's.
+    pub fn mod_flow_scale(self) -> f64 {
+        self.entity_rules()
+            .filter(|rules| rules.can_push_entity)
+            .map_or(0.0, |rules| rules.motion_scale)
+    }
+    /// Whether touching it ends a fall: water, and a mod's fluid with a fall modifier of 0.
+    pub fn resets_fall(self) -> bool {
+        matches!(self, Self::Water | Self::FlowingWater)
+            || self
+                .entity_rules()
+                .is_some_and(|rules| rules.fall_distance_modifier == 0.0)
     }
     pub const fn same_family(self, other: Self) -> bool {
         matches!(
@@ -657,6 +708,7 @@ mod mod_fluid_tests {
             id: id.into(),
             flowing_id: flowing_id.into(),
             bucket: Some(format!("{id}_bucket")),
+            entities: None,
             rules: ModFluidRules {
                 tick_delay: 20,
                 drop_off: 2,

@@ -353,7 +353,8 @@ pub fn drowned_travel(
 ) -> bool {
     // isUnderWater: the eye is in water (26.4 reads the fluid state this
     // tick updated, where 26.3 lagged a tick in `wasEyeInWater`).
-    if !(m.fluids.eye_in_water && m.fluids.in_water && drowned_wants_to_swim(m, w)) {
+    let eyes_under = m.fluids.eye_in_water || m.fluids.eye_in_modded;
+    if !(eyes_under && m.moves_as_in_water() && drowned_wants_to_swim(m, w)) {
         return false;
     }
     m.move_relative(0.01, input);

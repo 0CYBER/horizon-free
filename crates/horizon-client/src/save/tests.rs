@@ -4594,6 +4594,7 @@ fn a_mods_fluid_ticks_are_saved_by_name() {
         id: "savetest:oil".into(),
         flowing_id: "savetest:flowing_oil".into(),
         bucket: None,
+        entities: None,
         rules: ModFluidRules {
             tick_delay: 5,
             drop_off: 1,

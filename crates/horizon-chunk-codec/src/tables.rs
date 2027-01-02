@@ -806,6 +806,7 @@ mod tests {
                     id: format!("test:f{i}"),
                     flowing_id: format!("test:flowing_f{i}"),
                     bucket: None,
+                    entities: None,
                     rules,
                 }))
             })
@@ -824,6 +825,7 @@ mod tests {
                 id: "test:fluid".into(),
                 flowing_id: flowing_id.into(),
                 bucket: None,
+                entities: None,
                 rules: ModFluidRules {
                     tick_delay: 5,
                     drop_off: 1,

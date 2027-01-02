@@ -151,7 +151,9 @@ impl MotionWorld<'_, '_, '_> {
     /// `Player.travel`'s swimming steering or creative-flight velocity keep.
     pub(super) fn living_travel(&mut self, gate: &mut MoveGate, input: Vec3) -> Result<()> {
         if !self.player.flying
-            && (self.player.fluids.was_touching_water || self.player.is_in_lava())
+            && (self.player.fluids.was_touching_water
+                || self.player.is_in_lava()
+                || self.player.mod_fluid().is_some())
         {
             horizon_world::living_fluid::travel_in_fluid(self, gate, input)?;
         } else if self.player.fall_flying {

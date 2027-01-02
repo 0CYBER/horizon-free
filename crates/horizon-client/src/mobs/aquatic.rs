@@ -609,7 +609,7 @@ pub fn travel(
             true
         }
         // Axolotl.travelInWater: no fish sinking or generic water gravity.
-        S::Axolotl if m.fluids.in_water => {
+        S::Axolotl if m.moves_as_in_water() => {
             m.move_relative(m.ai.speed, input);
             m.do_move(w, level, events, &mut MoveGate::new());
             m.velocity = Vec3::new(m.velocity.x * 0.9, m.velocity.y * 0.9, m.velocity.z * 0.9);
@@ -617,7 +617,7 @@ pub fn travel(
         }
         // AbstractFish.travelInWater / Dolphin.travelInWater.
         S::Cod | S::Salmon | S::TropicalFish | S::Pufferfish | S::Tadpole | S::Dolphin
-            if m.fluids.in_water =>
+            if m.moves_as_in_water() =>
         {
             let speed = if m.species() == S::Dolphin {
                 m.ai.speed

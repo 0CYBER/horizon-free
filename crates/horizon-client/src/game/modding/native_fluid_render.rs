@@ -776,6 +776,7 @@ mod tests {
             id: "fluid_look_test:honey".into(),
             flowing_id: "fluid_look_test:flowing_honey".into(),
             bucket: None,
+            entities: None,
             rules: ModFluidRules {
                 tick_delay: 5,
                 drop_off: 1,

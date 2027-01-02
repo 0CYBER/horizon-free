@@ -1531,7 +1531,10 @@ impl Replay {
         );
         let state = [
             (body.ground.on_ground, Played::GROUND),
-            (body.fluids.was_touching_water, Played::WATER),
+            (
+                body.fluids.was_touching_water || body.mod_fluid().is_some(),
+                Played::WATER,
+            ),
             (body.fall_flying, Played::GLIDING),
             (body.sprinting, Played::SPRINTING),
             (body.shift_key_down, Played::SNEAKING),

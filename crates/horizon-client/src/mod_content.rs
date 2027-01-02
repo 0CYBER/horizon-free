@@ -208,6 +208,7 @@ pub fn register_world_fluids(
                 slope_find_distance: world.slope_find_distance,
                 converts_to_source: world.source_conversion,
             },
+            entities: fluid_declarations::entity_rules(world),
         })?;
     }
     fluid_declarations::set_fluid_interactions(mods);

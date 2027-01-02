@@ -445,20 +445,21 @@ impl MotionWorld<'_, '_, '_> {
         Ok(())
     }
     /// `Entity.checkInsideBlocks`' fluid half over one move: whether the player's box touches
-    /// water on the way (`visitedFluidDuringMovement`).
+    /// water, or a mod's fluid that ends a fall, on the way (`visitedFluidDuringMovement`).
     pub(super) fn move_touches_water(
         &mut self,
         movement: horizon_world::entity_move::MovementRecord,
     ) -> bool {
         use crate::block_contact::{FallBreak, FallCell};
-        use horizon_world::fluid::FluidKind;
         let dimensions = self.player.dimensions;
         FallBreak::along(
             movement,
             |at| dimensions.bounds(at),
             |at| {
                 let fluid = self.fluid_at(at);
-                let water = matches!(fluid.kind(), FluidKind::Water | FluidKind::FlowingWater)
+                let water = fluid
+                    .kind()
+                    .resets_fall()
                     .then(|| fluid.height_at(self, [at.x, at.y, at.z]).ok())
                     .flatten();
                 FallCell {

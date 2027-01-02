@@ -745,6 +745,7 @@ mod tests {
             id: "mesh_fixture:oil".into(),
             flowing_id: "mesh_fixture:flowing_oil".into(),
             bucket: None,
+            entities: None,
             rules: ModFluidRules {
                 tick_delay: 5,
                 drop_off: 1,

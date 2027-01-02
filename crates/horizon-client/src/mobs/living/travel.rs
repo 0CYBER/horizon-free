@@ -109,7 +109,8 @@ impl Mob {
             self.position.z.floor_i32(),
         );
         let stands_on_fluid = self.kind.flags.lava_walker && w.fluid(x, y, z) == Fluid::Lava;
-        if self.is_in_liquid() && self.affected_by_fluids() && !stands_on_fluid {
+        let in_fluid = self.is_in_liquid() || self.fluids.modded.is_some();
+        if in_fluid && self.affected_by_fluids() && !stands_on_fluid {
             self.travel_in_fluid(w, level, input, events);
         } else if self.extra.fall_flying {
             self.travel_fall_flying(w, level, input, events);
@@ -196,7 +197,7 @@ impl Mob {
         lava_speed: f32,
         air_speed: f32,
     ) {
-        let (speed, drag) = if self.fluids.in_water {
+        let (speed, drag) = if self.moves_as_in_water() {
             (water_speed, f64::from(0.8_f32))
         } else if self.fluids.in_lava {
             (lava_speed, 0.5)
@@ -407,7 +408,7 @@ impl Mob {
         let falling = self.velocity.y <= 0.0;
         let old_y = self.position.y;
         let gravity = self.effective_gravity_in(w);
-        if self.fluids.in_water {
+        if self.moves_as_in_water() {
             let mut slow = if self.extra.sprinting {
                 0.9
             } else {
@@ -513,10 +514,10 @@ impl Mob {
             let (fluid_height, in_water_with_height) = if self.fluids.in_lava {
                 (self.fluids.lava, false)
             } else {
-                (
-                    self.fluids.water,
-                    self.fluids.in_water && self.fluids.water > 0.0,
-                )
+                // A mod fluid that `can_swim` lifts a jumping mob as water does.
+                let swim = self.swim_height();
+                let height = self.fluids.water.max(swim);
+                (height, (self.fluids.in_water || swim > 0.0) && height > 0.0)
             };
             let threshold = self.fluid_jump_threshold();
             if !in_water_with_height || self.on_ground && fluid_height <= threshold {

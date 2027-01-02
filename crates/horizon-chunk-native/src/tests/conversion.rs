@@ -1381,6 +1381,7 @@ fn refuses_a_native_store_written_with_a_different_registry() {
             id: "test:oil".into(),
             flowing_id: "test:flowing_oil".into(),
             bucket: None,
+            entities: None,
             rules: ModFluidRules {
                 tick_delay: 20,
                 drop_off: 2,

@@ -116,6 +116,8 @@ fn a_world_fluid_refuses_what_cannot_flow_and_a_second_block() {
         br#"{"world":{"tick_delay":0}}"#.as_slice(),
         br#"{"world":{"drop_off":8}}"#,
         br#"{"world":{"slope_find_distance":5}}"#,
+        br#"{"world":{"motion_scale":-0.1}}"#,
+        br#"{"world":{"fall_distance_modifier":1.5}}"#,
     ] {
         let files: &[(&str, &[u8])] = &[("data/ruby/horizon/fluid/oil.json", world)];
         assert!(hmod("bad-world-fluid", MANIFEST_TEXT, files).is_err());

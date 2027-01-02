@@ -20,6 +20,11 @@ fn fluid_wire_round_trips_and_truncation() {
         source_conversion: true,
         bucket: false,
         flowing: Some("a:oil_flowing".into()),
+        motion_scale: Some(0.002),
+        can_swim: Some(true),
+        can_drown: Some(false),
+        fall_distance_modifier: Some(0.5),
+        ..WorldFluid::default()
     });
     round(FluidLook {
         id: "a:oil".into(),
@@ -33,7 +38,7 @@ fn fluid_wire_round_trips_and_truncation() {
             slope_find_distance: 2,
             source_conversion: false,
             bucket: true,
-            flowing: None,
+            ..WorldFluid::default()
         }),
     });
     round(FluidFile {

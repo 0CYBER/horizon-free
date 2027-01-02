@@ -227,8 +227,21 @@ NeoForge's `IClientFluidTypeExtensions`; the fluid needs no block, and a recipe 
 object makes it exist in the world: `{"world": {}}` adds the block `<id>:<path>`, a copy of `minecraft:water` that flows
 with vanilla's fluid simulation, and the bucket item `<id>:<path>_bucket`, which needs its model as any item does. `world`
 takes `tick_delay` (1 or more, default 5), `drop_off` (1 to 7, default 1), `slope_find_distance` (1 to 4, default 4),
-`source_conversion` (default false) and `bucket` (default true). The fluid is in no vanilla fluid tag, so entities don't
-swim in it or get pushed by it. In the world it draws its `sprite`, a block atlas texture such as `mymod:block/oil`, times
+`source_conversion` (default false) and `bucket` (default true). The fluid is in no vanilla fluid tag and by default does
+nothing to the entities in it. Setting any of these values, NeoForge's `FluidType` properties, makes players and mobs move
+in it as in water, with water's value for each one left out:
+
+| Value | Water's | What it does |
+|---|---|---|
+| `motion_scale` | 0.014 | how hard its current pushes entities, 0 to 1 |
+| `can_push_entity` | true | whether its current pushes them at all |
+| `can_swim` | true | whether they rise and swim in it |
+| `can_drown` | true | whether eyes in it lose air |
+| `can_extinguish` | true | whether it puts out a burning entity |
+| `fall_distance_modifier` | 0 | what the fall distance is multiplied by each tick in it, 0 to 1 (lava's is 0.5) |
+
+So `{"world": {"can_swim": true}}` is a fluid to swim in like water. It still isn't water to the game: checks for water,
+such as a Riptide trident's, don't find it. A fluid a code mod registers takes these values from its file's `world`. In the world it draws its `sprite`, a block atlas texture such as `mymod:block/oil`, times
 its `tint`; with neither it looks like water, and a `tint` alone colours water's textures. A client mod's
 `register_fluid_models` hook collects `mod_api::FluidModel` values with separate flowing and overlay sprites and a
 `tint` (`0xRRGGBB`) that replaces the look's.

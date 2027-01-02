@@ -290,6 +290,7 @@ fn a_worldgen_fluid_tag_binds_against_registered_fluids() {
         id: "fluidtag:oil".into(),
         flowing_id: "fluidtag:flowing_oil".into(),
         bucket: None,
+        entities: None,
         rules: crate::fluid::ModFluidRules {
             tick_delay: 5,
             drop_off: 1,

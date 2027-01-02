@@ -83,18 +83,19 @@ impl BlockTables<'_> {
         } else {
             horizon_client::mod_content::fluid_look(id).map_or(0, |look| look.light_level)
         };
+        let rules = kind.and_then(FluidKind::entity_rules);
         Some(FluidTypeProperties {
             description_id,
             light_level,
             fall_distance_modifier: match (water, lava) {
                 (true, _) => 0.0,
                 (_, true) => 0.5,
-                _ => 1.0,
+                _ => rules.map_or(1.0, |r| r.fall_distance_modifier),
             },
-            can_push_entity: water || lava,
-            can_swim: water,
-            can_drown: water,
-            can_extinguish: water,
+            can_push_entity: water || lava || rules.is_some_and(|r| r.can_push_entity),
+            can_swim: water || rules.is_some_and(|r| r.can_swim),
+            can_drown: water || rules.is_some_and(|r| r.can_drown),
+            can_extinguish: water || rules.is_some_and(|r| r.can_extinguish),
             can_hydrate: water,
             supports_boating: water,
             explosion_resistance: kind.map_or(0.0, fluid_explosion_resistance),

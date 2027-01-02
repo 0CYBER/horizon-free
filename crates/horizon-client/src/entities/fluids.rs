@@ -337,7 +337,7 @@ impl FluidInteractionWorld for EntityFluidWorld<'_> {
                     0.0023333333333333335
                 }
             }
-            _ => 0.0,
+            fluid => fluid.mod_flow_scale(),
         })
     }
 }

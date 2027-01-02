@@ -2036,7 +2036,7 @@ impl FluidInteractionWorld for Ticker<'_, '_, '_> {
         Ok(match fluid {
             FluidKind::Water | FluidKind::FlowingWater => 0.014,
             FluidKind::Lava | FluidKind::FlowingLava => 0.0023333333333333335,
-            _ => 0.0,
+            fluid => fluid.mod_flow_scale(),
         })
     }
 }

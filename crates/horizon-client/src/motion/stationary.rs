@@ -389,6 +389,7 @@ impl MotionWorld<'_, '_, '_> {
             || p.auto_spin_attack_ticks != 0
             || p.fluids.was_touching_water
             || p.is_in_lava()
+            || p.mod_fluid().is_some()
             || p.in_powder_snow
             || p.was_in_powder_snow
             || !p.ground.on_ground

@@ -1196,7 +1196,7 @@ pub(crate) fn with_resource_test_world(
 }
 /// Runs `f` over a fresh `World` (`build` places its blocks) on `resources`.
 #[cfg(test)]
-fn run_test_world(
+pub(super) fn run_test_world(
     resources: &TestResources,
     others: &[Seen],
     mob_griefing: bool,

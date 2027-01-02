@@ -123,7 +123,7 @@ pub(super) fn decide_mob_air(m: &mut Mob, w: &MobWorld) -> Option<MobAirDecision
     // LivingEntity.baseTick / MobEffectUtil: bubble columns and breathing
     // effects protect submerged mobs. Nautilus alone holds air rather
     // than refilling it; Water Breathing or Conduit Power still refill.
-    let submerged = m.fluids.eye_in_water
+    let submerged = (m.fluids.eye_in_water || m.fluids.eye_in_drowning)
         && w.block_name(
             m.position.x.floor_i32(),
             m.eye_y().floor_i32(),
@@ -202,7 +202,7 @@ pub(super) fn apply_mob_air(
     }
 }
 
-pub(super) fn extinguish_if_wet(
+pub(in crate::mobs) fn extinguish_if_wet(
     m: &mut Mob,
     w: &MobWorld,
     was_on_fire: bool,
@@ -211,7 +211,8 @@ pub(super) fn extinguish_if_wet(
     // Entity.applyEffectsFromBlocks snapshots burning before contact ignition.
     // Rain also clears newly ignited fire, but only a previously burning mob
     // plays the hiss and consumes its two pitch draws. This includes NoAI mobs.
-    if m.fire_ticks > 0 && (m.fluids.in_water || in_rain(m, w)) {
+    let put_out = m.fluids.in_water || m.fluids.modded.is_some_and(|f| f.rules.can_extinguish);
+    if m.fire_ticks > 0 && (put_out || in_rain(m, w)) {
         m.fire_ticks = 0;
         if was_on_fire {
             // Entity.playEntityOnFireExtinguishedSound: on the mob's own source.
@@ -284,7 +285,7 @@ pub(super) enum BaseTickProgress {
 }
 
 #[cfg(test)]
-pub(super) fn base_tick(
+pub(in crate::mobs) fn base_tick(
     m: &mut Mob,
     w: &MobWorld,
     level: &mut DamageLevel<'_>,
