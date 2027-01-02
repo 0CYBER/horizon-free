@@ -66,15 +66,15 @@ pub trait ProjectileWorld {
     ) -> (Option<(Vec3, [i32; 3], [i32; 3])>, bool) {
         (self.clip(from, to), false)
     }
-    /// [`Self::clip`] for a projectile that has fallen `fall_distance`, which
+    /// [`Self::clip_with_border_flag`] for a projectile that has fallen `fall_distance`, which
     /// powder snow stops after a fall over 2.5.
     fn clip_falling(
         &self,
         from: Vec3,
         to: Vec3,
         _fall_distance: f64,
-    ) -> Option<(Vec3, [i32; 3], [i32; 3])> {
-        self.clip(from, to)
+    ) -> (Option<(Vec3, [i32; 3], [i32; 3])>, bool) {
+        self.clip_with_border_flag(from, to)
     }
     /// `Entity.isInWater` as `updateFluidInteraction` sets it: some water
     /// block's surface reaches the bottom of the box (deflated by 0.001).
@@ -145,6 +145,7 @@ pub trait ProjectileWorld {
         _to: Vec3,
         _bounds: Aabb,
         _fall_distance: f64,
+        _reset_at: Option<BlockPos>,
     ) -> Vec<BlockPos> {
         Vec::new()
     }

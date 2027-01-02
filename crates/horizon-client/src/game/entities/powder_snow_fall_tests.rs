@@ -99,3 +99,63 @@ fn powder_snow_holds_up_what_fell_far() {
         }
     });
 }
+
+/// `WebBlock.entityInside` forgets the fall before the same move reaches the snow: a burning shot is
+/// inside it, melts it, and `Projectile.hitTargetOrDeflectSelf` finds no block to hit.
+#[test]
+#[ignore = "daily"]
+fn a_burning_shot_melts_the_snow_below_a_cobweb_and_flies_on() {
+    with_snow(|game| {
+        let web = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:cobweb")
+            .unwrap();
+        let snow = game.world.block(12, 64, 8);
+        let surface = TOP - 1.0 + f64::from(0.9_f32);
+        for burning in [true, false] {
+            let fire = if burning { 200 } else { 0 };
+            let mut arrow = Projectile::new(
+                ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                },
+                Vec3::new(12.5, TOP + 1.5, 8.5),
+                None,
+            );
+            let state = arrow.arrow.as_mut().unwrap();
+            (state.fall_distance, state.fire_ticks) = (3.0, fire);
+            let mut snowball = Projectile::new(ProjectileKind::Snowball, arrow.position, None);
+            (snowball.fall_distance, snowball.fire_ticks) = (3.0, fire);
+            for (name, mut shot) in [("arrow", arrow), ("snowball", snowball)] {
+                game.world.set(12, 64, 8, snow).unwrap();
+                game.world.set(12, 65, 8, web).unwrap();
+                shot.velocity = Vec3::new(0.0, -3.0, 0.0);
+                game.creatures.projectiles.retain(|_| false);
+                game.add_projectile(shot);
+                game.tick_projectiles().unwrap();
+                let melted = game.world.block(12, 64, 8) != snow;
+                assert_eq!(melted, burning, "{name}");
+                let flying = game
+                    .creatures
+                    .projectiles
+                    .iter()
+                    .any(|p| p.position.y == surface && p.velocity.y < 0.0);
+                assert_eq!(flying, burning, "{name}");
+            }
+
+            game.world.set(8, 65, 8, web).unwrap();
+            let mut trident = ThrownTrident::remote(3, Vec3::new(8.5, TOP + 1.5, 8.5), 0.0, 0.0);
+            trident.velocity = Vec3::new(0.0, -3.0, 0.0);
+            (trident.fall_distance, trident.fire_ticks) = (3.0, fire);
+            game.world.set(8, 64, 8, snow).unwrap();
+            game.tridents.retain(|_| false);
+            game.tridents.push(trident);
+            game.tick_tridents();
+            assert_eq!(game.world.block(8, 64, 8) != snow, burning, "trident");
+            assert_eq!(game.tridents[0].in_ground, !burning, "trident");
+        }
+    });
+}

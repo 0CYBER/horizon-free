@@ -319,11 +319,13 @@ fn cauldron_filled_shape(
 /// The powder snow and layered cauldrons that put out a burning entity whose box, `bounds` at `to`,
 /// came from `from`: each runs its `runBefore(EXTINGUISH)` first. Only those of the first step
 /// (`InsideBlockEffectApplier.StepBasedCollector`) that holds one: the fire is out after it.
+/// The block at `reset_at` forgets the fall, so the later ones read none.
 pub fn put_out_by<'a>(
     from: horizon_core::geometry::Vec3,
     to: horizon_core::geometry::Vec3,
     bounds: horizon_core::geometry::Aabb,
-    fall_distance: f64,
+    mut fall_distance: f64,
+    reset_at: Option<BlockPos>,
     block: impl Fn(BlockPos) -> Option<&'a horizon_world::chunk::BlockState>,
 ) -> Vec<BlockPos> {
     let eps = f64::from(1.0e-5_f32);
@@ -336,6 +338,11 @@ pub fn put_out_by<'a>(
             if step >= 16 || found_at.is_some_and(|at| at != step) {
                 return false;
             }
+            let fall_distance = if reset_at == Some(p) {
+                std::mem::take(&mut fall_distance)
+            } else {
+                fall_distance
+            };
             let Some(state) = block(p).filter(|state| puts_fire_out(&state.name)) else {
                 return true;
             };

@@ -312,6 +312,7 @@ impl Projectile {
     ) -> (bool, Hit) {
         self.fire_destroyed = false;
         self.put_out = Default::default();
+        self.hit_border = false;
         self.lava_destroyed = false;
         self.block_contact_fall_distances = None;
         // LlamaSpit and ShulkerBullet call Projectile.tick before moving;
@@ -570,7 +571,8 @@ impl Projectile {
             from.y + self.velocity.y,
             from.z + self.velocity.z,
         );
-        let block = w.clip_falling(from, to, self.fall_distance);
+        let (block, hit_border) = w.clip_falling(from, to, self.fall_distance);
+        self.hit_border = hit_border;
         let end = block.map_or(to, |b| b.0);
         // ProjectileUtil.getEntityHitResult: boxes inflated by `computeMargin` along the path.
         let margin = self.hit_margin();

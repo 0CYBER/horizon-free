@@ -960,4 +960,7 @@ impl horizon_client::arrows::OwnerLookup for Game<'_> {
     fn non_player_entity(&self, uuid: [i32; 4]) -> bool {
         self.non_player_owner(Some(uuid)).is_some()
     }
+    fn player_shot_may_interact(&self, shot: &Projectile, pos: BlockPos) -> bool {
+        self.player_shot_may_interact(shot.owner, shot.guest, shot.owner_uuid, pos) != Some(false)
+    }
 }

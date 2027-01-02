@@ -70,8 +70,8 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
         from: Vec3,
         to: Vec3,
         fall_distance: f64,
-    ) -> Option<(Vec3, [i32; 3], [i32; 3])> {
-        self.clip_to_border(from, to, fall_distance).0
+    ) -> (Option<(Vec3, [i32; 3], [i32; 3])>, bool) {
+        self.clip_to_border(from, to, fall_distance)
     }
     fn clip_with_border_flag(
         &self,
@@ -186,10 +186,16 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
                     movement,
                 ))
     }
-    fn put_out_by(&self, from: Vec3, to: Vec3, bounds: Aabb, fall_distance: f64) -> Vec<BlockPos> {
-        horizon_client::block_contact::put_out_by(from, to, bounds, fall_distance, |p| {
-            self.w.registry.state(self.w.world.block(p.x, p.y, p.z))
-        })
+    fn put_out_by(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        bounds: Aabb,
+        fall_distance: f64,
+        reset_at: Option<BlockPos>,
+    ) -> Vec<BlockPos> {
+        let block = |p: BlockPos| self.w.registry.state(self.w.world.block(p.x, p.y, p.z));
+        horizon_client::block_contact::put_out_by(from, to, bounds, fall_distance, reset_at, block)
     }
     fn honey(&self, p: [i32; 3]) -> bool {
         &*self.w.facts.get(self.w.world.block(p[0], p[1], p[2])).name == "minecraft:honey_block"

@@ -875,7 +875,8 @@ impl Game<'_> {
             targets: &[],
             border: Some(self.border.bounds()),
         })
-        .clip_falling(from, to, r.fall_distance);
+        .clip_falling(from, to, r.fall_distance)
+        .0;
         if let Some((at, ..)) = block {
             to = at;
         }

@@ -386,6 +386,8 @@ pub struct Projectile {
     /// What put the fire out this tick: the extinguish sound's pitch and the
     /// powder snow and cauldrons that did it, for the caller to act on.
     put_out: (Option<f32>, Vec<BlockPos>),
+    /// This tick's move stopped on the world border (`BlockHitResult.isWorldBorderHit`).
+    hit_border: bool,
     /// The destroying hurt was lava's (`Entity.lavaHurt` after `LAVA_IGNITE`),
     /// so the caller also plays its generic burn sound. Reset with
     /// [`Self::fire_destroyed`]'s tick.
@@ -713,6 +715,7 @@ impl Projectile {
             shoot_event: None,
             fire_destroyed: false,
             put_out: (None, Vec::new()),
+            hit_border: false,
             lava_destroyed: false,
             bonus: Default::default(),
             acceleration,

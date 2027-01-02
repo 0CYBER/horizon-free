@@ -77,6 +77,22 @@ impl Game<'_> {
         )
     }
 
+    /// Whether powder snow at `pos` melts when it puts out a shot with this owner, guest and owner UUID
+    /// (`PowderSnowBlock.entityInside`).
+    pub(super) fn shot_melts_snow(
+        &self,
+        (owner, guest, owner_uuid): (Option<Who>, Option<u32>, Option<[i32; 4]>),
+        pos: [i32; 3],
+    ) -> bool {
+        let at = BlockPos::new(pos[0], pos[1], pos[2]);
+        self.is_powder_snow(pos)
+            && self.can_entity_grief(None)
+            && self
+                .projectile_reaction((owner, guest, owner_uuid), at, BlockReaction::PutOut)
+                .is_some()
+            && self.player_shot_may_interact(owner, guest, owner_uuid, at) != Some(false)
+    }
+
     /// `TargetBlock.onProjectileHit`: a target block takes its power from
     /// where the projectile landed and resets after 20 ticks for an arrow, 8
     /// for any other projectile. A player's shot counts as a target hit;

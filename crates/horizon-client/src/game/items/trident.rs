@@ -766,6 +766,7 @@ impl Game<'_> {
                         t.velocity = v;
                         t.fall_distance = 0.0;
                     }
+                    t.fall_distance
                 });
             t.fire_ticks = ticks;
             // `Entity.updateFallDistanceAndCheckFallDamage`, after honey or other block effects.
@@ -1549,6 +1550,13 @@ impl Game<'_> {
                     } else {
                         clip
                     };
+                    // `hitTargetOrDeflectSelf` finds air where the trident's fire
+                    // melted the powder snow: no `onHit`, and it flies on from there.
+                    let melted = clip.filter(|(_, block, _)| {
+                        let state = self.world.block(block.x, block.y, block.z);
+                        self.res.facts().is_air(state)
+                    });
+                    let clip = clip.filter(|_| melted.is_none());
                     // ProjectileImpactEvent for the block hit: a canceled one
                     // doesn't stick the trident, which stays where it would
                     // have hit, still flying.
@@ -1627,6 +1635,8 @@ impl Game<'_> {
                         let sound = t.hit_ground_sound();
                         self.audio
                             .play(&sound, Some([stop.x, stop.y, stop.z]), 1.0, 1.0);
+                    } else if let Some((at, _, _)) = melted {
+                        t.position = at;
                     } else if border.is_none() {
                         // A MISS moves the whole segment.
                         t.position =
