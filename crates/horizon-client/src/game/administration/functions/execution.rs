@@ -148,7 +148,7 @@ impl Game<'_> {
         // the `inline(never)`s in `commands`), and only a release build shows it.
         const FUNCTION_CALL_STACK_BYTES: usize = 16 * 1024;
         const MAX_FUNCTION_DEPTH: usize =
-            horizon_guest_stack::GUEST_STACK_BYTES / FUNCTION_CALL_STACK_BYTES;
+            horizon_guest_stack::SERVER_STACK_BYTES / FUNCTION_CALL_STACK_BYTES;
         if self.exec.functions.len() >= MAX_FUNCTION_DEPTH {
             return Ok(Outcome::NoReturn);
         }

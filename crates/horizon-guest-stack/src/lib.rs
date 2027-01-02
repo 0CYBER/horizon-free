@@ -4,6 +4,11 @@
 mod constants;
 pub use constants::{GUEST_STACK_BYTES, HOST_HEADROOM};
 
+/// Stack budget for the single integrated/dedicated server thread and
+/// datapack `MAX_FUNCTION_DEPTH`, which still uses native Rust recursion
+/// (300-step countdowns and deeper vanilla datapacks require >2 MiB).
+pub const SERVER_STACK_BYTES: usize = 128 * 1024 * 1024;
+
 /// Spawn guarantees the reservation even on platforms without a stack-size query.
 pub fn builder() -> std::thread::Builder {
     std::thread::Builder::new().stack_size(GUEST_STACK_BYTES + HOST_HEADROOM)

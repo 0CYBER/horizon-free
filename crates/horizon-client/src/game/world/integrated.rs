@@ -54,9 +54,10 @@ pub(super) const NO_ANSWER: &str =
     "the integrated server stopped or did not answer within 10 s (the game log says which)";
 
 /// The server thread holds its `Game` by value and runs every tick on it.
-/// It reserves the same guest limit and host headroom as the main thread.
+/// It reserves the dedicated server stack limit and host headroom so native
+/// recursive datapack functions keep the full depth even on iOS.
 const SERVER_THREAD_STACK: usize =
-    horizon_guest_stack::GUEST_STACK_BYTES + horizon_guest_stack::HOST_HEADROOM;
+    horizon_guest_stack::SERVER_STACK_BYTES + horizon_guest_stack::HOST_HEADROOM;
 
 /// `horizon_threads::server_core::take`, told in the log: the server thread keeps one physical
 /// core while cooperating workers avoid it, until the hold drops as the thread ends.
