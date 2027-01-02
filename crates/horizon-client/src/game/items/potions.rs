@@ -39,7 +39,7 @@ use horizon_core::{
 };
 use mod_api::{EffectApplicable, EffectTickChange, EntityRef, LivingRef, PlayerFood};
 
-use self::cloud_tick::{admit, used};
+use self::cloud_tick::{admit, live_nbt, used};
 
 /// Per-cloud settings; natural lingering clouds keep their creation defaults.
 pub(super) struct CloudSettings {

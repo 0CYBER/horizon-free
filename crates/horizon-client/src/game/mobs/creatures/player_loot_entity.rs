@@ -1,4 +1,5 @@
 use super::{Game, to_loot};
+use crate::game::commands::Target;
 
 impl Game<'_> {
     /// The killing player as a loot entity: their worn and held items, read
@@ -9,6 +10,44 @@ impl Game<'_> {
         &mut self,
         guest: Option<u32>,
     ) -> horizon_world::loot::LootEntity {
+        let mut e = self.player_loot_entity(guest);
+        self.put_loot_nbt(&mut e, guest.map_or(Target::Player, Target::Guest));
+        e
+    }
+    /// [`LootEntity::nbt`] of `target` and of what it rides, while a loot
+    /// predicate or function may read it.
+    ///
+    /// [`LootEntity::nbt`]: horizon_world::loot::LootEntity::nbt
+    pub(in crate::game) fn put_loot_nbt(
+        &mut self,
+        e: &mut horizon_world::loot::LootEntity,
+        target: Target,
+    ) {
+        if !self.loot_reads_nbt() {
+            return;
+        }
+        e.nbt = self.entity_tag_to_compare(target);
+        if let Some(vehicle) = &mut e.vehicle {
+            let mount = match target {
+                Target::Mob(id) => self
+                    .mobs
+                    .iter()
+                    .find(|m| m.id == id)
+                    .and_then(|m| m.extra.mount),
+                _ => self.for_player(target, |g| g.riding).flatten(),
+            };
+            vehicle.nbt = mount
+                .and_then(|id| self.level_entity(id as i32))
+                .and_then(|vehicle| self.entity_tag_to_compare(vehicle));
+        }
+    }
+    /// Whether the server's loot data may read an entity's saved data.
+    pub(in crate::game) fn loot_reads_nbt(&self) -> bool {
+        self.server_loot
+            .get()
+            .is_some_and(|loot| loot.reads_entity_nbt())
+    }
+    fn player_loot_entity(&mut self, guest: Option<u32>) -> horizon_world::loot::LootEntity {
         // `FillPlayerHeadFunction`'s source is the acting player's profile
         // in its saved form, with the skin the player list gives them. The
         // name and uuid are resolved from one player record and handed to
@@ -37,13 +76,22 @@ impl Game<'_> {
                 ));
             }
             e.on_fire = g.player.as_ref().is_some_and(|p| p.fire_ticks > 0);
+            e.effects = (g.potions.effects.list.iter())
+                .map(|effect| horizon_world::loot::LootEffect {
+                    id: horizon_client::brewing::namespaced(effect.id).to_owned(),
+                    amplifier: effect.amplifier,
+                    duration: effect.duration,
+                    ambient: effect.ambient,
+                    visible: effect.visible,
+                })
+                .collect();
             e.position = g
                 .player
                 .as_ref()
                 .map(|p| [p.position.x, p.position.y, p.position.z]);
             e.vehicle = g.vehicle_loot_entity(g.riding).map(Box::new);
             // `Entity.get(CUSTOM_DATA)` of the player, as `custom_data_of` answers it (empty without one).
-            e.custom_data = g.custom_data_of(super::super::commands::Target::Player);
+            e.custom_data = g.custom_data_of(Target::Player);
             let slots = [
                 ("mainhand", g.stack_in(g.selected)),
                 ("offhand", g.stack_in(crate::game::shield::OFFHAND_SLOT)),

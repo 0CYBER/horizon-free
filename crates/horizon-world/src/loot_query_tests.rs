@@ -17,6 +17,7 @@ fn data(tables: Vec<(&str, Value)>) -> LootData {
         damage_types: Default::default(),
         smelting: vec![],
         global_loot_modifiers: Default::default(),
+        reads_entity_nbt: Default::default(),
     }
 }
 fn table(id: &str) -> Value {

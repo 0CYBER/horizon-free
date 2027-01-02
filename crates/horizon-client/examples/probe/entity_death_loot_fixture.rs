@@ -386,6 +386,7 @@ pub fn main() -> horizon_client::Result<()> {
                 raid_at: false,
                 custom_data: None,
                 scores: Default::default(),
+                nbt: None,
             };
             // Vanilla's entity tables all name a random sequence: no level random.
             let mut level = horizon_core::random::LevelRandom::for_level(LegacyRandom::new(0));

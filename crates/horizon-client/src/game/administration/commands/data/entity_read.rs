@@ -1,15 +1,64 @@
 // Entity NBT read helpers for `/data` and command target inspection.
+/// An entity's saved compound as `Entity.saveWithoutId` writes it.
+pub(in crate::game) fn without_id(mut saved: Tag) -> Tag {
+    if let Tag::Compound(c) = &mut saved {
+        c.remove(&"id".into());
+    }
+    saved
+}
+
 impl Game<'_> {
     // ---- entity data ---------------------------------------------------
 
     /// `NbtPredicate.getEntityTagToCompare` uses `Entity.saveWithoutId`.
     /// Omit the entity's type id but keep the ids in its passenger tree.
     pub(in crate::game) fn entity_tag_to_compare(&mut self, t: Target) -> Option<Tag> {
-        let mut tag = self.command_target_nbt(t)?;
-        if let Tag::Compound(c) = &mut tag {
-            c.remove(&"id".into());
+        self.command_target_nbt(t).map(without_id)
+    }
+    /// A cloud as saved, which may be out of the level's list while it ticks.
+    pub(in crate::game) fn cloud_compound(
+        &self,
+        c: &crate::game::dragon::Breath,
+        uuid: [i32; 4],
+    ) -> Tag {
+        let [x, y, z] = c.at;
+        let [yaw, pitch] = (self.persist.raw.get(&c.id))
+            .map_or([0.0; 2], horizon_client::entity_nbt::loaded_rotation);
+        // Read the live cloud, including its current radius and age;
+        // the raw compound alone does not contain generated clouds.
+        let mut tag = self.other_to_nbt(
+            &super::OtherEntity {
+                attachment_lifetime: Default::default(),
+                join: Default::default(),
+                id: c.id,
+                kind: "minecraft:area_effect_cloud".into(),
+                item_transformation: None,
+                interaction: None,
+                knot_check: None,
+                eye: None,
+                position: horizon_core::geometry::Vec3::new(x, y, z),
+                yaw,
+                pitch,
+            },
+            uuid,
+        );
+        // Entity.saveWithoutId's common fields, also for a cloud never saved.
+        crate::game::persist::write_static_entity_fields(&mut tag);
+        crate::game::potions::write_cloud_data_fields(&mut tag, c);
+        // A thrown potion's cloud has no raw compound to read these from.
+        if let (Tag::Compound(tag), Tag::Compound(mut saved)) = (
+            &mut tag,
+            crate::game::potions::potion_cloud_to_nbt(c, uuid, None),
+        ) {
+            for key in ["potion_contents", "Owner", "custom_particle"] {
+                if let Some(value) = saved.remove(&key.into())
+                    && !tag.contains_key(&key.into())
+                {
+                    tag.insert(key.into(), value);
+                }
+            }
         }
-        Some(tag)
+        tag
     }
     /// The entity as saved, including its type id. An entity
     /// in another level is read in the level that holds it.
@@ -342,35 +391,7 @@ impl Game<'_> {
             }
             Target::Cloud(id) => {
                 let uuid = self.uuid_for(id);
-                let c = self.breath_clouds.iter().find(|c| c.id == id)?;
-                let [x, y, z] = c.at;
-                let [yaw, pitch] = self
-                    .persist
-                    .raw
-                    .get(&id)
-                    .map_or([0.0; 2], horizon_client::entity_nbt::loaded_rotation);
-                // Read the live cloud, including its current radius and age;
-                // the raw compound alone does not contain generated clouds.
-                let mut tag = self.other_to_nbt(
-                    &super::OtherEntity {
-                        attachment_lifetime: Default::default(),
-                        join: Default::default(),
-                        id,
-                        kind: "minecraft:area_effect_cloud".into(),
-                        item_transformation: None,
-                        interaction: None,
-                        knot_check: None,
-                        eye: None,
-                        position: horizon_core::geometry::Vec3::new(x, y, z),
-                        yaw,
-                        pitch,
-                    },
-                    uuid,
-                );
-                // Entity.saveWithoutId's common fields, also for a cloud never saved.
-                crate::game::persist::write_static_entity_fields(&mut tag);
-                crate::game::potions::write_cloud_data_fields(&mut tag, c);
-                tag
+                self.cloud_compound(self.breath_clouds.iter().find(|c| c.id == id)?, uuid)
             }
             Target::Trident(id) => {
                 let uuid = self.uuid_for(id);

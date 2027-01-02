@@ -57,6 +57,7 @@ fn cloud(g: &mut Game<'_>, who: FightWho, effect: &'static str, owner: Option<Wh
         [AT.x, AT.y, AT.z + 1.0],
         &Text::literal("cloud"),
         (owner, None),
+        None,
     );
 }
 

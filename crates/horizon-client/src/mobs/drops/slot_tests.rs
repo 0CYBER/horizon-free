@@ -69,6 +69,7 @@ fn experience_and_equipment_follow_the_hurt_memory_not_the_player_entity() {
         raid_at: false,
         custom_data: None,
         scores: Default::default(),
+        nbt: None,
     };
     let zombie = |helmet: bool| {
         let mut m = mob("minecraft:zombie", Species::Zombie);

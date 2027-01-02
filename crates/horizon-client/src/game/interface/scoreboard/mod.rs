@@ -389,7 +389,7 @@ impl Game<'_> {
         })
     }
     /// The entity with the given scoreboard name.
-    fn target_of_holder(&self, name: &str) -> Option<Target> {
+    pub(in crate::game) fn target_of_holder(&self, name: &str) -> Option<Target> {
         // `PlayerList.getPlayerByName` (any case); a mod's nicknames are not scoreboard names.
         if self.player.is_some() && name.eq_ignore_ascii_case(self.acting_player_name()) {
             return Some(Target::Player);

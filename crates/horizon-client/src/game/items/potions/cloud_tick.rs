@@ -21,7 +21,11 @@ use horizon_client::join_seq::{JoinList, JoinSeq, ResidentList, RestoreOrder};
 use horizon_client::lan::playerdata::ints_uuid;
 use horizon_client::mobs::{Damage, Mob, Seen, Who, seen_grid::SeenGrid};
 use horizon_core::geometry::Aabb;
-use std::collections::{HashMap, HashSet};
+use horizon_core::nbt::Tag;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// One of a cloud's effects: (id, duration, amplifier).
 type Effect = (&'static str, i32, i32);
@@ -34,6 +38,8 @@ pub(in crate::game) type EntityTags = HashMap<String, HashSet<String>>;
 pub(in crate::game) struct CloudDoses {
     /// Each such cloud's join number and the box it doses, in join order.
     pub(super) due: Vec<(JoinSeq, Aabb)>,
+    /// The compounds of those a predicate may test, by join number.
+    pub(super) nbt: HashMap<JoinSeq, Tag>,
     /// The clouds, out of `Game` while the mobs tick (`held`).
     clouds: ResidentList<Breath>,
     held: bool,
@@ -89,6 +95,13 @@ fn takes(tags: &EntityTags, effects: &[Effect], m: &Mob) -> bool {
     effects
         .iter()
         .any(|(id, ..)| mob_can_be_affected(tags, &m.kind.id, id))
+}
+
+/// [`Attack::direct_nbt`] of a dose: the cloud's compound with what its earlier doses used up.
+pub(super) fn live_nbt(nbt: Option<&Tag>, c: &Breath) -> Option<Arc<Tag>> {
+    let mut nbt = nbt?.clone();
+    super::write_cloud_data_fields(&mut nbt, c);
+    Some(Arc::new(nbt))
 }
 
 fn inverted(tags: &EntityTags, m: &Mob) -> bool {
@@ -264,6 +277,7 @@ impl Game<'_> {
         let only_pass = matches!(filter, crate::game::creatures::MobTickFilter::Only(_));
         let CloudDoses {
             due,
+            nbt,
             clouds,
             added,
             removed,
@@ -314,7 +328,8 @@ impl Game<'_> {
                     let looks = (&p.hidden[..], &p.ambient[..], p.settings.duration_scale);
                     let (owner, guest, cloud_at) = (p.owner, p.guest, c.at);
                     let flip = inverted(tags, &mobs[j]);
-                    let attack = self.cloud_attack(owner, guest, mobs);
+                    let mut attack = self.cloud_attack(owner, guest, mobs);
+                    attack.direct_nbt = live_nbt(nbt.get(&join), c);
                     let causing = crate::game::entity::player_body_of!(self, attack.attacker);
                     let level = &mut level.reborrow().attacked_by(&attack).with_causing(causing);
                     for effect in &effects {
@@ -429,6 +444,7 @@ impl Game<'_> {
                             c.at,
                             &p.source,
                             (p.owner, p.guest),
+                            live_nbt(doses.nbt.get(&join), c),
                         );
                         // Every mob has ticked: a lethal dose dies now, as one in
                         // the loop does (`LivingEntity.die` runs at the blow).

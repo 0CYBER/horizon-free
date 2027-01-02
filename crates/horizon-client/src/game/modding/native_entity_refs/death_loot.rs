@@ -208,38 +208,45 @@ impl Game<'_> {
         read_own(self)
     }
 
+    /// The loot facts of the live entity `target`.
     pub(in crate::game) fn death_loot_entity(&mut self, target: Target) -> Option<LootEntity> {
-        match target {
-            Target::Mob(id) => self
-                .mobs
-                .iter()
-                .find(|m| m.id == id)
-                .map(|m| self.mob_loot_entity(m)),
-            Target::Player => Some(self.killer_loot_entity(None)),
-            Target::Guest(conn) => Some(self.killer_loot_entity(Some(conn))),
+        let mut e = match target {
+            Target::Player => return Some(self.killer_loot_entity(None)),
+            Target::Guest(conn) => return Some(self.killer_loot_entity(Some(conn))),
+            Target::Mob(id) => {
+                let m = self.mobs.iter().find(|m| m.id == id)?;
+                self.mob_loot_entity(m)
+            }
             Target::Stand(id) => {
                 let stand = self.armor_stands.iter().find(|s| s.id == id)?;
                 let mut e = LootEntity::new("minecraft:armor_stand");
                 e.on_fire = stand.fire_ticks > 0;
                 e.position = Some([stand.position.x, stand.position.y, stand.position.z]);
-                Some(e)
+                e.effects = drops::loot_effects(
+                    &stand.effects,
+                    &stand.ambient_effects,
+                    &stand.hidden_effects,
+                );
+                e
             }
             Target::Dragon(id) => {
                 let dragon = self.dragon.get(id)?;
                 let mut e = LootEntity::new("minecraft:ender_dragon");
                 e.position = Some([dragon.position.x, dragon.position.y, dragon.position.z]);
-                Some(e)
+                e
             }
             other => {
                 let kind = self.non_living_loot_kind(other)?;
-                Some(LootEntity {
+                LootEntity {
                     kind,
                     living: false,
                     position: self.target_position(other),
                     ..LootEntity::default()
-                })
+                }
             }
-        }
+        };
+        self.put_loot_nbt(&mut e, target);
+        Some(e)
     }
 
     fn non_living_loot_kind(&self, target: Target) -> Option<String> {

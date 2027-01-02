@@ -2522,11 +2522,11 @@ impl Game<'_> {
             }
             let at = self.mobs[i].position;
             let (id, kind) = (self.mobs[i].id, self.mobs[i].kind.id.clone());
-            let target = self.mob_loot_entity(&self.mobs[i]);
+            let target = self.death_loot_entity(super::commands::Target::Mob(id));
             let mut drops = self.sequence_loot_entity_interact(
                 "minecraft:brush/armadillo",
                 Some(&stack),
-                Some(&target),
+                target.as_ref(),
                 None,
             );
             // The interact-drop route the player brush takes, with the

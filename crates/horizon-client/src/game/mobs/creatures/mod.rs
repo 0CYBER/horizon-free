@@ -1041,12 +1041,12 @@ impl Game<'_> {
         let table = "minecraft:brush/armadillo";
         // `dropFromEntityInteractLootTable`: the armadillo is the target
         // entity and the brushing player the interacting entity.
-        let target = self.mob_loot_entity(&self.mobs[index]);
+        let target = self.death_loot_entity(super::commands::Target::Mob(id));
         let interacting = self.killer_loot_entity(None);
         let mut stacks = self.sequence_loot_entity_interact(
             table,
             tool.as_ref(),
-            Some(&target),
+            target.as_ref(),
             Some(&interacting),
         );
         let kind = super::native_hooks::mob_kind(&self.mobs[index]);

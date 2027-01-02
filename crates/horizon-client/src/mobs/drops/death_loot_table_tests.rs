@@ -15,6 +15,7 @@ fn test_death(loot: &LootData) -> Death<'_> {
         raid_at: false,
         custom_data: None,
         scores: Default::default(),
+        nbt: None,
     }
 }
 

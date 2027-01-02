@@ -8,7 +8,9 @@ use super::{Mob, Species, equine, gear, raider, render::DYE_NAMES};
 use crate::random_sequences::RandomSequences;
 use horizon_core::random::{LegacyRandom, LevelRandom, RandomSource};
 use horizon_world::{
-    loot::{EnchantedLevel, EntityLootParams, LootDamage, LootData, LootEntity, LootStack},
+    loot::{
+        EnchantedLevel, EntityLootParams, LootDamage, LootData, LootEffect, LootEntity, LootStack,
+    },
     registry::BlockStateId,
 };
 
@@ -63,6 +65,8 @@ pub struct Death<'a> {
     pub custom_data: Option<horizon_core::nbt::Tag>,
     /// The dying mob's score in each objective that has one.
     pub scores: std::collections::BTreeMap<String, i32>,
+    /// The dying mob's [`LootEntity::nbt`].
+    pub nbt: Option<horizon_core::nbt::Tag>,
 }
 
 /// What a death's loot rolls with: the world's random sequences, the level's
@@ -455,6 +459,23 @@ pub fn drop_preserved_equipment(m: &mut Mob) -> Vec<crate::items::ItemStack> {
     }
     dropped
 }
+/// The active effects a loot predicate reads of a mob or an armor stand.
+pub fn loot_effects(
+    effects: &[super::StoredEffect],
+    ambient: &[&'static str],
+    hidden: &[&'static str],
+) -> Vec<LootEffect> {
+    effects
+        .iter()
+        .map(|effect| LootEffect {
+            id: crate::brewing::namespaced(effect.id).to_owned(),
+            amplifier: effect.amplifier,
+            duration: effect.duration,
+            ambient: ambient.contains(&effect.id),
+            visible: !hidden.contains(&effect.id),
+        })
+        .collect()
+}
 /// The facts loot predicates read about a mob.
 pub fn loot_entity(m: &Mob, vehicle: Option<LootEntity>) -> LootEntity {
     use Species as S;
@@ -501,6 +522,11 @@ pub fn loot_entity(m: &Mob, vehicle: Option<LootEntity>) -> LootEntity {
     // `Entity.get(CUSTOM_NAME)` and `CopyNameFunction`'s entity source: the
     // mob's custom name as its saved component tag.
     e.custom_name = m.custom_name_tag();
+    e.effects = loot_effects(
+        &m.extra.effects,
+        &m.extra.ambient_effects,
+        &m.extra.hidden_effects,
+    );
     e.equipment = SLOTS
         .iter()
         .filter_map(|slot| {
@@ -575,6 +601,7 @@ pub fn roll_death(m: &mut Mob, d: &Death, rolls: &mut dyn DeathRolls) -> Rolled 
     }
     this.custom_data = d.custom_data.clone();
     this.scores = d.scores.clone();
+    this.nbt = d.nbt.clone();
     let mut skulls = false;
     // Creeper.killedEntity: a charged creeper's victim drops its head.
     if let Some(source) = d.damage.as_ref().and_then(|x| x.source.as_ref())

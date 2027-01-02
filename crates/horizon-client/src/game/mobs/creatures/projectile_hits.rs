@@ -844,9 +844,7 @@ impl Game<'_> {
     /// A projectile's hit, landed in the attack of its owner.
     pub(in crate::game) fn projectile_hit(&mut self, p: &Projectile, hit: Hit) -> Result<()> {
         let mut attack = self.projectile_attack(p);
-        if matches!(hit, Hit::Entity { .. }) {
-            attack.direct_nbt = self.projectile_attack_nbt(p);
-        }
+        attack.direct_nbt = self.projectile_attack_nbt(p);
         // A direct hit must not collect another attack's pending credit, even
         // on the same mob. Settle outside the attack, including on effect errors.
         let area = matches!(

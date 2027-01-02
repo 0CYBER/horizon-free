@@ -562,11 +562,7 @@ impl Game<'_> {
     pub(super) fn drop_gift_loot(&mut self, mob: u32, table: &'static str, at: [f64; 3]) -> bool {
         use horizon_world::loot::EntityLootParams;
         let loot = self.server_loot.get();
-        let this = self
-            .mobs
-            .iter()
-            .find(|m| m.id == mob)
-            .map(|m| self.mob_loot_entity(m));
+        let this = self.death_loot_entity(super::commands::Target::Mob(mob));
         let origin = this.as_ref().and_then(|this| this.position).unwrap_or(at);
         let place = self.loot_place_at(origin, None);
         let stacks = horizon_world::loot::with_native_loot_place(place, || match (loot, this) {

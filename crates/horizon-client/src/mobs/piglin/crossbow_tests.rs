@@ -80,6 +80,7 @@ fn admired_item_drops_when_killed_without_a_player() {
         raid_at: false,
         custom_data: None,
         scores: Default::default(),
+        nbt: None,
     };
     let mut apple = piglin();
     hold_in_offhand(

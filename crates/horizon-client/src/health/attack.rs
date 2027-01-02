@@ -239,7 +239,7 @@ pub fn mob_source(damage: &Damage, attack: &Attack) -> HurtSource<'static> {
 }
 
 /// `DamageSources`: these factories pass their single living entity as both cause and direct.
-fn direct_entity_source(damage_type: &str) -> bool {
+pub fn direct_entity_source(damage_type: &str) -> bool {
     matches!(
         damage_type,
         "minecraft:player_attack"

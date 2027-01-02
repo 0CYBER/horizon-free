@@ -191,8 +191,8 @@ impl Game<'_> {
                 .map(|m| (m.id, m.bounds(), m.position))
                 .collect()
         };
-        let mut harmed: Vec<(FightWho, f32, [f64; 3])> = Vec::new();
-        let mut harmed_mobs: Vec<(u32, i32, [f64; 3])> = Vec::new();
+        let mut harmed: Vec<(FightWho, f32, [f64; 3], u32)> = Vec::new();
+        let mut harmed_mobs: Vec<(u32, i32, [f64; 3], u32)> = Vec::new();
         let ticking = self.entity_ticking_area();
         let mut clouds = self.breath_clouds.lift();
         #[cfg(test)]
@@ -247,17 +247,24 @@ impl Game<'_> {
                 );
             for victim in breath_victims(c.age, &mut c.victims, inside) {
                 match victim {
-                    Victim::Player(who) => harmed.push((who, amount, c.at)),
-                    Victim::Mob(id) => harmed_mobs.push((id, i32::from(!c.from_dragon), c.at)),
+                    Victim::Player(who) => harmed.push((who, amount, c.at, c.id)),
+                    Victim::Mob(id) => {
+                        harmed_mobs.push((id, i32::from(!c.from_dragon), c.at, c.id));
+                    }
                 }
             }
             true
         });
         self.breath_clouds
             .restore(clouds, horizon_client::join_seq::RestoreOrder::SpawnsFirst);
-        for (who, amount, at) in harmed {
+        let nbt = |g: &mut Self, cloud| {
+            g.predicate_nbt(|g| g.command_target_nbt(super::commands::Target::Cloud(cloud)))
+                .map(std::sync::Arc::new)
+        };
+        for (who, amount, at, id) in harmed {
             let cloud = horizon_client::health::Attack {
                 position: Some(at),
+                direct_nbt: nbt(self, id),
                 ..Default::default()
             };
             self.as_fight_player(who, |g| {
@@ -266,8 +273,9 @@ impl Game<'_> {
                 });
             });
         }
-        for (id, amplifier, at) in harmed_mobs {
-            self.breath_affect_mob(id, amplifier, at);
+        for (id, amplifier, at, cloud) in harmed_mobs {
+            let nbt = nbt(self, cloud);
+            self.breath_affect_mob(id, amplifier, at, nbt);
         }
     }
 }

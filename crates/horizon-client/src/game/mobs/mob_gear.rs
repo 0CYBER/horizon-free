@@ -32,19 +32,20 @@ impl Game<'_> {
         let Some(loot) = self.server_loot.get() else {
             return;
         };
-        let Some(m) = self.mobs.iter().find(|m| m.id == id) else {
-            return;
-        };
         if !loot.has_table(&name) {
             return;
         }
+        let Some(this) = self.death_loot_entity(super::commands::Target::Mob(id)) else {
+            return;
+        };
+        let origin = this.position.unwrap_or_default();
         let params = EntityLootParams {
-            origin: Some([m.position.x, m.position.y, m.position.z]),
-            this: self.mob_loot_entity(m),
+            origin: this.position,
+            this,
             ..EntityLootParams::default()
         };
         let seed = self.level.seed;
-        let place = self.loot_place_at([m.position.x, m.position.y, m.position.z], None);
+        let place = self.loot_place_at(origin, None);
         let stacks = horizon_world::loot::with_native_loot_place(place, || {
             match loot.random_sequence(&name) {
                 Some(sequence) => {

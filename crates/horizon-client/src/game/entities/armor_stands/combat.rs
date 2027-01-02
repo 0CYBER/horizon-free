@@ -691,6 +691,15 @@ impl Game<'_> {
     fn armor_stand_death_drops(&mut self, stand: &ArmorStand, damage_type: &str, causing: u32) {
         let source = (!mod_api::__private::mods().is_empty())
             .then(|| super::creatures::death_hurt_source(damage_type, causing));
+        // The stand has left the level's list, so its compound is made from it.
+        let nbt = self.loot_reads_nbt().then(|| {
+            let uuid = self.uuid_for(stand.id);
+            let raw = self.persist.raw.get(&stand.id);
+            let mut nbt = horizon_client::entity_nbt::armor_stand_to_nbt(stand, uuid, raw);
+            self.save_portal_cooldown(stand.id, &mut nbt);
+            self.put_landed_projectile_passengers(&mut nbt, stand.id);
+            super::commands::without_id(nbt)
+        });
         let dying = super::creatures::DyingDrops {
             entity: stand.id,
             kind: "minecraft:armor_stand",
@@ -726,6 +735,12 @@ impl Game<'_> {
                             .as_ref()
                             .map(|n| horizon_client::scoreboard::component_tag(&n.component())),
                         custom_data: self.custom_data_of(super::commands::Target::Stand(stand.id)),
+                        effects: horizon_client::mobs::drops::loot_effects(
+                            &stand.effects,
+                            &stand.ambient_effects,
+                            &stand.hidden_effects,
+                        ),
+                        nbt: nbt.clone(),
                         ..horizon_world::loot::LootEntity::new("minecraft:armor_stand")
                     },
                     origin: Some([stand.position.x, stand.position.y, stand.position.z]),

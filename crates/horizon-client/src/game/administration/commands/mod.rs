@@ -11,6 +11,7 @@ pub(super) mod compute;
 mod data;
 mod difficulty;
 mod display_names;
+pub(in crate::game) use data::without_id;
 pub(super) use data::{place_summoned, strip_finalize_tree};
 mod effects;
 pub(super) mod execute;

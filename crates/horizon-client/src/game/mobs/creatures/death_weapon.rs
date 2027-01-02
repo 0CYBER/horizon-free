@@ -25,7 +25,7 @@ impl Game<'_> {
         attack
     }
     /// [`Attack::direct_nbt`] of the projectile `shot`: its compound while a
-    /// criterion may test `nbt`.
+    /// criterion or a loot table may test `nbt`.
     pub(in crate::game) fn projectile_attack_nbt(
         &mut self,
         shot: &Projectile,
@@ -229,6 +229,7 @@ impl Game<'_> {
         pos: [f64; 3],
         source: Option<(&'static str, u32)>,
     ) {
+        use crate::game::commands::{Target, without_id};
         use horizon_client::mobs::{Who, drops};
         use horizon_world::loot::{LootDamage, LootEntity};
         let accepted = m
@@ -244,14 +245,27 @@ impl Game<'_> {
             return;
         };
         let player = || killer.clone();
+        let mut direct_nbt = m.last_direct_nbt.as_deref().cloned().map(without_id);
+        // The entity that caused the blow, read before the roll borrows the game.
+        let attacker = m.last_damage.and_then(|(d, _)| d.attacker);
+        let mut causing_mob = match attacker {
+            Some(Who::Mob(id)) => {
+                let target = self.level_entity(id as i32).unwrap_or(Target::Mob(id));
+                self.death_loot_entity(target)
+            }
+            _ => None,
+        };
+        // A command's direct entity is still in the level: read it unless the cause stands for it.
+        let caused = attacker == Some(Who::Player) || causing_mob.is_some();
+        let mut live_direct = (m.last_direct_holder.as_deref())
+            .filter(|(_, same)| !same || !caused)
+            .and_then(|(name, _)| self.target_of_holder(name))
+            .and_then(|direct| self.death_loot_entity(direct));
         let damage = m.last_damage.map(|(d, _)| {
             let source = match d.attacker {
                 Some(Who::Player) => Some(player()),
-                Some(Who::Mob(id)) => self
-                    .mobs
-                    .iter()
-                    .find(|o| o.id == id)
-                    .map(|o| self.mob_loot_entity(o))
+                Some(Who::Mob(id)) => causing_mob
+                    .take()
                     // A charged creeper's blast kills after the creeper left the list.
                     .or_else(|| {
                         self.combat
@@ -264,17 +278,23 @@ impl Game<'_> {
                     }),
                 None => None,
             };
-            let (direct, is_direct) = match &m.last_direct {
+            let (mut direct, is_direct) = match &m.last_direct {
                 // A command or mod's explicit direct entity, which the damage type cannot name.
                 // Equal entity types do not imply equal score holders.
                 Some(Some(kind)) => {
                     let holder = m.last_direct_holder.as_deref();
                     let same = holder.map(|(_, same)| *same);
-                    let mut direct = source
-                        .as_ref()
-                        .filter(|s| same != Some(false) && s.kind == *kind)
-                        .cloned()
-                        .unwrap_or_else(|| LootEntity::new(kind));
+                    let mut direct = live_direct
+                        .take()
+                        .or_else(|| {
+                            source
+                                .clone()
+                                .filter(|s| same != Some(false) && s.kind == *kind)
+                        })
+                        .unwrap_or_else(|| LootEntity {
+                            kind: kind.clone(),
+                            ..LootEntity::default()
+                        });
                     direct.scores = holder
                         .map(|(name, _)| self.holder_scores(name))
                         .unwrap_or_default();
@@ -289,9 +309,26 @@ impl Game<'_> {
                         }),
                         Some(false),
                     ),
-                    None => (source.clone(), Some(true)),
+                    None => {
+                        let mut direct = source.clone();
+                        let damage_type = source_damage_type(d);
+                        // A blast, a snowball or a spit is not its sender. A guardian's beam is.
+                        if let Some(direct) = &mut direct
+                            && !horizon_client::health::direct_entity_source(damage_type)
+                            && damage_type != "minecraft:magic"
+                        {
+                            direct.effects.clear();
+                            direct.nbt = None;
+                            direct.living &=
+                                !horizon_client::health::names_its_projectile(damage_type);
+                        }
+                        (direct, Some(true))
+                    }
                 },
             };
+            if let Some((direct, nbt)) = direct.as_mut().zip(direct_nbt.take()) {
+                direct.nbt = Some(nbt);
+            }
             LootDamage {
                 kind: source_damage_type(d).into(),
                 source,
@@ -300,6 +337,11 @@ impl Game<'_> {
             }
         });
         let vehicle = self.vehicle_loot_entity(m.extra.mount);
+        let mut this = LootEntity {
+            vehicle: vehicle.map(Box::new),
+            ..LootEntity::default()
+        };
+        self.put_loot_nbt(&mut this, Target::Mob(m.id));
         let kind = crate::game::native_hooks::mob_kind(m);
         let death = drops::Death {
             loot: &loot,
@@ -307,7 +349,8 @@ impl Game<'_> {
             player: player_uuid.is_some().then(player),
             player_killed,
             luck: 0.0,
-            vehicle,
+            vehicle: this.vehicle.map(|vehicle| *vehicle),
+            nbt: this.nbt,
             mob_drops: self
                 .ui
                 .rules

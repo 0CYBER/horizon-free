@@ -255,7 +255,13 @@ impl Game<'_> {
     /// The dragon's breath (`AreaEffectCloud` with instant damage at
     /// `amplifier`) on a mob: what a cloud puts on it, `indirectMagic(cloud,
     /// dragon)` with no owner to credit (the dragon is not a mob here).
-    pub(super) fn breath_affect_mob(&mut self, mob: u32, amplifier: i32, at: [f64; 3]) {
+    pub(super) fn breath_affect_mob(
+        &mut self,
+        mob: u32,
+        amplifier: i32,
+        at: [f64; 3],
+        nbt: Option<std::sync::Arc<Tag>>,
+    ) {
         let source = Text::translate("entity.minecraft.area_effect_cloud", &[]);
         let effect = [("instant_damage", 1, amplifier)];
         // DragonFireball.onHit and the flame phase: `setPotionDurationScale(0.25)`.
@@ -266,6 +272,7 @@ impl Game<'_> {
             at,
             &source,
             (None, None),
+            nbt,
         );
     }
 }
@@ -363,6 +370,7 @@ impl Game<'_> {
     pub(in crate::game) fn tick_potion_clouds(&mut self) {
         // What a tick that stopped before its mobs left is not dosed late.
         self.potions.cloud_doses.due.clear();
+        self.potions.cloud_doses.nbt.clear();
         if self.breath_clouds.iter().all(|c| c.potion.is_none()) {
             return;
         }
@@ -483,18 +491,33 @@ impl Game<'_> {
                 inside.push((Victim::Player(p.who), p.position.x, p.position.z));
             }
         }
-        if first_mob.is_some_and(|first| first < c.join)
-            && !self.cloud_dose_needs_mods(&potion.effects)
-        {
+        let waits = first_mob.is_some_and(|first| first < c.join)
+            && !self.cloud_dose_needs_mods(&potion.effects);
+        let hurts =
+            (effects.iter()).any(|(id, ..)| matches!(*id, "instant_damage" | "instant_health"));
+        let mut nbt = None;
+        if hurts {
+            nbt = self.predicate_nbt(|g| {
+                let uuid = g.uuid_for(c.id);
+                let mut nbt = g.cloud_compound(c, uuid);
+                g.put_mob_passengers(&mut nbt, c.id);
+                Some(nbt)
+            });
+        }
+        if waits {
             // A mob joined before this cloud: its mob doses wait for their place in the
             // mob loop. The players' are given here, as `ServerPlayer.doTick` runs
             // before the level's entities.
             self.potions.cloud_doses.due.push((c.join, area));
+            self.potions
+                .cloud_doses
+                .nbt
+                .extend(nbt.clone().map(|nbt| (c.join, nbt)));
         } else {
             // Only mobs that at least one of the cloud's effects can affect are
             // taken (`cloud_mob_candidates`), so the others neither become
             // victims nor use up its radius.
-            for (mob, x, z) in self.cloud_mob_candidates(&potion.effects, area) {
+            for (mob, x, z) in self.cloud_mob_candidates(&effects, area) {
                 inside.push((Victim::Mob(mob), x, z));
             }
         }
@@ -513,6 +536,7 @@ impl Game<'_> {
                 c.at,
                 &p.source,
                 (p.owner, p.guest),
+                live_nbt(nbt.as_ref(), c),
             );
             if !used(c) {
                 return false;
@@ -591,12 +615,14 @@ impl Game<'_> {
         at: [f64; 3],
         source: &Text,
         (owner, guest): (Option<Who>, Option<u32>),
+        nbt: Option<std::sync::Arc<Tag>>,
     ) {
         // `indirectMagic(cloud, owner)` names its owner in the death message,
         // else the cloud.
         let mut cloud_owner = self.potion_owner(owner, guest);
         cloud_owner.name.get_or_insert_with(|| source.clone());
-        let attack = self.attack_of(cloud_owner.entity);
+        let mut attack = self.attack_of(cloud_owner.entity);
+        attack.direct_nbt = nbt;
         // MobEffectInstance.withScaledDuration: floor(duration * scale), at least 1; an infinite
         // effect stays infinite.
         let scaled = |duration| horizon_client::effects::scaled_duration(duration, duration_scale);

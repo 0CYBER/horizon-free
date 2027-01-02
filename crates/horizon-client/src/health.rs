@@ -33,7 +33,7 @@ mod hit_attempt;
 mod hit_writes;
 mod living_body;
 pub use accepted_hit::AcceptedHit;
-pub use attack::{damage_type, melee, mob_source, source_damage_type};
+pub use attack::{damage_type, direct_entity_source, melee, mob_source, source_damage_type};
 pub use hit_writes::HitWrite;
 use hit_writes::HitWriteQueue;
 pub use living_body::{LiveEntityView, LivingBody, PlayerBody, PlayerHitExtra, SimpleBody};
@@ -804,7 +804,7 @@ pub struct Attack {
     /// records it then).
     pub held: Held,
     /// The projectile's saved compound (`Entity.saveWithoutId`), only while an advancement
-    /// criterion may test `nbt`: a kill credited later reads its `killing_blow` from it.
+    /// criterion or a loot table may test `nbt`: a kill credited later reads its `killing_blow` from it.
     pub direct_nbt: Option<std::sync::Arc<horizon_core::nbt::Tag>>,
 }
 /// The attack of a hit nobody started: environment damage, falls, a level built outside a hit.

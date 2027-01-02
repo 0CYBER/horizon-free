@@ -73,6 +73,7 @@ fn only_a_mobs_harming_potion_scales_with_the_difficulty() {
                             AT.components(),
                             &Text::literal("cloud"),
                             (Some(owner), None),
+                            None,
                         );
                     });
                     assert_eq!(cloud, clouded, "cloud of {case}");

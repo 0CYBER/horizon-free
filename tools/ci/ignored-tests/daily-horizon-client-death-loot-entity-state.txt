@@ -1,0 +1,2 @@
+horizon-client game::stand_break_loot_tests::a_death_table_reads_the_dying_entitys_effects_and_nbt lib daily resources
+horizon-client game::player_kill_credit_tests::a_dying_players_loot_table_reads_the_cloud_that_killed_them lib daily resources

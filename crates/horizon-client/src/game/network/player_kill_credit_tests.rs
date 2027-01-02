@@ -235,6 +235,7 @@ fn a_guests_harming_cloud_credits_the_kill() {
             [22.5, 100.0, 9.5],
             &Text::literal("cloud"),
             (Some(Who::Player), Some(KILLER_CONN)),
+            None,
         );
         game.lan.as_ref().unwrap().hub.guests[0].health
     };
@@ -463,5 +464,29 @@ fn a_dying_players_loot_table_sees_what_hit_them() {
         let expected = item.map(|item| format!("minecraft:{item}"));
         assert_eq!(drops, expected.as_deref().as_slice(), "{blow}");
         game.run_command("kill @e[type=item]");
+    }
+}
+
+/// A harming cloud is the direct attacker of the player it kills, with its saved data.
+#[test]
+#[ignore = "daily"]
+fn a_dying_players_loot_table_reads_the_cloud_that_killed_them() {
+    const POOL: &str = r#"{"rolls":1,"condition":{"type":"minecraft:entity_properties",
+        "entity":"direct_attacker","predicate":{"minecraft:entity_type":"minecraft:area_effect_cloud",
+            "minecraft:nbt":"{Tags:[\"deadly\"]}"}},
+        "entries":[{"type":"minecraft:item","name":"minecraft:emerald"}]}"#;
+    for (tag, expected) in [("deadly", &["minecraft:emerald"][..]), ("other", &[])] {
+        let mut resources = None;
+        let mut game = game(&mut resources);
+        player_table(&mut game, POOL);
+        assert!(game.run_command(&format!(
+            "summon area_effect_cloud 22.5 100 9.5 {{Tags:[\"{tag}\"],Age:4,WaitTime:0,Radius:3f,\
+             Duration:100,potion_contents:{{custom_effects:[{{id:\"instant_damage\",amplifier:5b}}]}}}}"
+        )));
+        game.tick_potion_clouds();
+        assert_eq!(game.lan.as_ref().unwrap().hub.guests[0].health, 0.0);
+        game.guest_die(0, CONN);
+        let drops: Vec<_> = game.dropped.iter().map(|d| &*d.stack.item).collect();
+        assert_eq!(drops, expected, "{tag}");
     }
 }

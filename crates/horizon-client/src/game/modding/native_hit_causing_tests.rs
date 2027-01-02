@@ -159,6 +159,7 @@ fn cloud(game: &mut Game<'_>, owner: Option<u32>, victim: Victim) {
         AT,
         &Text::literal("cloud"),
         (Some(Who::Player), owner),
+        None,
     );
 }
 

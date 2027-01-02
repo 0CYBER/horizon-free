@@ -584,15 +584,27 @@ def main():
         advancements.update(contact_advancements())
 
     try:
-        from .command_exec_groups import arrow_effect_on_kill, enchantment_short_names, loot_command_context
+        from .command_exec_groups import (
+            arrow_effect_on_kill,
+            death_loot_entity_state,
+            enchantment_short_names,
+            loot_command_context,
+        )
         from .command_exec_groups.crossbow_effects import ENCHANTMENT, GROUP
     except ImportError:
-        from command_exec_groups import arrow_effect_on_kill, enchantment_short_names, loot_command_context
+        from command_exec_groups import (
+            arrow_effect_on_kill,
+            death_loot_entity_state,
+            enchantment_short_names,
+            loot_command_context,
+        )
         from command_exec_groups.crossbow_effects import ENCHANTMENT, GROUP
     loot_context_group = any(name == loot_command_context.GROUP for name, _ in groups)
     if loot_context_group:
         predicates.update(loot_command_context.PREDICATES)
         loot_tables.update(loot_command_context.LOOT_TABLES)
+    if any(name == death_loot_entity_state.GROUP for name, _ in groups):
+        loot_tables.update(death_loot_entity_state.LOOT_TABLES)
     if any(name == arrow_effect_on_kill.GROUP for name, _ in groups):
         advancements.update(arrow_effect_on_kill.ADVANCEMENTS)
 

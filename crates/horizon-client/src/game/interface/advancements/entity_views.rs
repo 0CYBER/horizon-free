@@ -662,7 +662,7 @@ impl Game<'_> {
         }
     }
     /// `nbt`'s compound for an entity predicate, made only while a criterion
-    /// may test `nbt`.
+    /// or a loot table may test `nbt`.
     pub(in crate::game) fn predicate_nbt(
         &mut self,
         nbt: impl FnOnce(&mut Self) -> Option<horizon_core::nbt::Tag>,
@@ -670,7 +670,7 @@ impl Game<'_> {
         // The tree decides whether any criterion tests `nbt`: load it first,
         // or the first hit after joining finds it empty and skips the compound.
         self.load_advancements();
-        if self.adv.tree.tests_nbt() {
+        if self.adv.tree.tests_nbt() || self.loot_reads_nbt() {
             nbt(self)
         } else {
             None

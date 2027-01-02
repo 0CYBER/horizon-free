@@ -478,6 +478,28 @@ impl LootData {
                 }
             }),
             "minecraft:vehicle" => self.entity_matches_at(v, e.vehicle.as_deref(), place),
+            // `MobEffectsPredicate.matches`: a living entity with every listed
+            // effect, each within its bounds.
+            "minecraft:effects" => {
+                e.living
+                    && v.as_object().into_iter().flatten().all(|(id, want)| {
+                        let flag = |key: &str, have: bool| {
+                            want[key].as_bool().is_none_or(|wanted| wanted == have)
+                        };
+                        e.effects.iter().any(|effect| {
+                            same_id(id, &effect.id)
+                                && int_bounds(&want["amplifier"], effect.amplifier)
+                                && int_bounds(&want["duration"], effect.duration)
+                                && flag("ambient", effect.ambient)
+                                && flag("visible", effect.visible)
+                        })
+                    })
+            }
+            // `NbtPredicate.matches`: a subset of the entity's saved data.
+            "minecraft:nbt" => match &e.nbt {
+                Some(Tag::Compound(saved)) => custom_data_matches(v, Some(saved)),
+                _ => false,
+            },
             _ => false,
         })
     }
