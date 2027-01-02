@@ -17,7 +17,6 @@ use mod_api::{
     BlockEntityDrawContext, BlockEntityPart, BlockKey, BlockPart, ClientHost, Flow, Hooks,
     Registrar, RegistrationContext, RenderBlockEntityPostEvent, RenderBlockEntityPreEvent,
 };
-use std::sync::Arc;
 
 const CAMERA: DVec3 = DVec3::new(0.5, 64.0, -2.0);
 const HIDE: [i32; 3] = [1, 64, 1];
@@ -102,9 +101,9 @@ fn with_draws(name: &str, test: impl FnOnce(&mut Game<'_>)) {
         let (client, _server) = horizon_protocol::connection::Pipe::pair();
         game.connect_local(client, "DrawTest").unwrap();
         game.remote.as_mut().unwrap().logged_in = true;
-        game.world
-            .chunks
-            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        // Lit, as a received chunk is: an unlit one draws no block entities.
+        game.streaming
+            .insert_remote(&mut game.world, Chunk::empty(0, 0));
         test(game);
     });
 }
