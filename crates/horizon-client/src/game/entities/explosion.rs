@@ -6,6 +6,7 @@ use super::{
     Game,
     entity::{Blast, Entity, EntityHandle, finite_velocity_add, with_entity, with_entity_mut},
     explosion_settings::SourceCalculator,
+    lan_particles::ExplosionPush,
 };
 use horizon_client::health::DamageLevel;
 use horizon_client::{

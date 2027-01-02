@@ -86,8 +86,8 @@ import net.minecraft.world.phys.Vec3;
  * player's name or an entity type's path, the last one added), {@code use
  * NAME} (ServerboundUseItemPacket, main hand) and {@code end}. Each player
  * records the ClientboundSetEntityMotionPacket it receives and, in 26.4, the
- * ClientboundAddEntityMotionPacket impulse an explosion pushes it with, its
- * own sprint flag as the server
+ * ClientboundAddEntityMotionPacket impulse an explosion pushes it or the
+ * vehicle it drives with, its own sprint flag as the server
  * sets it, teleports, and the system chat (command feedback). {@code sneak NAME on|off}
  * sends ServerboundPlayerInputPacket with the shift key held or not; {@code fly NAME on|off} sends
  * ServerboundPlayerAbilitiesPacket.
@@ -409,6 +409,11 @@ public final class KnockbackClient {
                                 pushes++;
                                 replyLock.notifyAll();
                             }
+                        } else {
+                            // The vehicle this player drives (getControllingPassengerOrSelf).
+                            Vec3 v = a.impulse();
+                            record(String.format(java.util.Locale.ROOT, "explode push %s %.5f %.5f %.5f",
+                                seen.getOrDefault(a.id(), "id" + a.id()), v.x, v.y, v.z));
                         }
                     } else if (p instanceof ClientboundSetEntityMotionPacket m) {
                         Vec3 v = m.movement();

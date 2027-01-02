@@ -553,7 +553,8 @@ impl Game<'_> {
         }
         // Up before the push: getting up stops the player where they stand.
         self.wake_hurt_sleeper();
-        if !spectator {
+        // `Player.isPushedByExplosions`: a passenger isn't, its vehicle is.
+        if !spectator && self.riding.is_none() {
             let mut push = [dir[0] * power, dir[1] * power, dir[2] * power];
             self.native_explosion_knockback(self.dim.id(), center, blocks, None, &mut push);
             if let Some(p) = self.player.as_mut() {
@@ -630,8 +631,8 @@ impl Game<'_> {
         })
     }
     /// `ServerExplosion.hurtEntities` (player, mobs, items, primed TNT, minecarts);
-    /// the player takes `damage_type`. Returns the players whose clients add a
-    /// push from the explosion packet, and how much (`explosion_hurt_player`).
+    /// the player takes `damage_type`. Returns the pushes the players' clients add
+    /// themselves: their own (`explosion_hurt_player`) and the vehicle's they drive.
     fn explosion_hurt_entities(
         &mut self,
         center: [f64; 3],
@@ -640,7 +641,7 @@ impl Game<'_> {
         interaction: BlockInteraction,
         blocks: &[[i32; 3]],
         entity: Option<(u32, &'static str)>,
-    ) -> Vec<(u32, [f64; 3])> {
+    ) -> Vec<ExplosionPush> {
         if radius < 1.0e-5 {
             return Vec::new();
         }
@@ -726,7 +727,13 @@ impl Game<'_> {
                 blast_source.as_ref(),
             )
         };
-        let mut pushed: Vec<_> = self.lan_acting.zip(own).into_iter().collect();
+        let pushes_player = |(conn, push)| ExplosionPush {
+            conn,
+            vehicle: None,
+            push,
+        };
+        let own = self.lan_acting.zip(own).map(pushes_player);
+        let mut pushed: Vec<_> = own.into_iter().collect();
         if let Some(host) = self.lan.as_ref() {
             let combat = &self.combat;
             let guests: Vec<u32> = host
@@ -752,7 +759,7 @@ impl Game<'_> {
                     })
                 });
                 if let Some(Some(push)) = push {
-                    pushed.push((conn, push));
+                    pushed.push(pushes_player((conn, push)));
                 }
             }
         }
@@ -844,6 +851,7 @@ impl Game<'_> {
         // crystals, the dragon, hooks) answer no handle here: the player walk
         // and their own passes read the list for them.
         let mut listed_at = 0;
+        let driven = self.vehicles_clients_move();
         let reach = squared_reach(diameter);
         loop {
             let next = if let Some(list) = self.combat.blast_hit_list.as_ref() {
@@ -1074,7 +1082,15 @@ impl Game<'_> {
                 let Some(handle) = self.refresh_entity_handle(entity, handle) else {
                     continue;
                 };
+                let driver = driven.iter().find(|&&(vehicle, _)| vehicle == entity);
                 match handle {
+                    // `getControllingPassengerOrSelf` is a `ServerPlayer`: its client moves the
+                    // vehicle (`canSimulateMovement` is false here) and adds the push.
+                    _ if let Some(&(_, conn)) = driver => pushed.push(ExplosionPush {
+                        conn,
+                        vehicle: Some(entity),
+                        push: velocity,
+                    }),
                     EntityHandle::Cart(i) => {
                         self.carts.update(i, |cart| cart.push_from_explosion(push))
                     }

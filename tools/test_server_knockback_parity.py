@@ -16,6 +16,9 @@ players made of vanilla's protocol code, joins them both and runs one script on 
   Alice's motion packets and her sprint flag as the server sets it are compared exactly;
 - Bob, in creative, hits an end crystal (his own push, and Alice's, in survival nine blocks away: she is hurt and
   pushed by a blast Bob set off, or only hurt in Blast Protection armour);
+- TNT goes off and a wind charge bursts beside a boat and a saddled horse Bob drives: his client is sent the vehicle's push
+  (ServerExplosion.hurtEntities, `getControllingPassengerOrSelf`) and none of his own, as a passenger isn't pushed
+  (`Entity.isPushedByExplosions`);
 - a zombie hits Bob, twice: the knockback reaches Bob's client once his server-side copy has
   travelled a tick (the mob's hit, then ServerPlayer's travel, then ServerEntity.sendChanges). It is night, so
   that no zombie burns (a burning mob is in its hurt cooldown);
@@ -252,6 +255,26 @@ def blast_case(blast, row, bystander=None):
                     f'cmd Alice tp Bob {V[0]} {V[1]} {V[2]} 90 0', *stand('Bob', V, 90)]
 
 
+HORSE = ',NoAI:1b,Tame:1b,equipment:{saddle:{id:"minecraft:saddle"}}'
+
+
+def driven_case(vehicle, nbt, row, blast='tnt'):
+    """TNT about to go off two blocks east of a vehicle Bob drives, in creative, or a wind charge bursting on the floor
+    a block and a half east: every push his client is sent.
+    Invulnerable, as the blast would break a boat this near; the horse has no AI, so it stands still until he rides it."""
+    at, z = (V[0], V[1], V[2] + row), V[2] + row
+    ridden = f'@e[type=minecraft:{vehicle},limit=1]'
+    summon = {'tnt': f'minecraft:tnt {at[0] + 2} {at[1]} {z} {{fuse:20s}}',
+              'wind': f'minecraft:wind_charge {at[0] + 1.5} {at[1] + 0.5} {z} {{Motion:[0.0d,-1.0d,0.0d]}}'}[blast]
+    return ['cmd Alice kill @e[type=!player]', 'cmd Bob gamemode creative',
+            f'cmd Alice tp Bob {at[0]} {at[1]} {at[2]} -90 0', *stand('Bob', at, -90), 'ticks 20',
+            f'cmd Alice summon minecraft:{vehicle} {at[0]} {at[1]} {z} {{Invulnerable:1b{nbt}}}', 'ticks 5',
+            f'cmd Bob ride @s mount {ridden}', 'ticks 10',
+            f'cmd Alice summon {summon}', 'ticks 30',
+            'cmd Bob ride @s dismount', 'cmd Bob gamemode survival', 'cmd Alice kill @e[type=!player]',
+            f'cmd Alice tp Bob {V[0]} {V[1]} {V[2]} 90 0', *stand('Bob', V, 90)]
+
+
 CASES = {
     'cow-plain': mob_case('cow'),
     'cow-sprint': mob_case('cow', sprint=True),
@@ -284,6 +307,10 @@ CASES = {
     'crystal-bystander': blast_case('crystal', 48, bystander='armoured'),
     'crystal-bystander-bare': blast_case('crystal', 64, bystander='bare'),
     'tnt-creative': blast_case('tnt', 32),
+    'tnt-drives-boat': driven_case('oak_boat', '', 80),
+    'tnt-drives-horse': driven_case('horse', HORSE, 96),
+    'wind-drives-boat': driven_case('oak_boat', '', 112, blast='wind'),
+    'wind-drives-horse': driven_case('horse', HORSE, 128, blast='wind'),
     'pvp-takeoff': pvp_takeoff_case(),
 }
 SETUP = ['cmd Alice gamerule spawn_mobs false', 'cmd Alice gamerule spawn_monsters false',
@@ -623,6 +650,10 @@ def main():
     pushed = [line for line in vanilla.get('crystal-bystander-bare', []) if line.startswith('Alice motion self ')]
     if not any(max(abs(float(line.split()[axis])) for axis in (3, 5)) > 0.1 for line in pushed):
         raise AssertionError(f'crystal-bystander-bare: the blast did not push Alice sideways in vanilla: {pushed}')
+    for case, vehicle in ((f'{blast}-drives-{name}', vehicle) for blast in ('tnt', 'wind')
+                          for name, vehicle in (('boat', 'oak_boat'), ('horse', 'horse'))):
+        if not any(line.startswith(f'Bob explode push {vehicle} ') for line in vanilla.get(case, [])):
+            raise AssertionError(f'{case}: vanilla did not send Bob the push: {vanilla.get(case)}')
     horizon = compared(rust)
     differ, fixed = [], []
     for case in CASES:

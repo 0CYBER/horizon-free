@@ -735,6 +735,25 @@ mod tests {
         assert_eq!(lerp_yaw_step(5.0, 90.0, 0), 5.0);
     }
 
+    /// `ClientPacketListener.handleAddEntityMotion`: the impulse joins the boat's own motion.
+    #[test]
+    #[ignore = "daily"]
+    fn an_impulse_joins_the_motion_of_a_boat() {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            let at = Vec3::new(4.5, 64.0, 4.5);
+            let mut boat = super::super::boats::Boat::new(7, "oak".into(), at, 0.0);
+            boat.velocity = Vec3::new(0.25, 0.0, 0.0);
+            game.boats.push(boat);
+            let push = horizon_protocol::packets::play::AddEntityMotion {
+                id: 7,
+                impulse: [0.5, 1.0, -0.5],
+            };
+            game.handle_packet(horizon_protocol::packets::play::Clientbound::AddEntityMotion(push))
+                .unwrap();
+            assert_eq!(game.boats[0].velocity, Vec3::new(0.75, 1.0, -0.5));
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn a_new_level_reusing_an_id_does_not_start_it_out_far() {

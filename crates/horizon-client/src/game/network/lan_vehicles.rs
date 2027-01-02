@@ -297,6 +297,41 @@ impl Game<'_> {
         super::remote_vehicles::client_moves(m, true, steer)
     }
 
+    /// The boats and mounts a server player's client moves (`Entity.getControllingPassenger` is a
+    /// `ServerPlayer`), each with that player's connection.
+    pub(super) fn vehicles_clients_move(&self) -> Vec<(u32, u32)> {
+        let boat = |vehicle| self.boats.iter().any(|b| b.id == vehicle);
+        let mut driven = Vec::new();
+        // The acting player's vehicle and hands are in the player's place for the turn.
+        if let (Some(conn), Some(vehicle), Some(player)) =
+            (self.lan_acting, self.riding, self.lan_acting_entity)
+            && self.first_player_on(vehicle, player)
+            && (boat(vehicle)
+                || self.mobs.iter().any(|m| {
+                    m.id == vehicle
+                        && super::remote_vehicles::client_moves(m, true, self.steers_mount(m))
+                }))
+        {
+            driven.push((vehicle, conn));
+        }
+        let Some(host) = self.lan.as_ref() else {
+            return driven;
+        };
+        for g in host.hub.guests.iter().filter(|g| host.hub.here(g)) {
+            if let Some(vehicle) = g.vehicle
+                && Some(g.conn) != self.lan_acting
+                && (boat(vehicle) && self.first_player_on(vehicle, g.entity_id as u32)
+                    || self
+                        .mobs
+                        .iter()
+                        .any(|m| m.id == vehicle && self.guest_drives_mount(g, m)))
+            {
+                driven.push((vehicle, g.conn));
+            }
+        }
+        driven
+    }
+
     /// `ServerGamePacketListenerImpl.tickPlayer`: the vehicle's last good
     /// position is where it is now, so a move the server made (a piston, a
     /// push) is not held against the rider's next move, which would fail, be

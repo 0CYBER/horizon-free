@@ -490,7 +490,20 @@ pub fn send_hub_sound(hub: &Hub, sound: HubSoundBroadcast<'_>) {
     );
 }
 
-/// Notify players within 64 blocks, sending each player's push before the blast.
+/// A push a blast gives what a player's own client moves (`ServerExplosion.hurtEntities`'
+/// `ClientboundAddEntityMotionPacket`): the player, or the vehicle the player drives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExplosionPush {
+    /// The player's connection.
+    pub conn: u32,
+    /// The driven vehicle's entity id; `None` is the player.
+    pub vehicle: Option<u32>,
+    pub push: [f64; 3],
+}
+
+/// Sends each pushed player their pushes wherever they are (`ServerExplosion.hurtEntities`), then
+/// the blast to the players within 64 blocks (`ServerLevel.explode`). A push a mod made infinite
+/// or not a number is left out.
 pub fn send_hub_explosion(
     hub: &Hub,
     center: [f64; 3],
@@ -498,8 +511,19 @@ pub fn send_hub_explosion(
     block_count: usize,
     emitter: &ParticleOptions,
     block_particles: &[ExplosionParticle],
-    pushed: &[(u32, [f64; 3])],
+    pushed: &[ExplosionPush],
 ) {
+    for push in pushed
+        .iter()
+        .filter(|p| p.push.iter().all(|v| v.is_finite()))
+    {
+        if let Some(g) = hub.guests.iter().find(|g| g.conn == push.conn) {
+            g.send(&C::AddEntityMotion(play::AddEntityMotion {
+                id: push.vehicle.map_or(g.entity_id, |id| id as i32),
+                impulse: push.push,
+            }));
+        }
+    }
     // The blast already ran. Only convert its debris if a guest will see it.
     let audience = explosion_audience(hub, center);
     if audience.is_empty() {
@@ -513,12 +537,6 @@ pub fn send_hub_explosion(
     let shared = (audience.len() > 1).then(|| Body::shared(packet.encode()));
     for i in audience {
         let g = &hub.guests[i];
-        if let Some((_, push)) = pushed.iter().find(|(conn, _)| *conn == g.conn) {
-            g.send(&C::AddEntityMotion(play::AddEntityMotion {
-                id: g.entity_id,
-                impulse: *push,
-            }));
-        }
         match &shared {
             Some(body) => g.send_shared(&packet, body),
             None => g.send(&packet),
@@ -532,7 +550,7 @@ pub fn send_hub_wind_burst(
     center: [f64; 3],
     radius: f32,
     block_count: usize,
-    pushed: &[(u32, [f64; 3])],
+    pushed: &[ExplosionPush],
 ) {
     let emitter = wind_burst_emitter(radius);
     send_hub_explosion(hub, center, radius, block_count, &emitter, &[], pushed);

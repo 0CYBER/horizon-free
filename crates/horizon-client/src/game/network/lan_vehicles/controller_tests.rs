@@ -645,6 +645,60 @@ fn a_cloud_follows_a_guest_driven_boat_only_when_it_ticks() {
     assert_eq!(game.breath_clouds[0].at, seat);
 }
 
+/// `ServerExplosion.hurtEntities`: the push of a boat a player drives goes to that player's
+/// client, which moves the boat; an empty boat takes its push here. The driver, a passenger, gets
+/// none of their own (`Entity.isPushedByExplosions`).
+#[test]
+#[ignore = "daily"]
+fn a_blast_sends_a_driven_boats_push_to_its_driver() {
+    use horizon_protocol::packets::play::Clientbound as C;
+    let root = movement_resource_root();
+    crate::game::resource_load::integrated_test_game!(
+        game,
+        root,
+        std::env::temp_dir().join(format!("horizon-boat-blast-{}", std::process::id()))
+    );
+    game.build_registries();
+    game.set_allow_commands(true);
+    forceload_stone_floor(&mut game);
+    for z in ["4.5", "10.5"] {
+        // Invulnerable: this near, the blast would break them.
+        assert!(game.run_command(&format!("summon oak_boat 4.5 200 {z} {{Invulnerable:1b}}")));
+    }
+    let boat = game.boats[0].id;
+    host_vehicle_game(&mut game, "boat-blast-test", 2);
+    let (mut driver, sent) = guest_with_packets(2, 21);
+    (driver.vehicle, driver.vehicle_order) = (Some(boat), 1);
+    game.lan.as_mut().unwrap().hub.guests.push(driver);
+    while sent.try_recv().is_ok() {}
+
+    game.explode(None, [4.5, 200.0, 7.5], 2.0, Default::default())
+        .unwrap();
+
+    let speeds: Vec<_> = game.boats.iter().map(|b| b.velocity.z).collect();
+    assert_eq!(speeds[0], 0.0, "the server leaves the driven boat alone");
+    assert!(speeds[1] > 0.1, "{speeds:?}");
+    let pushes: Vec<_> = sent
+        .try_iter()
+        .filter_map(|out| match out {
+            horizon_client::lan::Out::Packet(body) => {
+                let mut r = horizon_protocol::buf::Reader::new(&body);
+                let id = r.varint().unwrap();
+                match C::decode(id, r.rest()) {
+                    Ok(C::AddEntityMotion(p)) => Some((p.id, p.impulse[2])),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    // Both boats stand three blocks from the blast: the same push the other way.
+    assert_eq!(pushes.len(), 1, "{pushes:?}");
+    let (pushed, push) = pushes[0];
+    assert_eq!(pushed, boat as i32);
+    assert!((push + speeds[1]).abs() < 0.001, "{push} {speeds:?}");
+}
+
 /// `AbstractBoat` seats a player a third of its height up (`getPassengerAttachmentPoint`), less
 /// that player's own attachment, also when the packet comes outside the guest's turn.
 #[test]

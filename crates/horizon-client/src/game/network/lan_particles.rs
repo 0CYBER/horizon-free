@@ -19,8 +19,8 @@ use horizon_world::registry::BlockStateId;
 use mod_api::SoundSource;
 
 pub(super) use horizon_gameplay::lan::particles::{
-    QueuedParticle, mod_particle_options, particle_position_source, powder_snow_velocity,
-    send_hub_level_particles,
+    ExplosionPush, QueuedParticle, mod_particle_options, particle_position_source,
+    powder_snow_velocity, send_hub_level_particles,
 };
 
 /// An explosion packet a guest's turn put off (`lan_explode`).
@@ -29,7 +29,7 @@ pub(super) struct LanExplosion {
     small: bool,
     radius: f32,
     block_count: usize,
-    pushed: Vec<(u32, [f64; 3])>,
+    pushed: Vec<ExplosionPush>,
     effects: BlastEffects,
 }
 
@@ -447,7 +447,7 @@ impl Game<'_> {
         small: bool,
         radius: f32,
         block_count: usize,
-        pushed: Vec<(u32, [f64; 3])>,
+        pushed: Vec<ExplosionPush>,
         effects: BlastEffects,
     ) {
         if self.lan_acting.is_some() && self.lan.is_none() {
@@ -491,7 +491,7 @@ impl Game<'_> {
         center: [f64; 3],
         radius: f32,
         block_count: usize,
-        pushed: &[(u32, [f64; 3])],
+        pushed: &[ExplosionPush],
     ) {
         let emitter = gp::wind_burst_emitter(radius);
         self.send_explosion(center, radius, block_count, &emitter, &[], pushed);
@@ -505,7 +505,7 @@ impl Game<'_> {
         block_count: usize,
         emitter: &ParticleOptions,
         block_particles: &[ExplosionParticle],
-        pushed: &[(u32, [f64; 3])],
+        pushed: &[ExplosionPush],
     ) {
         if let Some(host) = self.lan.as_ref() {
             gp::send_hub_explosion(

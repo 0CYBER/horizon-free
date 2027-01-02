@@ -77,6 +77,8 @@ impl Game<'_> {
             o.velocity
         } else if let Some(c) = self.carts.iter().find(|c| c.id == n) {
             c.velocity
+        } else if let Some(b) = self.boats.iter().find(|b| b.id == n) {
+            b.velocity
         } else if let Some(p) = self.creatures.projectiles.iter().find(|p| p.id == n) {
             p.velocity
         } else if let Some(t) = self.tridents.iter().find(|t| t.id == n) {

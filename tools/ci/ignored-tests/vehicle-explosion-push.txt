@@ -1,0 +1,2 @@
+horizon-client game::lan_vehicles::controller_tests::a_blast_sends_a_driven_boats_push_to_its_driver lib daily resources
+horizon-client game::remote_objects::tests::an_impulse_joins_the_motion_of_a_boat lib daily resources
