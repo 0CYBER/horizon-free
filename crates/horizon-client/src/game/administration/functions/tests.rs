@@ -120,6 +120,29 @@ fn first_world_open_admits_block_function() {
             "advancement grant @a only minecraft:end/kill_dragon\n",
         )
         .unwrap();
+        let dialogs = pack.join("data/first_open/dialog");
+        std::fs::create_dir_all(&dialogs).unwrap();
+        std::fs::write(
+            dialogs.join("hello.json"),
+            r#"{"type":"minecraft:notice","title":"Hello"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            functions.join("dialog.mcfunction"),
+            "dialog show @a first_open:hello\n",
+        )
+        .unwrap();
+        for registry in ["enchantment", "damage_type"] {
+            let tags = pack.join("data/first_open/tags").join(registry);
+            std::fs::create_dir_all(&tags).unwrap();
+            std::fs::write(tags.join("mine.json"), r#"{"values":[]}"#).unwrap();
+        }
+        std::fs::write(
+            functions.join("tags.mcfunction"),
+            "execute if items entity @s weapon.mainhand *[minecraft:enchantments~[{enchantments:\"#first_open:mine\"}]] run return 1\n\
+             give @s chest[damage_resistant={types:\"#first_open:mine\"}]\n",
+        )
+        .unwrap();
         let request = crate::game::world_loading::WorldRequest::new(
             folder,
             None,
@@ -141,6 +164,18 @@ fn first_world_open_admits_block_function() {
                 .store
                 .functions
                 .contains_key("first_open:advancement"),
+            "first-open admission errors: {:?}",
+            game.fns.store.errors
+        );
+        // A pack's own enchantment and damage type tags.
+        assert!(
+            game.fns.store.functions.contains_key("first_open:tags"),
+            "first-open admission errors: {:?}",
+            game.fns.store.errors
+        );
+        // A pack's own dialogs too.
+        assert!(
+            game.fns.store.functions.contains_key("first_open:dialog"),
             "first-open admission errors: {:?}",
             game.fns.store.errors
         );

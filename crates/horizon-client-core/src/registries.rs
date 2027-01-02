@@ -156,6 +156,8 @@ pub struct Registries {
     /// value (`ResourceOrIdArgument`), where the source has the server's live
     /// features; None leaves the decode to when the command runs.
     pub inline_feature: Option<InlineFeatureCheck>,
+    /// The tags the packs added to each registry of `by_registry`.
+    pub pack_tags: BTreeMap<String, Vec<String>>,
 }
 
 /// A codec check of an inline value: its error message when it does not decode.
@@ -453,6 +455,20 @@ impl Registries {
             _ => EMPTY,
         }
     }
+    /// Replaces the tags the packs add to `registry`, one the export made, with `tags`:
+    /// those the packs no longer define leave, and vanilla's stay.
+    pub fn set_pack_tags(&mut self, registry: &str, mut tags: Vec<String>) {
+        let Some(entry) = self.by_registry.get_mut(registry) else {
+            return;
+        };
+        let old = self.pack_tags.remove(registry).unwrap_or_default();
+        entry.tags.retain(|tag| !old.contains(tag));
+        tags.retain(|tag| !entry.tags.contains(tag));
+        entry.tags.extend_from_slice(&tags);
+        entry.tags.sort();
+        entry.tags.dedup();
+        self.pack_tags.insert(registry.to_owned(), tags);
+    }
     /// The tag ids of a registry (sorted).
     pub fn tags(&self, registry: &str) -> &[String] {
         if let Some(r) = self.by_registry.get(registry) {
@@ -469,6 +485,23 @@ impl Registries {
 #[cfg(test)]
 mod tests {
     use super::{Registries, RegistryIds};
+
+    #[test]
+    fn a_reload_drops_the_tags_only_the_old_packs_had() {
+        let mut reg = Registries::default();
+        let entry = reg
+            .by_registry
+            .entry("minecraft:enchantment".into())
+            .or_default();
+        entry.tags = vec!["minecraft:curse".into()];
+        let old = vec!["demo:old".into(), "minecraft:curse".into()];
+        reg.set_pack_tags("minecraft:enchantment", old);
+        reg.set_pack_tags("minecraft:enchantment", vec!["demo:new".into()]);
+        assert_eq!(
+            reg.tags("minecraft:enchantment"),
+            ["demo:new", "minecraft:curse"]
+        );
+    }
 
     #[test]
     fn a_server_cannot_add_completions_without_end() {

@@ -184,6 +184,7 @@ impl Game<'_> {
                 self.open_world_tables(&stack, &resources)
             })
             .map_err(|error| ReloadStageError::DataSource(error.to_string()))?;
+            self.admit_pack_dialog_ids();
         }
         self.fns.loaded = true;
         self.fns.load_pending = true;
@@ -263,6 +264,8 @@ impl Game<'_> {
             log::error!("Horizon: slot sources changed after their check: {errors:?}");
             return;
         }
+        // At a world's first open the packs' files are not installed yet.
+        add_pack_tags(&mut registries, store.files.keys());
         registries.permission = self.fns.command_level();
         registries.functions = store.functions.keys().cloned().collect();
         registries.function_tags = store.function_tags.keys().cloned().collect();
@@ -370,20 +373,6 @@ impl Game<'_> {
     pub(in crate::game) fn sync_pack_tag_ids(&mut self) {
         let item_tags = sorted_tag_ids(&self.items().item_tags);
         let block_tags = sorted_tag_ids(&self.items().block_tags);
-        // Mob effect tags join the export's vanilla ones: 26.4's
-        // `/effect give|clear` take a `ResourceOrTagArgument`, whose parse
-        // checks the tag against this registry.
-        let mut effect_tags = self.ui.registries.tags("minecraft:mob_effect").to_vec();
-        for id in self.fns.data_files().keys() {
-            if let Some(rest) = id.strip_prefix("tags/")
-                && let Some((ns, path)) = rest.split_once(':')
-                && let Some(path) = path.strip_prefix("mob_effect/")
-            {
-                effect_tags.push(format!("{ns}:{path}"));
-            }
-        }
-        effect_tags.sort();
-        effect_tags.dedup();
         if self.world_adopted
             && self.remote.is_none()
             && let Some(tables) = self.save.tables.get()
@@ -400,12 +389,12 @@ impl Game<'_> {
         for (registry, tags) in [
             ("minecraft:item", item_tags),
             ("minecraft:block", block_tags),
-            ("minecraft:mob_effect", effect_tags),
         ] {
             if let Some(entry) = reg.by_registry.get_mut(registry) {
                 entry.tags = tags;
             }
         }
+        add_pack_tags(reg, self.fns.data_files().keys());
     }
     /// `MinecraftServer.getSelectedPacks(packRepository, true)`: the selected ids, lowest
     /// priority first, and every other available one, in id order.
@@ -581,6 +570,28 @@ impl Game<'_> {
         entry.tags.sort();
     }
 
+    /// `RegistryDataLoader` loads the packs' dialogs before the functions that
+    /// name them compile. The configuration sync later sets the ids in wire
+    /// order (`sync_dialog_ids`), and `/reload` keeps that registry.
+    fn admit_pack_dialog_ids(&mut self) {
+        let packed: Vec<String> = self
+            .pack_files()
+            .kind("dialog")
+            .map(|(id, _)| id.to_owned())
+            .collect();
+        let registry = self
+            .ui
+            .registries
+            .by_registry
+            .entry("minecraft:dialog".to_owned())
+            .or_default();
+        for id in packed {
+            if !registry.ids.contains(&id) {
+                registry.ids.push(id);
+            }
+        }
+    }
+
     fn sync_schedule_registry(&mut self) {
         self.ui.registries.schedules = self.fns.schedule.event_ids().map(str::to_owned).collect();
     }
@@ -614,5 +625,25 @@ impl Game<'_> {
         if let Err(error) = self.fns.schedule.save(&path) {
             log::warn!("{}: cannot save scheduled events: {error}", path.display());
         }
+    }
+}
+
+/// The packs' tags of the registries the export names, beyond items and blocks:
+/// they join its vanilla ones, and a `#tag` argument parses against both.
+fn add_pack_tags<'a>(
+    reg: &mut horizon_client_core::registries::Registries,
+    files: impl Iterator<Item = &'a String>,
+) {
+    let files: Vec<&str> = files.filter_map(|id| id.strip_prefix("tags/")).collect();
+    for registry in ["mob_effect", "enchantment", "damage_type"] {
+        let tags = files
+            .iter()
+            .filter_map(|id| {
+                let (ns, path) = id.split_once(':')?;
+                let path = path.strip_prefix(registry)?.strip_prefix('/')?;
+                Some(format!("{ns}:{path}"))
+            })
+            .collect();
+        reg.set_pack_tags(&format!("minecraft:{registry}"), tags);
     }
 }

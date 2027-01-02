@@ -62,7 +62,8 @@ fn synchronized_definitions_refresh_existing_enchantment_views() {
             .is_some(),
         "actual authority adopts the definition first"
     );
-    let tags = vec!["h024:retained_tag".to_owned()];
+    // The pack's own tag stays beside one the registry already had.
+    let tags = vec!["h024:empty".to_owned(), "h024:retained_tag".to_owned()];
     game.ui
         .registries
         .by_registry
