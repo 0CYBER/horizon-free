@@ -1584,6 +1584,9 @@ fn deeply_nested_execute_run_is_rejected_not_overflowed() {
 fn shallow_execute_run_still_parses() {
     assert!(run("execute if entity @s run say hi").is_ok());
     assert!(run("execute as @a at @s run tp @s 0 0 0").is_ok());
+    // A data pack's "all of these nearby" check chains dozens of conditions.
+    let chain = "if entity @s ".repeat(45);
+    assert!(run(&format!("execute {chain}run say hi")).is_ok());
 }
 
 #[test]

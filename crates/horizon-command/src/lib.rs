@@ -890,7 +890,7 @@ impl Suggests {
 /// once per level and overflow the parsing thread's stack (measured at ~300 on
 /// the server thread). Far above any real command chain; vanilla likewise caps
 /// command nesting.
-const MAX_PARSE_DEPTH: usize = 128;
+const MAX_PARSE_DEPTH: usize = 200;
 
 /// The most children one parse examines, over all its branches: each child a node's selection
 /// looks at counts once, and each child it then tries once more. Depth alone does not bound the
