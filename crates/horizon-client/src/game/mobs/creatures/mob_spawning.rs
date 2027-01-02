@@ -190,6 +190,7 @@ impl Game<'_> {
         let mut mob = Mob::new(self.next_entity, t, from.position, from.yaw);
         horizon_client::mobs::conversion::single(&from, &mut mob, params);
         self.transfer_conversion_identity(from.id, mob.id);
+        self.copy_conversion_data(from.id, mob.id);
         if horizon_client::mobs::doors::is_zombie(from.species())
             && horizon_client::mobs::doors::is_zombie(mob.species())
         {

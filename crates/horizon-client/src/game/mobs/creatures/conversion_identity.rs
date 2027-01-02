@@ -1,12 +1,10 @@
-//! What a converted mob carries over that lives outside `Mob`: its tags, its team and its mods'
-//! attachments (`Mob.convertTo`).
+//! What a converted mob carries over that lives outside `Mob`: its tags, its custom data, its team
+//! and its mods' attachments (`Mob.convertTo`).
 use super::*;
 
 impl Game<'_> {
     /// Transfer the entity-owned state that is stored outside `Mob`.
     pub(in crate::game) fn transfer_conversion_identity(&mut self, from: u32, to: u32) {
-        use crate::game::commands::Target;
-
         // The exact player credit is the converted mob's own: it lives in
         // the game layer keyed by the old mob's id, so it moves to the new
         // one (the copied `last_hurt_by_player_ref` already names the same
@@ -14,10 +12,7 @@ impl Game<'_> {
         if let Some(credit) = self.last_hurt_by_player.remove(&from) {
             self.last_hurt_by_player.insert(to, credit);
         }
-        let tags = self.tags_of(Target::Mob(from));
-        if !tags.is_empty() {
-            self.set_entity_tags(Target::Mob(to), &tags);
-        }
+        self.copy_conversion_tags(from, to);
         if let Some(team) = self.conversion_team(from) {
             self.join_conversion_team(to, &team);
             self.leave_conversion_team(from, &team);
@@ -26,6 +21,41 @@ impl Game<'_> {
         // once the replacement's join has succeeded, so a rejected join
         // leaves the surviving mob's cooldown in place.
         self.copy_portal_cooldown(from, to);
+    }
+    /// `ConversionType.convertCommon`: `from`'s command tags (`entityTags`).
+    pub(super) fn copy_conversion_tags(&mut self, from: u32, to: u32) {
+        use crate::game::commands::Target;
+
+        let tags = self.tags_of(Target::Mob(from));
+        if !tags.is_empty() {
+            self.set_entity_tags(Target::Mob(to), &tags);
+        }
+    }
+    /// `ConversionType.convertCommon`: `from`'s `CUSTOM_DATA` component. Call it before
+    /// `to` joins, so a join listener sees the data and its own write comes last.
+    pub(in crate::game) fn copy_conversion_data(&mut self, from: u32, to: u32) {
+        use horizon_core::nbt::Tag;
+
+        let data = self.persist.raw.get(&from).and_then(|raw| raw.get("data"));
+        let Some(data @ Tag::Compound(fields)) = data else {
+            return;
+        };
+        if fields.is_empty() {
+            return;
+        }
+        let data = data.clone();
+        if let Tag::Compound(raw) = self
+            .persist
+            .raw
+            .entry(to)
+            .or_insert_with(|| Tag::Compound(Default::default()))
+        {
+            raw.insert("data".into(), data);
+        }
+        // The same data as it was saved, for the next save.
+        if let Some(saved) = self.persist.custom.get(&from).cloned() {
+            self.persist.custom.insert(to, saved);
+        }
     }
     /// The scoreboard team `from` belongs to, if any: what `Mob.convertTo`
     /// passes on to the mob that replaces it.
@@ -399,6 +429,10 @@ mod tests {
                 crate::game::commands::Target::Mob(502),
                 &["converted".to_string()],
             );
+            let data = Tag::compound([("quest", Tag::Int(4))]);
+            if let Some(Tag::Compound(raw)) = game.persist.raw.get_mut(&502) {
+                raw.insert("data".into(), data.clone());
+            }
             MARK.set(game, Holder::Entity(502), 9).unwrap();
             game.cure_zombie_villager(502);
             let id = game
@@ -414,6 +448,11 @@ mod tests {
                 game.tags_of(crate::game::commands::Target::Mob(id)),
                 vec!["converted".to_string()],
                 "the cured villager keeps the zombie villager's tags"
+            );
+            assert_eq!(
+                game.custom_data_of(crate::game::commands::Target::Mob(id)),
+                Some(data),
+                "the cured villager keeps the zombie villager's custom data"
             );
             assert_eq!(
                 MARK.get_existing(game, Holder::Entity(id)),

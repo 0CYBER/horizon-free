@@ -216,7 +216,9 @@ impl Game<'_> {
                     }
                     let child_id = child.id;
                     // `SPLIT_ON_DEATH`'s convertCommon: each child keeps the
-                    // parent's portal cooldown.
+                    // parent's tags, custom data and portal cooldown.
+                    self.copy_conversion_tags(dying.id, child_id);
+                    self.copy_conversion_data(dying.id, child_id);
                     self.copy_portal_cooldown(dying.id, child_id);
                     self.mobs.push(child);
                     self.native_mobs_joined(self.mobs.len() - 1, false);

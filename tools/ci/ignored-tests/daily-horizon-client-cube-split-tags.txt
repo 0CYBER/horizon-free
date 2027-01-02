@@ -1,0 +1,3 @@
+# What a split cube's children and a cured villager keep: these read prepared mob data.
+horizon-client game::creatures::tests::split_cube_children_inherit_tags_custom_data_and_from_bucket lib daily resources
+horizon-client game::creatures::conversion_subscriber_tests::a_join_listener_sees_and_replaces_the_cured_villagers_custom_data lib daily resources

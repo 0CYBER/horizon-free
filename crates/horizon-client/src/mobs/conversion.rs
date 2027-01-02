@@ -117,8 +117,8 @@ pub fn single(from: &Mob, to: &mut Mob, params: Params) {
 
 /// `ConversionType.convertCommon`, what every conversion carries over (`SINGLE` and `SPLIT_ON_DEATH`):
 /// absorption, effects, babyhood and age, the flags, the custom name. `preserve_can_pick_up_loot`
-/// is the params' `preserveCanPickUpLoot`. The scoreboard team and the portal cooldown
-/// convertCommon copies live outside the mob, so the game layer adds them
+/// is the params' `preserveCanPickUpLoot`. The tags, custom data, scoreboard team and portal
+/// cooldown convertCommon copies live outside the mob, so the game layer adds them
 /// (`transfer_conversion_identity` for `SINGLE`, the cube split for `SPLIT_ON_DEATH`).
 pub fn common(from: &Mob, to: &mut Mob, preserve_can_pick_up_loot: bool) {
     // convertCommon, in its order: the absorption first, then the effects. setAbsorptionAmount clamps to

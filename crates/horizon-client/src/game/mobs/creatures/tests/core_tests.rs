@@ -156,6 +156,57 @@ fn split_cube_children_inherit_the_parents_team() {
     });
 }
 
+/// `ConversionType.convertCommon` for `SPLIT_ON_DEATH`: each small cube keeps the parent's
+/// tags and custom data, and a sulfur cube's children also its `from_bucket`.
+#[test]
+#[ignore = "daily"]
+fn split_cube_children_inherit_tags_custom_data_and_from_bucket() {
+    use crate::game::commands::Target;
+    use horizon_core::{geometry::Vec3, nbt::Tag};
+
+    for kind in ["slime", "magma_cube", "sulfur_cube"] {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let kind = format!("minecraft:{kind}");
+            let t = game.res.mob_types().get(kind.as_str()).unwrap().clone();
+            let sulfur = kind == "minecraft:sulfur_cube";
+            let mut parent = Mob::new(100, t, Vec3::ZERO, 0.0);
+            if sulfur {
+                horizon_client::mobs::sulfur_cube::from_nbt(
+                    &mut parent,
+                    &Tag::compound([("Size", Tag::Int(1)), ("from_bucket", Tag::Byte(1))]),
+                );
+            } else {
+                horizon_client::mobs::cube::set_size(&mut parent, 2);
+            }
+            game.mobs.push(parent.clone());
+            game.next_entity = 100;
+            let data = Tag::compound([("wave", Tag::Int(3))]);
+            game.persist
+                .raw
+                .insert(100, Tag::compound([("data", data.clone())]));
+            game.set_entity_tags(Target::Mob(100), &["arena".into()]);
+            game.split_dead_cube(parent);
+            let children: Vec<u32> = game
+                .mobs
+                .iter()
+                .filter(|m| m.id != 100)
+                .map(|m| m.id)
+                .collect();
+            assert!(children.len() >= 2, "{kind} splits: {children:?}");
+            for id in children {
+                assert_eq!(game.tags_of(Target::Mob(id)), ["arena"], "{kind}");
+                assert_eq!(game.custom_data_of(Target::Mob(id)), Some(data.clone()));
+                if sulfur {
+                    let child = game.mobs.iter().find(|m| m.id == id).unwrap();
+                    let mut saved = Default::default();
+                    horizon_client::mobs::sulfur_cube::to_nbt(child, &mut saved);
+                    assert_eq!(saved.get(&"from_bucket".into()), Some(&Tag::Byte(1)));
+                }
+            }
+        });
+    }
+}
+
 /// `EvokerSummonSpellGoal.performSpellCasting`: a summoned vex joins its
 /// summoner's scoreboard team (`addPlayerToTeam` when the summoner's
 /// team is non-null), and a teamless summoner's vex joins none.

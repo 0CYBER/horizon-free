@@ -74,14 +74,7 @@ impl Game<'_> {
         self.mobs[v].removed = true;
         self.mobs[v].health = 0.0;
         let at = [old.position.x, old.position.y, old.position.z];
-        let Some(id) = self.spawn_mob(
-            "minecraft:zombie_villager",
-            at,
-            old.persistent,
-            super::creatures::SpawnSite::Finalizing(
-                horizon_client::mobs::spawn_rules::Reason::Conversion,
-            ),
-        ) else {
+        let Some(id) = self.spawn_converted(&old, "minecraft:zombie_villager", at) else {
             return;
         };
         let ensure = self.mobs.iter().position(|m| m.id == victim);
@@ -93,8 +86,8 @@ impl Game<'_> {
         convert_to_zombie_villager(&old, z);
         // `Mob.convertTo`: the zombie villager keeps the villager's tags,
         // team and mods' attachments. Unlike `convert_to`, which copies
-        // before the join, `spawn_mob` has already finalized and joined the
-        // replacement, so this copy wins over any join listener's values.
+        // before the join, `spawn_converted` has already finalized and joined
+        // the replacement, so this copy wins over any join listener's values.
         self.transfer_conversion_identity(old.id, id);
         self.copy_conversion_attachments(old.id, id, "minecraft:zombie_villager");
         self.portals.level.entities.remove(&old.id);
@@ -146,6 +139,16 @@ impl Game<'_> {
         true
     }
 
+    /// The mob `old` turns into: it has `old`'s custom data before it joins.
+    fn spawn_converted(&mut self, old: &Mob, kind: &str, at: [f64; 3]) -> Option<u32> {
+        let site = super::creatures::SpawnSite::Finalizing(
+            horizon_client::mobs::spawn_rules::Reason::Conversion,
+        );
+        let mob = self.create_mob_reason(kind, at, old.persistent, site, None)?;
+        self.copy_conversion_data(old.id, mob.id);
+        self.insert_spawned_mob(mob)
+    }
+
     /// `ZombieVillager.finishConversion`: the villager returns with its
     /// data, trades, experience and gossip, and the curing player earns the
     /// village's trust.
@@ -159,14 +162,7 @@ impl Game<'_> {
         let old = self.mobs[i].clone();
         self.mobs[i].removed = true;
         let at = [old.position.x, old.position.y, old.position.z];
-        let Some(vid) = self.spawn_mob(
-            "minecraft:villager",
-            at,
-            old.persistent,
-            super::creatures::SpawnSite::Finalizing(
-                horizon_client::mobs::spawn_rules::Reason::Conversion,
-            ),
-        ) else {
+        let Some(vid) = self.spawn_converted(&old, "minecraft:villager", at) else {
             return;
         };
         // The villager's `addEffect(CONFUSION, 200)` asks `canBeAffected`
@@ -179,8 +175,8 @@ impl Game<'_> {
         let drops = convert_to_villager(&old, v, nausea, &world_stations!(self).enchantments);
         // `Mob.convertTo`: the cured villager keeps the zombie villager's
         // tags, team and mods' attachments.
-        // `spawn_mob` has already finalized and joined the replacement, so this
-        // copy wins over any join listener's values, where `convert_to`'s
+        // `spawn_converted` has already finalized and joined the replacement, so
+        // this copy wins over any join listener's values, where `convert_to`'s
         // pre-join copy loses to them.
         self.transfer_conversion_identity(old.id, vid);
         self.copy_conversion_attachments(old.id, vid, "minecraft:villager");
