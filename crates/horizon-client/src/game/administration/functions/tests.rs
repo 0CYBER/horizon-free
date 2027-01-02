@@ -115,6 +115,11 @@ fn first_world_open_admits_block_function() {
             "setblock 0 64 0 first_open:missing_block\n",
         )
         .unwrap();
+        std::fs::write(
+            functions.join("advancement.mcfunction"),
+            "advancement grant @a only minecraft:end/kill_dragon\n",
+        )
+        .unwrap();
         let request = crate::game::world_loading::WorldRequest::new(
             folder,
             None,
@@ -127,6 +132,15 @@ fn first_world_open_admits_block_function() {
         game.load_world(request).unwrap();
         assert!(
             game.fns.store.functions.contains_key("first_open:block"),
+            "first-open admission errors: {:?}",
+            game.fns.store.errors
+        );
+        // The game's own advancements, which no pack file names.
+        assert!(
+            game.fns
+                .store
+                .functions
+                .contains_key("first_open:advancement"),
             "first-open admission errors: {:?}",
             game.fns.store.errors
         );

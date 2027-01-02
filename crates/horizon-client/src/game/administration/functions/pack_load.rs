@@ -253,6 +253,9 @@ impl Game<'_> {
                     .ids = ids;
             }
         }
+        // The functions compiled below name the game's advancements too, which a
+        // world's first open has not listed yet.
+        self.load_advancement_ids();
         // The same candidate the prepare step checked: on a world's first open its item tags
         // are not in the live tables yet.
         let (mut registries, errors) = self.check_slot_sources(&store);
@@ -482,19 +485,21 @@ impl Game<'_> {
         ids.dedup();
         self.ui.registries.recipes = ids;
     }
-    pub(super) fn sync_function_registries(&mut self) {
-        self.sync_schedule_registry();
-        self.sync_enchantment_registries();
-        self.sync_recipe_registries();
-        // `/advancement` parses against the tree's ids, and parsing comes
-        // before execution could load it: take the tree now, while the
-        // packs it reads are the ones this load staged. A library-only
-        // load stages no pack tables, so it must not freeze a pack-less
-        // tree in place of the prefetched one.
+    /// `/advancement` parses against the tree's ids, and parsing comes before
+    /// execution could load it: take the tree now, while the packs it reads are
+    /// the ones this load staged. A library-only load stages no pack tables, so
+    /// it must not freeze a pack-less tree in place of the prefetched one.
+    fn load_advancement_ids(&mut self) {
         if self.world_tables.is_some() && self.remote.is_none() {
             self.advancement_tree();
         }
         self.sync_advancement_registries();
+    }
+    pub(super) fn sync_function_registries(&mut self) {
+        self.sync_schedule_registry();
+        self.sync_enchantment_registries();
+        self.sync_recipe_registries();
+        self.load_advancement_ids();
         let selected = self.selected_packs();
         let reg = &mut self.ui.registries;
         reg.functions = self.fns.store.functions.keys().cloned().collect();
