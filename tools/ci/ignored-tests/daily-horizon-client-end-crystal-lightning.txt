@@ -1,0 +1,2 @@
+# LightningBolt.tick's Entity.thunderHit on an end crystal: lightning detonates it, an invulnerable spike crystal stays.
+horizon-client game::lightning::tests::a_bolt_detonates_an_end_crystal_in_its_box lib daily resources

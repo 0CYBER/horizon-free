@@ -558,7 +558,7 @@ impl Game<'_> {
     }
     /// Damage to a special id (from projectiles and melee): what the
     /// dragon part or crystal made of it. `direct` is the projectile that hit.
-    pub(super) fn hit_special(
+    pub(in crate::game) fn hit_special(
         &mut self,
         id: u32,
         amount: f32,

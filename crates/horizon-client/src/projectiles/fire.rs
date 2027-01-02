@@ -193,6 +193,11 @@ impl Projectile {
     pub fn take_lava_destroyed(&mut self) -> bool {
         std::mem::take(&mut self.lava_destroyed)
     }
+    /// Whether `AbstractHurtingProjectile.killIfTooHigh` removed this projectile
+    /// before normal collision impact hooks could observe it.
+    pub fn was_height_removed(&self) -> bool {
+        self.height_removed
+    }
     /// `Entity.checkInsideBlocks`: the blocks under the box, deflated by 1e-7
     /// so a box sitting exactly on a block boundary is not inside it.
     pub(super) fn in_fire(&self, w: &impl ProjectileWorld) -> bool {

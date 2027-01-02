@@ -101,6 +101,12 @@ pub trait ProjectileWorld {
     fn below_world_y(&self) -> f64 {
         -128.0
     }
+    /// `AbstractHurtingProjectile.killIfTooHigh`: the block Y is above the
+    /// level's maximum plus 30. The default keeps standalone projectile worlds
+    /// usable without a level height.
+    fn above_world_top(&self, _y: f64) -> bool {
+        false
+    }
     /// `Level.isEmptyBlock`.
     fn empty(&self, _p: [i32; 3]) -> bool {
         true

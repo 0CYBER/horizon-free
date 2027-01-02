@@ -419,3 +419,28 @@ fn a_blast_from_an_ownerless_arrow_lit_cart_primes_the_next_cart_as_the_arrow() 
         "the primed neighbour's blast lands as the arrow's"
     );
 }
+
+/// `MinecartTNT.shouldSourceDestroy` for a projectile's hurt: the fire of the
+/// projectile itself (`Projectile.isOnFire`) counts as fire, so a burning
+/// snowball sets a TNT cart off where a cold one only rocks it.
+#[test]
+fn a_burning_projectile_sets_off_a_tnt_cart() {
+    use horizon_client::projectiles::{Projectile, ProjectileKind};
+    let mut resources = None;
+    let Some(mut game) = server(&mut resources) else {
+        return;
+    };
+    let cold = Projectile::new(ProjectileKind::Snowball, Vec3::new(0.5, 64.5, 0.5), None);
+    tnt_cart(&mut game, 42, true);
+    game.hurt_vehicle(&cold, 42, 0.0);
+    assert_eq!(game.carts[0].fuse, -1, "a cold snowball lit the cart");
+    let mut burning = cold.clone();
+    burning.ignite_for_ticks(160);
+    assert!(burning.on_fire(), "the snowball burns");
+    tnt_cart(&mut game, 42, true);
+    game.hurt_vehicle(&burning, 42, 0.0);
+    assert!(
+        game.carts[0].fuse >= 0,
+        "the burning snowball did not set the cart off"
+    );
+}

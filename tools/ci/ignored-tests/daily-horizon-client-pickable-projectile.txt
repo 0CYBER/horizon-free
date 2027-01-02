@@ -1,0 +1,2 @@
+# Projectile.hitTargetOrDeflectSelf: every projectile asks for the pickable ones in its way, not only pearls and arrows.
+horizon-client game::creatures::pickable_projectile_tests::a_snowball_is_spent_on_a_ghast_fireball_in_its_way lib daily resources

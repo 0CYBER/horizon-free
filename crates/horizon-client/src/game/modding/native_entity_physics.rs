@@ -151,7 +151,7 @@ impl Game<'_> {
 
     /// A player's blow takes a projectile out at `i` (`hit_shulker_bullet`):
     /// the `noPhysics` write stored for a shulker bullet leaves with it.
-    pub(super) fn remove_projectile_at(&mut self, i: usize) -> Projectile {
+    pub(in crate::game) fn remove_projectile_at(&mut self, i: usize) -> Projectile {
         let p = self.creatures.projectiles.remove(i);
         self.forget_destroyed_entity(p.id);
         p

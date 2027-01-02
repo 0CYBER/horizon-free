@@ -703,6 +703,12 @@ fn hurting_inertia_widens_water_and_dangerous_skull_floats() {
             false,
             0.146_000_003_814_697_27,
         ),
+        // `WitherSkull` overrides `getInertia` only: in water it slows like any other.
+        (
+            ProjectileKind::WitherSkull { dangerous: true },
+            true,
+            0.160_000_002_384_185_8,
+        ),
     ] {
         let mut p = Projectile::new(kind, Vec3::ZERO, None);
         p.velocity = Vec3::new(0.1, 0.0, 0.0);

@@ -486,7 +486,7 @@ impl Game<'_> {
         }
         self.drop_no_physics_stands(&again.kind, &mut targets);
         let border = Some(self.border.bounds());
-        let (mut keep, mut hit) = {
+        let (keep, hit) = {
             let w = self.mob_world_base(&[]);
             again.tick(&super::creatures::ProjWorld {
                 w: &w,
@@ -497,18 +497,6 @@ impl Game<'_> {
         // The first run of this tick already gave these.
         again.take_shoot_event();
         again.bubble_surfaces.clear();
-        // AbstractWindCharge.tick: above the world's top it bursts.
-        if keep
-            && !matches!(again.kind, ProjectileKind::EnderPearl)
-            && above_the_top(self.world.shape, again.position.y)
-        {
-            keep = false;
-            hit = Hit::Block {
-                pos: [0; 3],
-                at: again.position,
-                face: [0; 3],
-            };
-        }
         if keep {
             self.add_projectile(again.clone());
         }

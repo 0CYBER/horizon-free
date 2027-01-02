@@ -117,6 +117,72 @@ fn a_hurting_projectile_in_a_gone_chunk_is_discarded_on_the_server_only() {
     );
     assert!(arrow.tick(&Chunkless).0);
 }
+/// A level whose maximum block Y the test sets: `floor(y)` at or past `top`
+/// is more than `getMaxY() + 30`.
+struct Topped {
+    top: f64,
+}
+impl ProjectileWorld for Topped {
+    fn clip(&self, _: Vec3, _: Vec3) -> Option<(Vec3, [i32; 3], [i32; 3])> {
+        None
+    }
+    fn in_water(&self, _: Aabb) -> bool {
+        false
+    }
+    fn targets(&self) -> &[(Who, Aabb)] {
+        &[]
+    }
+    fn above_world_top(&self, y: f64) -> bool {
+        y.floor() >= self.top
+    }
+}
+/// `AbstractHurtingProjectile.killIfTooHigh`: over the level's top a projectile
+/// whose `killFromHeight` explodes (a large fireball, a wither skull, a wind
+/// charge) leaves the block hit that bursts it, and one that does not (a small
+/// or dragon fireball) only vanishes. Under the top both fly on.
+#[test]
+fn a_hurting_projectile_over_the_level_top_explodes_or_vanishes_by_kind() {
+    let top = 350.0;
+    let world = Topped { top };
+    let at = |y: f64| Vec3::new(0.5, y, 0.5);
+    let fired = |kind, y| Projectile::fireball(kind, at(y), None, [1.0, 0.0, 0.0]);
+    // Overridden: the burst's block hit, which the caller explodes.
+    for kind in [
+        ProjectileKind::LargeFireball { power: 1 },
+        ProjectileKind::WitherSkull { dangerous: false },
+        ProjectileKind::WindCharge,
+        ProjectileKind::BreezeWindCharge,
+    ] {
+        let mut p = fired(kind.clone(), top);
+        let (keep, hit) = p.tick(&world);
+        assert!(!keep, "{kind:?} flew on above the top");
+        assert!(p.was_height_removed(), "{kind:?}");
+        assert!(
+            matches!(hit, Hit::Block { at, .. } if at == p.position),
+            "{kind:?} did not burst where it was: {hit:?}"
+        );
+    }
+    // `AbstractHurtingProjectile` itself: no burst, no hit, the projectile gone.
+    for kind in [
+        ProjectileKind::SmallFireball,
+        ProjectileKind::DragonFireball,
+    ] {
+        let mut p = fired(kind.clone(), top);
+        let (keep, hit) = p.tick(&world);
+        assert!(!keep, "{kind:?} flew on above the top");
+        assert!(p.was_height_removed(), "{kind:?}");
+        assert_eq!(hit, Hit::None, "{kind:?} left a hit to explode");
+    }
+    // A block under the top is no height limit at all.
+    for kind in [
+        ProjectileKind::LargeFireball { power: 1 },
+        ProjectileKind::SmallFireball,
+    ] {
+        let mut p = fired(kind.clone(), top - 1.0);
+        assert!(p.tick(&world).0, "{kind:?} was removed under the top");
+        assert!(!p.was_height_removed(), "{kind:?}");
+    }
+}
 /// Water filled with one kind of bubble column, as in a stasis chamber.
 struct Column {
     drag: bool,

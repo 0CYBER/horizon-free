@@ -119,13 +119,14 @@ impl Projectile {
     }
     /// AbstractHurtingProjectile.applyInertia, on both server and client.
     pub fn apply_hurting_inertia(&mut self, water: bool) {
-        // WitherSkull.getInertia: 0.73 for dangerous skulls.
         // Vanilla returns float inertia and widens it before scaling double motion.
         let inertia = f64::from(match self.kind {
-            ProjectileKind::WitherSkull { dangerous: true } => 0.73_f32,
             // AbstractWindCharge.getInertia and getLiquidInertia.
             ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge => 1.0_f32,
+            // AbstractHurtingProjectile.getLiquidInertia, which a dangerous skull keeps.
             _ if water => 0.8_f32,
+            // WitherSkull.getInertia: 0.73 for dangerous skulls in air.
+            ProjectileKind::WitherSkull { dangerous: true } => 0.73_f32,
             _ => 0.95_f32,
         });
         let v = self.velocity;
@@ -314,6 +315,7 @@ impl Projectile {
         self.put_out = Default::default();
         self.hit_border = false;
         self.lava_destroyed = false;
+        self.height_removed = false;
         self.block_contact_fall_distances = None;
         // LlamaSpit and ShulkerBullet call Projectile.tick before moving;
         // ThrowableProjectile and AbstractHurtingProjectile call it afterwards.
@@ -507,6 +509,26 @@ impl Projectile {
             let at = horizon_core::position::BlockPos::containing(self.position);
             if !w.has_chunk_at([at.x, at.y, at.z]) {
                 return (false, Hit::None);
+            }
+            // `AbstractHurtingProjectile.killIfTooHigh`: large fireballs,
+            // wither skulls and wind charges override `killFromHeight` and
+            // explode; small and dragon fireballs simply disappear.
+            if w.above_world_top(self.position.y) {
+                let hit = matches!(
+                    self.kind,
+                    ProjectileKind::LargeFireball { .. }
+                        | ProjectileKind::WitherSkull { .. }
+                        | ProjectileKind::WindCharge
+                        | ProjectileKind::BreezeWindCharge
+                )
+                .then_some(Hit::Block {
+                    pos: [0; 3],
+                    at: self.position,
+                    face: [0; 3],
+                })
+                .unwrap_or(Hit::None);
+                self.height_removed = true;
+                return (false, hit);
             }
         }
         // `Entity.setOldPosAndRot` (the previous position and rotation the

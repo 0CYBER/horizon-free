@@ -350,14 +350,13 @@ impl Game<'_> {
                 horizon_core::jmath::floor_i32(at.z) >> 4,
             );
             horizon_threads::work::set_entity(horizon_threads::work::entity_id(current_kind));
-            // A ghast's fireball or a wind charge is pickable, so a pearl, an
-            // arrow or a trident can strike it (`Projectile.isPickable`,
+            // A ghast's fireball or a wind charge is pickable, so every
+            // projectile can strike it (`Projectile.isPickable`,
             // `Projectile.onHit`).
             winds.clear();
             // A stuck arrow reads no box this tick (`arrows::reads_targets`).
-            if matches!(projectiles[i].kind, ProjectileKind::EnderPearl)
-                || projectiles[i].arrow.is_some()
-                    && horizon_client::arrows::reads_targets(&projectiles[i])
+            if projectiles[i].arrow.is_none()
+                || horizon_client::arrows::reads_targets(&projectiles[i])
             {
                 pickable_projectile_hitboxes_with_tags_into(
                     &projectiles,
@@ -460,6 +459,7 @@ impl Game<'_> {
                         // The pickable projectiles come after the entities.
                         near.extend_from_slice(&winds);
                     }
+                    let mut height_removed = false;
                     let (mut keep, mut hit) = if p.arrow.is_some() {
                         // The owner's root-vehicle tree: until the arrow has
                         // left it none of it can be hit, and the tree is only
@@ -500,7 +500,10 @@ impl Game<'_> {
                             result => result,
                         }
                     };
-                    if has_portals && p.arrow.is_none() && hit != Hit::None {
+                    if p.was_height_removed() {
+                        height_removed = true;
+                    }
+                    if has_portals && !height_removed && p.arrow.is_none() && hit != Hit::None {
                         let hit_at = p.position;
                         if matches!(p.kind, ProjectileKind::ShulkerBullet { .. }) {
                             // `ShulkerBullet.tick` goes the whole way of its motion.
@@ -610,22 +613,11 @@ impl Game<'_> {
                         }
                         return;
                     }
-                    // AbstractWindCharge.tick: out of the world's top it bursts.
-                    if wind && keep && super::wind::above_the_top(self.world.shape, p.position.y) {
-                        hits.push((
-                            p.clone(),
-                            Hit::Block {
-                                pos: [0; 3],
-                                at: p.position,
-                                face: [0; 3],
-                            },
-                        ));
-                        keep_flags[i] = false;
-                        return;
-                    }
+                    // A charge past the world's top already burst in its own
+                    // tick (`AbstractHurtingProjectile.killIfTooHigh`).
                     vehicle_winds.met(p.id, wind_before, hit, &self.crystals);
                     if hit != Hit::None {
-                        if let Some(before) = before {
+                        if !height_removed && let Some(before) = before {
                             impacts.push(Impact {
                                 index: i,
                                 before,
@@ -1137,7 +1129,16 @@ pub(super) fn pickable_projectile_hitboxes_with_tags_into(
             .iter()
             .map(|&j| (j, &projectiles[j]))
             .filter(|(j, q)| {
-                *j != skip && alive[*j] && super::deflect::redirectable_in(q, redirectable)
+                *j != skip
+                    && alive[*j]
+                    && super::deflect::redirectable_in(q, redirectable)
+                    && !(matches!(
+                        &projectiles[skip].kind,
+                        ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge
+                    ) && matches!(
+                        &q.kind,
+                        ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge
+                    ))
             })
             .map(|(j, q)| (Who::Mob(PICKABLE_PROJECTILE_IDS + j as u32), q.aabb())),
     );

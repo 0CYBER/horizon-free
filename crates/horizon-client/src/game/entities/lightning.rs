@@ -9,7 +9,7 @@ use super::{
     minecarts::CartHit,
 };
 use horizon_client::advancements::EntityView;
-use horizon_client::mobs::{Damage, Mob, conversion};
+use horizon_client::mobs::{Damage, DamageKind, Mob, conversion};
 use horizon_core::{
     geometry::{Aabb, Vec3},
     position::BlockPos,
@@ -422,6 +422,31 @@ impl Game<'_> {
         let bolt = b.id;
         let mut struck = Vec::new();
         let mut powered = Vec::new();
+        // End crystals are not in the shared entity handle walk, but they still
+        // receive `Entity.thunderHit` and their lightning damage detonates them.
+        let crystals: Vec<u32> = self.crystals.iter().map(|c| c.id).collect();
+        for id in crystals {
+            let Some(index) = self.crystals.iter().position(|c| c.id == id) else {
+                continue;
+            };
+            if b.was_mob_hit(id) || !strike.intersects(self.crystals[index].bounds()) {
+                continue;
+            }
+            b.record_hit_mob(id);
+            if !self.lightning_may_strike(id, bolt) {
+                continue;
+            }
+            let Some(index) = self.crystals.iter().position(|c| c.id == id) else {
+                continue;
+            };
+            let _ = self.hit_special(
+                crate::game::dragon::CRYSTAL_IDS + index as u32,
+                5.0,
+                false,
+                DamageKind::LightningBolt,
+                None,
+            );
+        }
         let mut left = self.thunder_count(strike, ThunderHit::Mob);
         for h in self.entity_handles() {
             if left == 0 {
@@ -459,13 +484,15 @@ impl Game<'_> {
             position: Some(at),
         };
         let mut left = self.thunder_count(strike, ThunderHit::Vehicle)
-            + self.thunder_count(strike, ThunderHit::Orb);
+            + self.thunder_count(strike, ThunderHit::Orb)
+            + self.thunder_count(strike, ThunderHit::Projectile);
         for h in self.entity_handles_rev() {
             if left == 0 {
                 break;
             }
             if !self.thunder_struck(h, strike, ThunderHit::Vehicle)
                 && !self.thunder_struck(h, strike, ThunderHit::Orb)
+                && !self.thunder_struck(h, strike, ThunderHit::Projectile)
             {
                 continue;
             }
@@ -500,6 +527,26 @@ impl Game<'_> {
                     ) && self.orbs[i].hurt(5.0)
                     {
                         self.orbs.remove(i);
+                    }
+                }
+                EntityHandle::Projectile(i) => {
+                    let p = self.creatures.projectiles[i].clone();
+                    if matches!(
+                        p.kind,
+                        horizon_client::projectiles::ProjectileKind::ShulkerBullet { .. }
+                    ) {
+                        let at = [p.position.x, p.position.y, p.position.z];
+                        let p = self.remove_projectile_at(i);
+                        self.audio
+                            .play("minecraft:entity.shulker_bullet.hurt", Some(at), 1.0, 1.0);
+                        if let Some(ty) = horizon_client::particles::ParticleType::from_name("crit")
+                        {
+                            let options = horizon_client::particles::ParticleOptions::simple(ty);
+                            self.particles
+                                .send_particles(&options, at, [0.2, 0.2, 0.2], 0.0, 15);
+                            self.lan_level_particles(&options, at, [0.2, 0.2, 0.2], 0.0, 15, None);
+                        }
+                        self.shulker_bullet_destroyed(&p);
                     }
                 }
                 _ => {}

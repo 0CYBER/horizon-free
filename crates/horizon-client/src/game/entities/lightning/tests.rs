@@ -592,3 +592,39 @@ fn a_mod_spares_one_pig_from_the_bolt() {
         });
     });
 }
+
+/// `LightningBolt.tick`'s `Entity.thunderHit` for an end crystal: the 5 of
+/// lightning, being no explosion, detonates the crystal it reaches; a
+/// permanently invulnerable spike crystal and one outside the strike's box
+/// stay where they are.
+#[test]
+#[ignore = "daily"]
+fn a_bolt_detonates_an_end_crystal_in_its_box() {
+    use crate::game::dragon::Crystal;
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        let away = Vec3::new(8.5, 64.0, 8.5);
+        game.player = Some(horizon_client::motion::PlayerMotion::new(game.motion, away).unwrap());
+        game.crystals.clear();
+        game.crystals
+            .push(Crystal::new(900, Vec3::new(0.5, 64.0, 0.5), true, 0));
+        let mut spike = Crystal::new(901, Vec3::new(0.5, 60.0, 0.5), true, 0);
+        spike.invulnerable = true;
+        game.crystals.push(spike);
+        game.crystals
+            .push(Crystal::new(902, Vec3::new(40.5, 64.0, 0.5), true, 0));
+
+        let mut bolt = Bolt::struck_at(77, [0.5, 64.0, 0.5]);
+        game.thunder_hit(&mut bolt);
+
+        let ids: Vec<u32> = game.crystals.iter().map(|c| c.id).collect();
+        assert_eq!(
+            ids,
+            [901, 902],
+            "only the vulnerable crystal in the box went"
+        );
+    });
+}

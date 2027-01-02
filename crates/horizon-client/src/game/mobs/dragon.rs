@@ -274,7 +274,7 @@ horizon_client::impl_joined!(Crystal);
 horizon_mod_runtime::impl_attachment_lifetime!(Crystal);
 impl Crystal {
     /// `EntityType.END_CRYSTAL`: 2 x 2.
-    pub(super) fn bounds(&self) -> Aabb {
+    pub(in crate::game) fn bounds(&self) -> Aabb {
         let p = self.position;
         Aabb::new(
             Vec3::new(p.x - 1.0, p.y, p.z - 1.0),

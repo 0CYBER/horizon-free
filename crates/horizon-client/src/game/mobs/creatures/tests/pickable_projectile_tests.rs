@@ -140,3 +140,101 @@ fn a_pearl_thrown_through_a_ghast_fireball_strikes_it() {
         other => panic!("the pearl flew through the fireball: {other:?}"),
     }
 }
+
+/// A snowball whose way a ghast's fireball crosses is spent on that fireball:
+/// `Projectile.hitTargetOrDeflectSelf` asks every projectile for the pickable
+/// ones it meets, not only a pearl or an arrow, where a snowball used to fly
+/// through one. The fireball is then turned (`ProjectileDeflection.AIM_DEFLECT`):
+/// it takes the snowball's owner and flies along that owner's look.
+#[test]
+#[ignore = "daily"]
+fn a_snowball_is_spent_on_a_ghast_fireball_in_its_way() {
+    use horizon_client::mobs::Mob;
+
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        // The fireball floats a block off the snowball's start, so the snowball
+        // enters its box through a face (as a thrown projectile does), not from
+        // inside it with no speed.
+        let fireball_at = Vec3::new(1.0, 64.5, 0.5);
+        game.spawn_mob_projectile(Projectile::fireball(
+            ProjectileKind::LargeFireball { power: 1 },
+            fireball_at,
+            None,
+            [0.0, 0.0, 0.0],
+        ));
+        let fireball_id = game.creatures.projectiles.last().unwrap().id;
+
+        // The snowball's owner: a ghast at the snowball's start, looking along
+        // +x (yaw -90, pitch 0). `AIM_DEFLECT` turns the fireball onto that look.
+        let kind = game.res.mob_types().get("minecraft:ghast").unwrap().clone();
+        game.mobs
+            .push(Mob::new(9002, kind, Vec3::new(0.0, 64.5, 0.5), -90.0));
+        // A little above the fireball's centre: the snowball's gravity drops it
+        // about 0.015 blocks over the half-block flight, and it must still meet
+        // the fireball's box through its west face.
+        let mut snowball = Projectile::new(
+            ProjectileKind::Snowball,
+            Vec3::new(0.0, 64.7, 0.5),
+            Some(Who::Mob(9002)),
+        );
+        snowball.velocity = Vec3::new(1.0, 0.0, 0.0);
+        game.spawn_mob_projectile(snowball);
+        let snowball_id = game.creatures.projectiles.last().unwrap().id;
+
+        game.tick_projectiles_now().unwrap();
+
+        let ids: Vec<u32> = game.creatures.projectiles.iter().map(|p| p.id).collect();
+        assert!(
+            !ids.contains(&snowball_id),
+            "the snowball flew through the fireball: {ids:?}"
+        );
+        // The fireball survives the snowball and is turned onto the ghast's look.
+        let fireball = game
+            .creatures
+            .projectiles
+            .iter()
+            .find(|p| p.id == fireball_id)
+            .expect("the fireball is not destroyed by the snowball");
+        assert_eq!(
+            fireball.owner,
+            Some(Who::Mob(9002)),
+            "the fireball takes the snowball's owner"
+        );
+        // yaw -90, pitch 0 is the positive-x unit vector (Entity.getLookAngle),
+        // and AIM_DEFLECT sets the fireball's movement to the owner's look.
+        let look = horizon_world::view_direction::view_vector(0.0, -90.0);
+        assert_eq!(
+            fireball.velocity, look,
+            "the fireball flies along the owner's look"
+        );
+    });
+}
+
+/// `AbstractWindCharge.canHitEntity`: a wind charge is no target for another,
+/// so two of them pass through each other, while a ghast's fireball is still
+/// one to a charge and a charge to a fireball.
+#[test]
+fn a_wind_charge_passes_through_another_wind_charge() {
+    let at = Vec3::new(0.0, 100.0, 0.0);
+    let fired = |kind| Projectile::fireball(kind, at, None, [1.0, 0.0, 0.0]);
+    let vanilla = members(&[
+        "minecraft:fireball",
+        "minecraft:wind_charge",
+        "minecraft:breeze_wind_charge",
+    ]);
+    let mut list = vec![
+        fired(ProjectileKind::WindCharge),
+        fired(ProjectileKind::WindCharge),
+        fired(ProjectileKind::BreezeWindCharge),
+        fired(ProjectileKind::LargeFireball { power: 1 }),
+    ];
+    assert_eq!(struck(&list, &vanilla), vec![3], "a charge passes charges");
+    // A fireball is no charge: every charge is a target to it.
+    list.swap(0, 3);
+    assert_eq!(struck(&list, &vanilla), vec![1, 2, 3]);
+}

@@ -48,6 +48,8 @@ pub(super) enum ThunderHit {
     Untouched,
     /// Burns, takes 5 damage, and the kinds with their own `thunderHit` change.
     Mob,
+    /// `ShulkerBullet.hurtServer`: the bullet is destroyed with hurt effects.
+    Projectile,
     /// `VehicleEntity.hurtServer`: 5 x 10 is over the 40 that destroys it.
     Vehicle,
     /// `ExperienceOrb.hurtServer`: 5 damage off 5 health.

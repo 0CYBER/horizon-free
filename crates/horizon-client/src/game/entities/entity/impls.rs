@@ -912,6 +912,16 @@ impl Entity for Projectile {
             );
         selectable.then_some(Target::Projectile(self.id))
     }
+    /// `Entity.thunderHit` destroys a shulker bullet through its `hurtServer`;
+    /// other projectiles refuse lightning damage and remain untouched.
+    fn thunder_hit(&self) -> ThunderHit {
+        matches!(
+            self.kind,
+            horizon_client::projectiles::ProjectileKind::ShulkerBullet { .. }
+        )
+        .then_some(ThunderHit::Projectile)
+        .unwrap_or(ThunderHit::Untouched)
+    }
     /// `AbstractArrow.push` does nothing in the ground; a wind charge's motion
     /// stays 0.
     fn pushed_by_explosion(&self) -> bool {
